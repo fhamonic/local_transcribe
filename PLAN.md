@@ -1,0 +1,479 @@
+# Plan: local transcription, speakers, chapters and cuts for non-experts
+
+Status: decisions taken on 2026-12-08 (section 10); Milestone 0 measured on Linux (section 3.6), with Windows, NVIDIA and English still open. No product code yet. Section 3 separates what was measured on this machine from what was only read in documentation.
+
+## 1. Summary
+
+- **Ship no Docker and no user-installed Python.** The sniff_machine containers cannot be the product: each image is 25 GB and is built on the user's machine, the Whisper one is compiled for one GPU family, the pyannote one needs a Hugging Face token to build, and all reach the GPU through `/dev/kfd`, which does not exist on Windows.
+- **NVIDIA duplicates of the containers would work on Linux, and do not solve the problem.** Section 4.1 has the detail: they still need Docker, and on Windows only NVIDIA cards get through, so Windows + AMD stays closed.
+- **Reuse the contracts and the logic, not the containers.** Each model stays behind the HTTP interface sniff_machine already uses (`/inference`, `/diarize`), through an adapter where the engine is a command line; `/embed` is dropped (section 5.2). The app starts each engine as a local child process instead of a container. The clients, the word-time mapping, the turn and voice logic and the LLM client carry over.
+- **One GPU backend for all four cells: Vulkan.** A portable whisper.cpp build with Vulkan ran the exact sniff_machine request on this machine's RX 7900 GRE, with its own drivers, at 8.0–8.6× real time with large-v3 and 25–27× with large-v3-turbo (HIP: 13.5× and 39×), with DTW word times on every word (section 3.6). It needs the app to choose the GPU driver and device: with nothing set, AMD's driver crashes it. One binary per OS should then cover AMD, NVIDIA and Intel; Intel GPUs, the Windows cells and the NVIDIA cells are not tested yet.
+- **Diarization: NeMo's Nemotron, decided by listening (decision 6).** pyannote community-1 through PyTorch is the quality reference but costs 1.6–3 GB of runtime per GPU vendor and on Windows+AMD only supports RX 7000/9000. On CPU it runs at 2.1× real time here. Of the PyTorch-free candidates measured on 30 stored recordings (section 3.6), speakrs (pyannote's pipeline ported to Rust) stays closest to pyannote but runs at 4.9× real time on CPU; NeMo's Nemotron runs at 500× on the GPU and 42× on CPU. Listening showed that pyannote and speakrs split the main speaker in 9 of 16 recordings where NeMo did not, which naming a registered voice undoes. The scores against pyannote also suggested that NeMo puts guests' speech under the main speaker; in all 14 such stretches checked by ear it was the main speaker, and pyannote that was wrong. So NeMo is the default (decision 6, section 10) and speakrs an option. The route without a diarization model (one voice embedding per sentence) scored lowest on other speakers' speech and on the speaker count, and is not kept (section 5.3).
+- **Chapters and cuts are the product.** No existing free app found does them (section 3.3). The LLM never writes a timestamp: it picks numbered paragraphs, and code maps them to word times.
+- **Shape:** a desktop app (Tauri shell, web UI), a Python core without PyTorch that orchestrates, and engines as sidecar processes, one GPU engine at a time (an engine on the CPU can run beside it). Small installer, models downloaded on first run according to the detected GPU.
+
+## 2. Requirements and the constraint that decides
+
+| Requirement | Consequence |
+|---|---|
+| Non-experts (youtubers) | One installer. No terminal, no account, no token. Clear progress and errors. |
+| Linux and Windows, AMD or NVIDIA | Four cells. The tightest is **Windows + AMD GPU + nothing to install**: every runtime is chosen for that cell first. |
+| Timecoded transcript, who speaks, named voices | Word-level times, diarization, a voice library that recognises a named speaker in later videos. |
+| Chapters and proposed cuts | A local LLM step, deterministic detectors, a review UI, exports to YouTube and to video editors. |
+| Local | Audio, transcripts and voiceprints stay on the machine. A remote LLM is opt-in. |
+
+"Voice identification" (decision 7, section 10): the YouTuber registers their own voice, and the voices of other YouTubers who appear in the video, as references; the app then produces a transcript in which each speaker is named after the registered voice it matches, and everyone else stays an unnamed speaker ("Speaker A, B"). Naming a speaker in one video can also register that voice for the next ones, as `speakers/identify_speakers.py` does in sniff_machine.
+
+Languages: French and English (section 10). The pipeline assumes neither, so other languages can be opened later at the cost listed there.
+
+## 3. Evidence
+
+### 3.1 Measured on this machine (2026-12-08)
+
+Machine: Ryzen 7 7800X3D, Radeon RX 7900 GRE 16 GB, Ubuntu 22.04, kernel 6.8. Sample: the 12-minute sample, 736 s, French, 4 speakers (kept outside the repository). Scripts: [spikes/2026-12-08_backend_probe/](spikes/2026-12-08_backend_probe/).
+
+| What | Result |
+|---|---|
+| Whisper large-v3, existing `amd_whisper` image (HIP/ROCm) | 54.5 s and 54.3 s: **13.5× real time** |
+| Same whisper.cpp pin (v1.9.5 + a46fadb), built with `-DGGML_VULKAN=ON`, same server flags, same request | 79.9 s and 78.8 s: **9.3× real time** (1.46× slower than HIP). This ran in a container with Mesa 25.2.8 and a build tuned to this CPU; the portable build on the host's own drivers runs at 8.0–8.6× (section 3.6). |
+| GPU memory, Whisper large-v3 | about 4.3–4.8 GB with HIP, 3.9–4.5 GB with Vulkan (card usage minus the 1.2 GB the desktop holds). Remeasured in section 3.6 against the reading taken before the server started: 5.0 GiB at peak with HIP, 4.6–4.7 GiB with the portable Vulkan build. |
+| DTW word times with Vulkan | all 1944 words have one. Against HIP, 92.4% of matched words start within 100 ms (median difference 0). |
+| Text, HIP against Vulkan | 9.3% of words differ after normalisation, mostly spellings of one person's name (remeasured in section 3.6 with the portable build: 6.5–9.1%). For scale: the result stored in October differs from today's HIP run by 13.0% (cause not investigated: an older image or other parameters). |
+| Run-to-run, same backend | identical words and times (only `no_speech_prob` of 3 segments differs) |
+| Vulkan `whisper-server` binary | 39 MB. Needs `libvulkan.so.1`, `libgomp`, `libstdc++`. Ran with Mesa RADV 25.2.8. |
+| pyannote community-1 on the GPU (ROCm) | 38.3 s: **19.2× real time**. One cold run: its segmentation stage took 21 s against 10 s on CPU, so a warm server is faster. |
+| pyannote community-1 on **CPU only** (16 threads) | 355 s: **2.1× real time**. 97% of it is the speaker-embedding stage. |
+| CPU against GPU diarization | 4 speakers both; same speaker on 98.66% of speech time. GPU today equals the stored October result. |
+| pyannote offline | both runs used `--network none`: no token and no network at run time |
+| pyannote's own speaker vectors | one 256-dim vector for each of the 4 speakers. CPU and GPU vectors have cosine 1.000; different speakers at most 0.30. |
+| Size of the current images | `docker images`: 25.2 to 26.8 GB each (three share the 25.3 GB `rocm/pytorch` base) |
+| Evaluation data already on disk | 417 diarizations in the database (418 result files), each with wav and transcript and pyannote's speaker vectors: 159 hours from 2 channels, from under a minute to several hours long; 397 transcribed videos whose yt-dlp info has 3 or more chapters; 8 named speakers (one is a synthesized voice); 14 labels decided by a person, 12 with a name and 2 marked as nobody known. All 1087 transcriptions are French, run with the language forced to French: nothing in English. |
+
+Two limits of the Vulkan run. It used the container's Mesa 25.2.8, not the host's 23.2.1: a shipped binary uses whatever driver the user has. And the probe build used `-march=native` (whisper.cpp's default) on Ubuntu 24.04: a shipped binary must be built with `-DGGML_NATIVE=OFF` against an older glibc. Milestone 0 did both (section 3.6; requirements in [spikes/2026-12-08_m0_whisper/README.md](spikes/2026-12-08_m0_whisper/README.md)): the portable build (20 files, 68 MB) runs on the host's Mesa 23.2.1, and needs glibc 2.34 or newer, `libgomp` and a GCC 12 C++ runtime (`GLIBCXX_3.4.30`), which the app ships beside it unless it is built against an older one.
+
+### 3.2 Reported by documentation and research (not run here)
+
+| Topic | Finding | Source |
+|---|---|---|
+| Docker on Windows with AMD | AMD: "WSL2, where /dev/kfd doesn't exist". Docker Desktop's GPU page covers NVIDIA only. | ROCm 10.2.0 release notes; Docker GPU docs |
+| PyTorch on Windows + AMD | Supported for RX 7000/9000 and recent Ryzen iGPUs only, on Windows 11 25H2 with Adrenalin 26.11.2. No RX 6000. Wheels from AMD's index, 1.6–1.7 GB per GPU family. | ROCm compatibility matrix |
+| PyTorch + CUDA | 2.1 GB wheel on Windows, about 3.0 GB on Linux | download.pytorch.org |
+| ONNX Runtime | DirectML is legacy (last package March 2026). The ROCm provider was removed. The WebGPU provider is the only one covering all four cells, and is beta. | onnxruntime releases, Microsoft docs |
+| whisper.cpp binaries | Upstream publishes **no Vulkan binary** for any OS. Vulkan is tested upstream only on Linux+NVIDIA and macOS. Untriaged crash reports exist for AMD on Windows. | whisper.cpp releases, issues #3806, #3723 |
+| whisper.cpp word times | With VAD, `verbose_json` gives token times on the VAD-compressed timeline (issue #4046, fix not merged). `whisper_words()` in sniff_machine already corrects this. `--dtw` is silently dropped unless `--no-flash-attn` is given. | whisper.cpp issues #4046, #3662 |
+| pyannote community-1 licence | CC-BY-4.0, gated only to collect an email. The licence text allows redistribution with attribution. No statement from pyannote about mirrors of community-1 specifically. | Hugging Face model card, CC BY 4.0 text |
+| pyannote telemetry | On by default; off with `PYANNOTE_METRICS_ENABLED=0` (already set in the sniff_machine image) | pyannote-audio source |
+| pyannote on CPU elsewhere | 28.5 min per hour of audio on 16 cores; a 3–4× CPU speed-up is an open pull request | memozero.io benchmark; pyannote-audio PR #2048 |
+| Diarization without PyTorch | **speakrs** (Rust, Apache-2.0): the community-1 pipeline with PLDA and VBx, CPU and CUDA, returns speaker vectors through its Rust library only (not its command line: sections 3.5 and 3.6), self-reported error rate equal to pyannote for its CUDA and CoreML modes. **Nemotron 3 Diarization** (NVIDIA, open licence, ungated, up to 8 speakers) runs in NeMo-Speech.cpp, which has Vulkan builds; it returns no speaker vectors. sherpa-onnx has no VBx clustering. | project READMEs |
+| Speaker vectors | Published error rates on VoxCeleb1-O: WeSpeaker ResNet34 (inside community-1) 0.80%, SpeechBrain ECAPA 0.90%. Different protocols. | WeSpeaker and SpeechBrain READMEs |
+| llama.cpp | Publishes Vulkan binaries for Windows and Ubuntu. `llama-server` is OpenAI-compatible with JSON-schema output. Prompt processing is slower on Vulkan than CUDA. | llama.cpp releases and docs |
+| Local LLMs for 8–16 GB | Qwen3.5-4B (2.7 GB), Qwen3.5-9B (5.7 GB), Gemma 4 12B (7.0 GB): Apache-2.0, 131k–262k context | Hugging Face |
+| YouTube chapters | First timestamp `00:00`, at least three, ascending, each at least 10 s | YouTube Help 9884579 |
+| Editor formats | FCP7 XML covers Premiere and Resolve. FCPXML covers Final Cut and Resolve. OTIO covers Kdenlive, Resolve and recent Premiere. CapCut imports nothing. Every format assumes a constant frame rate. | auto-editor source, vendor docs |
+| Windows signing | Azure Artifact Signing is closed to individuals outside the US and Canada. SignPath Foundation signs open-source projects for free. Unsigned engine binaries get quarantined by antivirus (reported by Vibe, Subtitle Edit, noScribe). | Microsoft docs, signpath.org |
+
+### 3.3 Prior art
+
+Transcription apps:
+
+| App | Stack | GPU on Windows + AMD | Diarization | Chapters or cuts |
+|---|---|---|---|---|
+| Vibe (MIT) | Tauri 2, Rust sidecar on ggml, Vulkan; HTTP API and CLI | yes | Nemotron 3 | no (LLM summaries only) |
+| Subtitle Edit | .NET; downloads external engines on first use | yes | via an external engine | no |
+| Buzz | PyQt, PyInstaller, 2.7 GB | transcription only | PyTorch | no |
+| noScribe, aTrain | Python + PyTorch, about 3 GB | no (NVIDIA only) | pyannote | no |
+
+Vibe proves the pattern this plan uses: small signed installer, engines as sidecars over localhost HTTP, models downloaded in the app with checksums. Its diarization model returns no speaker vectors, so recognising a named voice across videos is presumably absent (inferred, not read in its documentation).
+
+Cut and chapter tools:
+
+| Tool | What it does | Local | Price |
+|---|---|---|---|
+| auto-editor (Unlicense) | Cuts silence from the audio level. Exports to Premiere, Resolve, Final Cut, Kdenlive, Shotcut. Command line. | yes | free |
+| autocut (Apache-2.0) | Cut a video by editing its transcript. Command line. | yes | free |
+| LosslessCut | Manual cutting without re-encoding. Imports segment lists and YouTube chapters. | yes | free |
+| Recut | Flags fillers and retakes, XML export | yes | $149 |
+| Gling, AutoCut plugin, TimeBolt, Descript | Bad takes, silences, fillers, chapters, exports to the editors | mostly cloud | subscription |
+
+So the pieces exist separately: free transcription apps with no chapters or cuts, free cutters with no transcript intelligence, and paid tools that set what youtubers expect (bad takes, fillers, silences, chapters, export to their editor). No free local tool found combines them, and none names recurring speakers.
+
+### 3.4 Measured: speakers from sentence embeddings, without diarization (2026-12-08)
+
+The idea: cut the transcript into sentences with wtpsplit, compute one ECAPA embedding per sentence, compare it with one reference vector per registered voice, and give the sentence that name above a threshold, "unknown" below. Scripts and commands: [spikes/2026-12-08_sentence_voice_id/](spikes/2026-12-08_sentence_voice_id/). Truth is the pyannote label most of a sentence's words fall in, with the name a person gave that label, so these numbers measure agreement with the current route, not accuracy.
+
+Recordings are named by their key in the Milestone 0 test set (R02, R11, R20, R22, R23). Four labels were checked by listening on 2026-12-08 and their names corrected in sniff_machine: the label first named as speaker 1 in R11 is a synthesized voice (now speaker 8), and three labels nobody had named are speaker 1. Every figure below that depends on names or on reference voices was run again after that correction; the rows on the 417 transcripts and on CPU cost are from the first run. In the rerun, the figures that do not depend on names came out identical, and R02 alone still gives 93 / 85 / 69%.
+
+| What | Result |
+|---|---|
+| Sentences cut without diarization (SaT `sat-12l-sm`, 5 recordings, 1846 sentences) | median 2.5 s; 61% are under 3 s (27% of the time) |
+| Sentences holding two speakers (20% or more of the words from a second pyannote speaker) | 3.1% of sentences, 11.7% of the time |
+| Same on all 417 transcripts, cut on punctuation only | 59% under 3 s; 3.7% of sentences and 13.9% of the time mixed; sentences over 10 s hold 52% of the time, which is why SaT is needed |
+| Registered speaker recognised **per sentence**, reference from another video (one person, four recordings, 950 sentences) | Threshold 0.3: 92%; 0.4: 86%; 0.5: 73%. Under 3 s: 91 / 82 / 63%. 3 s and more: 94 / 92 / 88%. By recording: 88 to 96% / 82 to 92% / 66 to 86%. |
+| Other people given a name, reference from another video | 1.4% / 0.3% / 0.2% of 10,678 sentence-to-reference comparisons at the same thresholds. Each sentence faces 3 to 8 references: 7.6% / 1.8% / 1.0% of the 1784 sentences pass the threshold of at least one wrong reference. The highest scores (up to 0.73) are sentences of R23 that pyannote gives to the other speaker and that match speaker 1; three of them are long sentences that hold more than one speaker. |
+| Unregistered speaker given the name of someone registered **from the same video** (one recording, 4 speakers each removed in turn; two of them have only 38 and 11 sentences) | threshold 0.3: 73–89% of their sentences; 0.4: 25–53%; 0.5: 5–27% |
+| Decision taken **per group** of sentences (sentences clustered by voice, group mean compared with the references of other videos; 11 groups in 5 recordings) | Speaker 1's main group in each of four recordings scores 0.80, 0.86, 0.90 and 0.93 against a reference made from a fifth recording. One group stands apart: in R20 the main label splits in two, and the second part (387 s, 17 long sentences) scores 0.54 against speaker 1 and 0.37 against another voice. Leaving it aside, every group scores 0.32 or less against the reference of someone else, the synthesized voice included. |
+| Sentences whose audio is mostly not speech. Reported after listening: R20 has long stretches of background music, and clips of other voices that pyannote put under the main label. | 25 of the main label's 212 sentences (236 s of 1078 s) score under 0.3 against speaker 1. They hold a median of 3 words in 4 s, and pyannote finds speech in 31% of their audio, against 66% for the other sentences. The same check on the three other recordings finds 14 to 40 s. Of pyannote's own turns of that label (those over 1 s, 460 s), 5 s score under 0.3. |
+| Variant: pauses of more than 1 s between words left out of each sentence's audio | Per sentence: 92 / 85 / 71%, no gain. In R20 the main group grows from 553 s at 0.90 to 849 s at 0.87, and three small groups stay apart (22 to 40 s; 0.00, 0.32 and 0.38 against speaker 1). In R23 the other speaker's group rises from 0.22 to 0.39 against speaker 1's reference. There are more small groups overall (15 against 11), and the highest score against a wrong reference becomes 0.49: a 32 s group of R20 against speaker 7 (0.00 against speaker 1). Speaker 7's reference is a single 5 s sample; the 0.37 of the per-group row is against it too. |
+| Sentences grouped by voice with nothing registered, against pyannote (5 recordings, average-linkage clustering, one cut for all) | Per word, which is what a transcript shows: 99, 99, 89, 86 and 86% of the words get pyannote's speaker (99, 98, 94, 91 and 86% with the pauses left out). Per 10 ms frame, the measure of section 3.1: 47 to 80%, because a sentence span also covers the pauses inside it (sentence audio is 9 to 59% longer than pyannote's speech). Where the two disagree either can be wrong: in one recording (R20: see the rows on the per-group decision and on audio that is mostly not speech) pyannote puts 92% of the speech in one speaker and the grouping splits it in two. |
+| Cost on CPU only, 34-minute recording | ECAPA on its 340 sentences: 29 s (69× real time). SaT: 80 s. pyannote on CPU would take about 16 minutes at the 2.1× measured in section 3.1. |
+
+What this shows:
+
+- **Per sentence, no threshold fits both cases.** A reference made from an earlier video scores lower (median 0.61 for the right person) than a reference made from the video being processed, where even strangers reach 0.3–0.5. At 0.4 a stranger in the same video is given a registered name a quarter to half of the time; at 0.5 the registered speaker loses 37% of their short sentences in other videos.
+- **Scoring a sentence with its neighbours does not fix it.** At 0.4 it adds 1 point of recognition in other videos and raises wrong names from 1 to 3% there and from 5 to 8% in the same video, since neighbours in a conversation are often someone else.
+- **Per group, the scores separate widely, now on four recordings:** 0.80 to 0.93 for the right person against 0.32 or less for anyone else. The cost is one extra step, clustering the sentence embeddings, and it brings two things the threshold alone cannot: with nothing registered the user still gets "Speaker A, B, C" to name, and two unregistered guests stay distinct.
+- **A group that scores in between is a question for the user, not a name.** The one such group (0.54 for speaker 1, 0.37 for someone else) is 17 long sentences in which pyannote finds speech 43% of the time; the listening report for that recording mentions music, and other voices under that label. So the decision has three outcomes: the name, "is this X?", or an unnamed speaker.
+- **Audio that is not the speaker's voice is the weak point of this route.** A sentence's audio runs from its first word to the next sentence. Over music it holds a few words and mostly music, and it scores low against the speaker's own reference; in R20 such sentences form a second group. Leaving out the pauses is undecided: in R20 it merges most of those sentences into the main group, and in R23 it raises the words given pyannote's speaker from 89 to 91% while the other speaker's group moves from 0.22 to 0.39 against speaker 1's reference. Milestone 0 built this into candidate D (Silero VAD, at least 0.5 s of speech per piece of about 6 s), which is not kept (sections 3.6 and 5.3); whether a detector rejects music was not measured separately.
+- **It is nine times cheaper than pyannote on CPU** and needs no GPU.
+- **Limits of this evidence.** Recognition across videos rests on one person: four recordings against a reference made from a fifth. The five recordings are the ones where speakers had been named. In R20 the truth itself is imperfect, since its main label is reported to hold other voices: some of its misses may be correct. The same-video figures come from one recording. Eight registered voices cannot set a threshold. The naive clustering used here is sensitive to its cut: the recording at 86% of words reaches 93% with another cut, which lowers the other four by 2 to 7 points.
+
+Not handled by this route: a sentence with two speakers gets one label, and overlapping speech is ignored. pyannote's segmentation model exists for those.
+
+Without PyTorch: Milestone 0 ran this route again on ONNX Runtime alone (SaT through wtpsplit without torch, WeSpeaker's ResNet34-LM and Silero VAD in ONNX) as candidate D (section 3.6). It is not kept (section 5.3).
+
+### 3.5 Reported by research for Milestone 0 (2026-12-08)
+
+Each finding below was read on its source page by one agent and checked against the same page by a second one (178 of 199 claims fully supported, 20 partly, 1 contradicted and corrected here). Nothing in this section was run on this machine; section 3.6 holds what was.
+
+| Topic | Finding | Source |
+|---|---|---|
+| speakrs 0.8.1 (2026-11-23, Apache-2.0) | Rust port of community-1, PLDA and VBx included. Its published error rates match pyannote's, but only for its CUDA and CoreML modes: nothing is published for CPU. On AMD it runs on CPU only: no Vulkan or DirectML, and its AMD route (MIGraphX) is Linux-only and absent from the prebuilt binary. The command line writes RTTM; one vector per speaker exists only through the Rust library. Its 33 MB of model files sit on an ungated Hugging Face repo and are CC-BY-4.0 conversions of pyannote's. | [README](https://github.com/avencera/speakrs/blob/v0.8.1/README.md), [benchmarks](https://github.com/avencera/speakrs/blob/v0.8.1/benchmarks/README.md), [models](https://huggingface.co/avencera/speakrs-models/raw/main/README.md) |
+| NeMo-Speech.cpp 0.3.1 (2026-12-02, Apache-2.0) | Prebuilt CPU, CUDA and Vulkan binaries for Windows and Linux. Nemotron 3 Diarization: 107 MB, OpenMDW-1.1 licence (commercial use allowed, licence shipped with it), up to 8 speakers, streaming so any length, no speaker vectors. French is not named in its training data. One user report has its diarization running on a Radeon 780M under Windows; in the same report its Parakeet transcription gave only unknown tokens on Vulkan, while Nemotron 3.5 ASR transcribed French. | [release](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1), [model](https://huggingface.co/nvidia/Nemotron-3-Diarization), [issue 117](https://github.com/NVIDIA/NeMo-Speech.cpp/issues/117) |
+| Vibe | Runs Nemotron 3 Diarization through its own Rust crate, not NeMo-Speech.cpp. Patches ggml for old AMD Windows drivers, for starting without a Vulkan loader, and to stop exceptions crossing ggml's C interface (the last log line on 86 failed installs, nearly all Windows). | [config](https://github.com/thewh1teagle/vibe/blob/main/desktop/src/lib/config.ts), [patches](https://github.com/thewh1teagle/vibe/tree/main/server/libs/patches) |
+| Sentence route without PyTorch | wtpsplit 2.2.3 runs SaT on ONNX Runtime and does not declare torch (it still pulls transformers, scikit-learn and pandas). WeSpeaker publishes ResNet34-LM as ONNX: the model family inside community-1, 256 values. Silero VAD 6.3 is an ONNX file usable without torch; its pip package requires torch. Silero lists music with voice-like instruments as a known false positive. | [wtpsplit](https://raw.githubusercontent.com/segment-any-text/wtpsplit/main/README.md), [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), [Silero 6.0 notes](https://github.com/snakers4/silero-vad/releases/tag/v6.0) |
+| whisper.cpp releases | Still no Vulkan binaries (v1.9.6, 2026-11-23); the request was closed as stale. Fixes for older AMD GPUs on the Windows driver (RDNA1 misclassified, flash attention on wave64-only GPUs) reached whisper.cpp master on 2026-12-07, after v1.9.6. | [b5907](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907), [#3673](https://github.com/ggml-org/whisper.cpp/issues/3673), [llama.cpp #33123](https://github.com/ggml-org/llama.cpp/pull/33123) |
+| GPU choice | ggml-vulkan uses integrated and discrete GPUs alike and does not prefer the discrete one. When one GPU appears under two drivers it keeps RADV, but AMD's packaged driver installs a layer that hides RADV, so on this machine ggml saw only AMD's driver and crashed (section 3.6). So the app picks the driver and the device itself. | [ggml-vulkan.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/ggml/src/ggml-vulkan/ggml-vulkan.cpp) |
+| Language | whisper-server takes "auto" or one language, not a list, so it cannot be told "French or English". A first request with `detect_language` returns after detection (on the first 30 s); the real request then fixes the language. | [server.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/examples/server/server.cpp) |
+| Turbo | ggml-large-v3-turbo is 1.6 GB (q8_0: 874 MB, q5_0: 574 MB). DTW word times need flash attention off (`-nfa`), as the current flags already do. | [model list](https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/main) |
+| Signing as an individual in France | Azure Artifact Signing: individuals only in the USA and Canada. Certificates issued to a person (OV/IV): Certum from €209, SSL.com IV $129 a year plus a cloud signing plan from $20 a month for 20 signatures; the key must live in a hardware or cloud module. EV is for organisations and no longer skips SmartScreen (since 2024). An OV-signed app still shows a SmartScreen prompt until its reputation builds ("several weeks", "hundreds of clean installs"). Unsigned: "Windows protected your PC", and Smart App Control can block it outright. Microsoft Store: free individual account, and the Store signs MSIX packages itself; EXE or MSI submissions must already be signed. SignPath Foundation and Certum Open Source (€49) are for open-source projects only. | [Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart), [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation), [Certum](https://shop.certum.eu/standard-code-signing-in-the-cloud.html), [SSL.com](https://www.ssl.com/guide/esigner-pricing-for-code-signing/), [Store policies](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies), [SignPath](https://signpath.org/terms) |
+| Licences in a closed app | Everything planned may ship with its notices. ffmpeg: an LGPL build (BtbN's "lgpl" builds are LGPLv3), its licence, the exact source hosted alongside, and no ban on reverse engineering in the app's terms. CC-BY-4.0 models (community-1, WeSpeaker, the speakrs conversions): credit, licence link, a "modified" notice, and no restriction placed on the files. Nemotron 3 Diarization: ship the OpenMDW licence. numpy's wheels also carry OpenBLAS and libgfortran (GPL with the runtime exception); certifi, pulled by requests, is MPL-2.0. | [ffmpeg](https://ffmpeg.org/legal.html), [BtbN](https://raw.githubusercontent.com/BtbN/FFmpeg-Builds/master/README.md), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode.txt), [OpenMDW](https://openmdw.ai/license/1-1/) |
+
+### 3.6 Measured in Milestone 0 (2026-12-08)
+
+All runs went one at a time on this machine's own drivers (Mesa RADV 23.2.1 and AMD's packaged Vulkan driver, vulkan-amdgpu-pro 24.10; HIP in its ROCm image), each started only when the CPU was under 10% and the GPU under 20% busy. There were 186 runs, none overlapping and none failed except the expected crash below; then 11 more of speakrs on tuning recordings, one of them beside Whisper on purpose and the last started by hand, outside the gate. Independent scripts recomputed every figure from the raw outputs. Scripts: [spikes/2026-12-08_m0_whisper/](spikes/2026-12-08_m0_whisper/), [spikes/2026-12-08_m0_diarization/](spikes/2026-12-08_m0_diarization/) (with the rules fixed before the test-set runs, and where practice differed from them) and [spikes/2026-12-08_m0_measure/](spikes/2026-12-08_m0_measure/) (the driver and the tables).
+
+**Transcription: `whisper-server` on the 12-minute sample** (736 s, French). Seconds per request with the model loaded (the second of two; one request where marked), times real time, and the memory the model takes on the device that holds it, at its peak (GiB: the kernel's byte counters divided by 1024³, the unit card sizes use):
+
+| | large-v3 | large-v3-turbo | turbo, q8_0 |
+|---|---|---|---|
+| HIP, the ROCm image (reference) | 54.4 s, **13.5×**, 5.0 GiB | 18.8 s, 39×, 2.4 GiB | 17.2 s, 43×, 1.8 GiB |
+| Vulkan, RX 7900 GRE, RADV | 92.1 s, **8.0×**, 4.6 GiB | 28.9 s, 25×, 2.1 GiB | 26.7 s, 28×, 1.3 GiB |
+| Vulkan, RX 7900 GRE, AMD's driver, cooperative-matrix shaders off | 86.0 s, **8.6×**, 4.7 GiB | 27.0 s, 27×, 2.1 GiB | 26.3 s, 28×, 1.5 GiB |
+| Vulkan, the integrated Radeon (2 compute units), RADV | 997 s, 0.7× (one request), 4.6 GiB shared | 331 s, 2.2×, 2.1 GiB shared | 295 s, 2.5×, 1.4 GiB shared |
+| CPU only, 8 threads | 443 s, 1.7× (one request) | 251 s, 2.9× (one request) | 195 s, 3.8× (one request) |
+
+- **It works on the discrete GPU, with every word timed, once the driver and the device are chosen.** Every configuration that ran returned French with a DTW time on every word, and two requests in a row gave the same words and times.
+- **With nothing set, it crashes on the first request.** AMD's driver installs a layer that hides RADV, and that driver aborts while compiling ggml's cooperative-matrix shader (a backtrace taken during the build shows the abort inside the driver; the runs show only the abort). Turning those shaders off (`GGML_VK_DISABLE_COOPMAT=1`) or selecting RADV avoids it. NeMo-Speech.cpp, also built on ggml, crashes the same way. Failure can also be silent: a wrong device index, or no usable Vulkan device, still answers on the CPU without an error. And device numbers count positions in a list whose order depends on the Vulkan layers installed: Mesa's device-select layer puts the boot GPU first, and without it RADV lists the integrated GPU first. So the engine supervisor chooses the driver and the device itself, and checks in the server's log which device holds the model.
+- **With large-v3, Vulkan is 1.6 to 1.7 times slower than HIP here**, against 1.46 in section 3.1; with turbo and its q8_0, 1.4 to 1.6 times. That earlier run used Mesa 25.2.8 in a container and a build tuned to this CPU. Today's used the host's older Mesa or AMD's driver, the portable build, and no matrix cores (RADV 23.2 exposes none on this GPU, and AMD's driver must have them off). Whether the container used them was not recorded, and the causes were not separated.
+- **The text stays within the proposed 15%.** Against HIP large-v3, after lower-casing and removing punctuation, Vulkan large-v3 leaves 6.5% (RADV) and 9.1% (AMD's driver) of HIP's words unmatched, with word error rates of 8.2% and 11.4%. The CPU build leaves 6.9% (9.6%). HIP against itself: 0. Turbo differs from HIP large-v3 by 7.5 to 9.9% (10.7 to 13.5%). HIP turbo q8_0 differs by 13.7% (16.6%), mostly dropped words. Two backends running large-v3 differ from each other by 4.5 to 9.1% of words (7.4 to 11.4%); on one backend, turbo differs from large-v3 by 7.4 to 9.9% (11.5 to 14.2%; HIP's q8_0, above, aside), a little more by word error rate. Neither difference says which transcript is right, so this comparison cannot say whether turbo is worse: that needs a hand-corrected transcript.
+- **Word times:** on Vulkan, large-v3's DTW start is within 100 ms of HIP's for 91 to 92% of matched words (median difference 0). Turbo's are within 100 ms of HIP large-v3's for 78 to 80% (median 60 ms; turbo on the CPU: 77%, median 80 ms): a different model with different alignment heads, and no truth to say which is closer.
+- **A small integrated GPU is slower than the CPU.** This 2-unit Radeon runs turbo q8_0 at 2.5× against 3.8× on the CPU. Larger integrated GPUs (12-unit 780M and the like) are unmeasured.
+
+**Diarization: 30 test recordings** (1067 minutes, 1 to 6 speakers, one recording of several hours) against the stored pyannote community-1 results. NeMo's preset (offline) was chosen on 20 other recordings before any test run; D was tuned on those 20. Medians:
+
+| | A. speakrs, CPU | B. NeMo, Vulkan (offline preset) | D. sentences, CPU | Baseline: one speaker for everything |
+|---|---|---|---|---|
+| Frames with the reference's speaker (proposed pass: 90%) | **97.1%** | 83.4% | 87.2% | 83.6% |
+| Words with the reference's speaker | 98.9% | 95.2% | 94.6% | 90.1% |
+| Other speakers' speech: frames / words (the 23 recordings where they hold 5% or more) | 94.7% / 95.7% | 73.1% / 78.1% | 46.9% / 72.1% | 0 / 0 |
+| Same speaker count, counting labels that hold 2% or more of the speech (proposed pass: 24 of 30) | **25** | 11 | 9 | 5 |
+| Speed, overall (proposed pass: 10× real time) | 4.9× | **502×** (CPU: 42×; integrated GPU: 23× on 5 recordings) | 31× | |
+| Failures | none | none | none | |
+
+- **No candidate passes everything.** A passes the two measured quality criteria (frames and speaker count; the listening is still to do) and fails speed. B passes speed and fails the speaker count and the frames. D fails both quality criteria; the frames one by construction, since its turns cover only the speech inside sentences.
+- **What agreement with the reference can and cannot say.** speakrs ports pyannote's pipeline, so its 97.1% (against a noise floor of 98.66% between two runs of pyannote itself, on one 12-minute sample) mostly measures how faithful the port is. D uses the same embedding network as pyannote; NeMo shares nothing with it. Words are an easy score: the baseline that gives everything to one speaker already reaches 90.1%. The engines compared with each other: B and D agree on the speaker count on 21 of 30 recordings, A and B on 10. On 16 recordings A finds the reference's count while B and D both find fewer, mostly by giving a minority speaker's turns to the main speaker (R06, R07, R09, R12, R18 among others). Either B and D merge different people, or pyannote and speakrs split one. Listening settled it (below): mostly, pyannote and speakrs split one person.
+- **Where B loses frames:** mostly at speech boundaries. It marks 10.6% more speech than the reference (A: 0.1%), and on frames where both hear speech it gives the reference's speaker 94.8% of the time (A: 98.9%).
+- **B is nearly the same on every device.** On the same 5 recordings its output is identical on the dGPU and the integrated GPU under RADV; under AMD's driver 99.3 to 99.99% of frames agree, on the CPU 96.2 to 99.99%. Over all 30 the CPU agrees with Vulkan on a median 99.9% of frames, and finds the reference's speaker count on 12 recordings instead of 11. Speeds on those 5: 455× with AMD's driver, 444× with RADV, 42× on CPU, 23× on the integrated GPU. AMD's driver needs the cooperative-matrix shaders off here too: it aborted without them during the build, and every timed run on it had them off. B held 7.8 GiB of RAM on the recording of several hours, under 1 GiB on the others.
+- **A's 4.9× is one pass of its command line**, giving exclusive turns only, no overlapping speech and no speaker vectors. It starts 8 threads and keeps about 4.6 of the 16 hardware threads busy. Neither thread setting its binary names helped: `MATMUL_NUM_THREADS` at 8 or 16 (5.0× on two tuning recordings) and `SPEAKRS_AHC_THREADS` at 16 (4.8× on one), same labels each time. It held 3.6 GiB of RAM at its peak on the recording of several hours, 0.4 to 0.5 GiB on the others.
+- **A can run beside Whisper.** On a tuning recording, speakrs ran at 4.6× while Whisper turbo worked on the GPU, against 4.9× alone on the same recording (191.9 s against 176.8 s, 8% slower). Whisper's requests took 32 to 34 s during that time and 32 s once speakrs had stopped. In the earlier session the same configuration took 28.9 s, a difference between sessions that was not explained. So on a machine with a GPU, diarization on the CPU can overlap transcription: for an hour of video, about 13 minutes for speakrs beside Whisper against 7.5 for Whisper large-v3 (measured alone), not the sum.
+- **Limits.** D reads the stored transcript, so its time excludes transcription, and the words score favours it; it was designed on five of these recordings (section 3.4) and tuned over 32 configurations, while A ran at its defaults and B at its defaults apart from the choice of its offline preset. R06 was used for smoke tests before the rules were fixed.
+
+**Listening, and scores against people** (2026-12-08, after the runs). The owner listened to the minority labels of those 16 recordings and annotated who each label is, for 20 test recordings, in the database; five labels the database leaves open come from the listening notes, and one label that mixes two voices is left out. In R06, R07, R09, R10 and R12 every pyannote label is the main person (person 1). In R18 and R26 two minority labels each are person 1 too, in R25 and R28 one, and the others are guests: one in R08 and in R18, three in R25, four in R26, two and the mixed label in R28. So pyannote, and speakrs, which reproduces it, split person 1 in 9 of the 16 recordings; NeMo and D did not. Scored against people instead of labels, on the 20 annotated recordings ([persons_eval.py](spikes/2026-12-08_m0_diarization/persons_eval.py)):
+
+| | A. speakrs | B. NeMo | D. sentences |
+|---|---|---|---|
+| Labels for the right number of people | 6 of 20 | 15 of 20 | 16 of 20 |
+| Extra labels (one person split in two or more) | 16 | 1 | 1 |
+| People holding 2% or more of the speech with under half their words in a label of their own | 0 | 5 | 5 |
+| Other people's words in a label that is mostly theirs | 99.3% | 94.4% | 95.2% |
+| ... in person 1's label / in another person's label / in no label | 0.4 / 0.4 / 0% | 2.5 / 2.5 / 0.6% | 2.8 / 2.0 / 0% |
+| ... in person 1's label, on the 19 recordings that have person 1 | 0.6% | 4.1% | 4.5% |
+| Naming person 1, registered from the other recordings (threshold 0.6): person 1's words named person 1 | 99.9% | 99.6% | 99.4% |
+| Naming a guest registered from the first half of a recording, in its second half (7 guests, 7,648 words, most of them in two recordings): guest's words named the guest | 99.5% | 94.4% | 96.3% |
+| ... guest's words named person 1 / other people's words named the guest | 0.2% / 0.26% | 1.9% / 1.35% | 1.7% / 1.09% |
+
+- **Splits cost little once a voice is registered; merges are what naming cannot undo.** Every part of person 1 that speakrs split off still matched person 1's voice. NeMo and D keep fewer of other people's words in a label of their own.
+- **The guest test is small and misses the hardest cases.** It can only register guests who speak in a recording's first half, and the guests whose words NeMo and D put under person 1 mostly speak late. At threshold 0.5 every engine confuses two registered guests of one recording, so only 0.6 and above are usable.
+- **These numbers still lean toward speakrs.** The truth is pyannote's turns with a person per label, and speakrs reproduces those turns. A check of the disputed audio with the same embedding network found that of the 466 words NeMo gives to person 1 against the truth, 219 sound like person 1 (pyannote is wrong there), 49 sound like the other person, and 198 are in pieces too short to judge; for speakrs, 73 words where it shares pyannote's mistake were never charged. So the gap is real in direction and smaller than the table shows, by an unknown amount.
+- **Listening of the disputed stretches.** The owner listened to 14 stretches of 1 to 3 s where NeMo said person 1 and pyannote a guest (the 8 of 2 s or more, and 6 shorter ones), in R23, R24, R08, R28 and R13. Every one was person 1: in 5 talking over the guest (NeMo marked both voices there), in 4 a short reply inside a guest's long turn, in 3 with an unusual voice (deeper, higher, far from the microphone), and 2 plain mislabels. pyannote and speakrs gave each of them to the guest. What NeMo gets wrong in the other direction, a guest's speech given to person 1, was not listened to; the voice check puts it at 49 words, with 198 words in pieces too short to judge. The note [NOTE_pyannote_vs_nemo.md](spikes/2026-12-08_m0_diarization/NOTE_pyannote_vs_nemo.md) draws the consequences for sniff_machine.
+- The scores without a model of their own: the reference's labels give person 1 100.0% and keep 100.0% of other people's words, by construction, so they are not a result.
+
+**Voices.** pyannote's own vector per speaker, against the older ECAPA embeddings (leave one recording out: 4 same-person comparisons, all of one person in four recordings against samples from a fifth, and 78 different-person comparisons): the same person scores 0.87–0.96 with pyannote's vectors and 0.79–0.92 with ECAPA; the highest different-person score is 0.43 and 0.38. Both rank the right person first in 4 of 4. No difference is measurable with one person, so `/embed` is not needed on that ground. And WeSpeaker's ResNet34-LM in ONNX, fed the same audio features, reproduces pyannote's stored vectors (cosine 0.94–0.997 for the same label, 0.48 at most across labels), so a vector per speaker can be computed without PyTorch from any engine's turns. Computed from speakrs's turns or Nemotron's (5 tuning recordings, 11 labels each), these vectors match pyannote's stored vector of the same speaker as well as when computed from pyannote's own turns: cosine 0.939–0.997 for speakrs (median 0.982), 0.966–0.998 for Nemotron (median 0.987) and 0.940–0.997 from the reference's turns (median 0.984), against 0.49 at most for other speakers. Script: [vectors_on_turns.py](spikes/2026-12-08_m0_diarization/vectors_on_turns.py).
+
+## 4. What carries over from sniff_machine
+
+| From sniff_machine | Use here |
+|---|---|
+| Request parameters and `whisper_words()` in [helpers/whisper_client.py](../sniff_machine/helpers/whisper_client.py) (lines 69–162) | The logic is kept as is. It holds the VAD/DTW time correction and its sanity check. |
+| Server flags in [helpers/whisper_amd_server.py](../sniff_machine/helpers/whisper_amd_server.py) (lines 45–48) | Same flags for the Vulkan `whisper-server` sidecar (measured above) |
+| `pyannote_result_to_turns()` in [helpers/pyannote_client.py](../sniff_machine/helpers/pyannote_client.py) (lines 68–107) | Kept as is: turns, exclusive turns, overlap |
+| The Flask server written inside [helpers/pyannote_amd_server.py](../sniff_machine/helpers/pyannote_amd_server.py) | Its JSON answer becomes the `/diarize` contract. The script itself runs without Docker in the optional PyTorch pack. ([helpers/speechbrain_amd_server.py](../sniff_machine/helpers/speechbrain_amd_server.py) served `/embed`, which is dropped: section 5.2.) |
+| [helpers/speakers.py](../sniff_machine/helpers/speakers.py): clean turns, mean voice, best match, grouping | The voice library: numpy only |
+| [helpers/transcripts.py](../sniff_machine/helpers/transcripts.py): speaker runs, sentences, paragraphs | The transcript model the UI and the LLM read |
+| [helpers/ffmpeg.py](../sniff_machine/helpers/ffmpeg.py) | Audio extraction to 16 kHz mono |
+| `chat_json()` in [helpers/vllm_client.py](../sniff_machine/helpers/vllm_client.py) | The LLM client. It posts a JSON schema as `response_format` to `/v1/chat/completions`, which `llama-server` documents. It also sends vLLM's `chat_template_kwargs`: to check against `llama-server`. |
+| The control panel's transcript player | Reference for the UI, rewritten |
+| The cache: 417 diarizations, 397 chaptered transcripts, named speakers | Evaluation sets for Milestones 0 and 4 |
+| The Docker model servers | **Not shipped.** They stay usable as a remote backend: an engine is a URL, so the app can point at the sniff_machine servers on the LAN. |
+
+These modules cannot be imported as they are: `speakers.py`, `transcripts.py` and the clients import the database layer (`helpers.database`, `helpers.tables`, `helpers.health`, `helpers.uploads`). What ports is their pure functions. Extracting them, with their tests, is part of M1.
+
+Not carried over: the central SQLite database and its migrations, the supervisor and multi-machine launchers, yt-dlp downloading, the job files. The app works on one local video at a time.
+
+To change: the language is fixed to `fr` in `wav_to_whisper_result()`. The app needs French and English: a first request that only detects the language, the French or English score kept, then the transcription with that language fixed (section 3.5), and a selector to correct it.
+
+### 4.1 Would NVIDIA copies of the containers be enough?
+
+On Linux, yes for the mechanics: a CUDA base image, `-DGGML_CUDA=ON` in place of the HIP build, the CUDA PyTorch image for pyannote and SpeechBrain, and `--gpus all` in place of `/dev/kfd` and `/dev/dri`. The user must then install Docker Engine and the NVIDIA Container Toolkit.
+
+On Windows, Docker Desktop passes NVIDIA GPUs through WSL2. It does not pass AMD GPUs to these containers: `/dev/kfd` does not exist there, and AMD's own WSL route is a technology preview that needs ROCm installed inside the Linux distribution.
+
+| | NVIDIA | AMD |
+|---|---|---|
+| Linux, Docker | works (Docker + NVIDIA toolkit to install) | works today |
+| Windows, Docker Desktop | works (Docker Desktop, WSL2, virtualisation to enable) | **no** |
+
+Publishing prebuilt images would remove the local build and the Hugging Face token, not Docker itself nor the multi-gigabyte pulls. So the containers are worth keeping for you and for anyone running a server, reachable from the app by URL, and are not the way to reach youtubers.
+
+## 5. Architecture
+
+```
+ Desktop app (one installer)
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │ UI: web front-end in a native window (Tauri 2)                          │
+ │   import · progress · transcript editor · chapters · cuts · export      │
+ │        │ localhost HTTP + server-sent events                            │
+ │ Core: Python, no PyTorch                                                │
+ │   pipeline steps · project store · voice library · model manager        │
+ │   hardware detection · engine supervisor · exports                      │
+ │        │ starts ONE GPU engine at a time on 127.0.0.1:<free port>,      │
+ │        │ reads its progress lines, stops it to free the GPU memory      │
+ │ Engines: child processes, each behind an HTTP contract                  │
+ │   ffmpeg │ ASR: whisper-server (Vulkan) │ diarization │ LLM: llama-server│
+ └─────────────────────────────────────────────────────────────────────────┘
+   An engine is a URL: a local sidecar by default, a remote server if set.
+```
+
+### 5.1 Components
+
+- **Shell (Tauri 2).** Native window, file dialogs, drag and drop with real paths, installer, updater. It bundles the core and the engines as sidecars.
+- **Core (Python package).** Embedded with a standalone CPython and pinned wheels: `requests`, `numpy`, `flask`, and for the voice vectors (section 5.2) `onnxruntime`, `kaldi-native-fbank` and `soundfile`. About 60–80 MB plus about 57 MB for those three, with onnxruntime's unused dependencies (sympy alone is 52 MB) left out of the pinned set; no PyTorch. It serves the local API the UI calls and runs the pipeline. Python is chosen because the reusable code is Python; the user never sees it.
+- **Engines.** Each is a process with an HTTP contract, a `/health`, and progress lines on stdout. The core starts one, uses it, stops it. Stopping the process is what guarantees the GPU memory is returned. sniff_machine notes that SpeechBrain ran out of memory next to two Whisper servers on 16 GB. One GPU engine runs at a time. An engine that runs on the CPU only can run beside it: speakrs lost about 8% of its speed next to Whisper on the GPU (section 3.6), so diarization overlaps transcription. A command-line engine (speakrs, or Nemotron without `nemo-speech serve`) is wrapped by the core instead, which answers `/diarize` from the turns it writes (section 5.2).
+- **GPU selection.** Measured in section 3.6: with nothing set, AMD's own Vulkan driver crashes the Whisper engine, the device order depends on the Vulkan layers installed, and a wrong choice falls back to the CPU without an error. So the supervisor chooses the driver and the device for every GPU engine: by PCI id where Mesa's device-select layer exists, by index otherwise. It sets the known workaround for AMD's driver (`GGML_VK_DISABLE_COOPMAT=1`) and checks in the engine's log that the model sits on that device. If the first request crashes, it retries once with the other driver, then on the CPU, and the diagnostics page says what ran where.
+- **Model manager.** A manifest file lists each model: URL, size, sha256, licence, attribution text, minimum GPU memory. Downloads resume and are verified. Adding a model is one entry in the manifest.
+
+### 5.2 Engine contracts
+
+| Contract | Answer | Default engine | Alternatives behind the same contract |
+|---|---|---|---|
+| `POST /inference` (wav) | whisper.cpp `verbose_json` | `whisper-server` built with Vulkan, one build per OS | a CUDA build for NVIDIA if Vulkan proves too slow; the sniff_machine HIP server by URL; NeMo-Speech.cpp's Nemotron 3.5 ASR through an adapter |
+| `POST /diarize` (wav) | `{diarization, exclusive_diarization, speaker_embeddings, duration, model}` as today; with speakrs or Nemotron the core builds it from the engine's turns and computes `speaker_embeddings` itself (below); speakrs's overlapping turns need a second pass without `--exclusive`, not timed | NeMo-Speech.cpp's Nemotron (its command line, or `nemo-speech serve`) on Vulkan, or on the CPU without a usable GPU (decision 6, section 10) | speakrs's command line on the CPU; pyannote + PyTorch pack; the sniff_machine server by URL |
+| `POST /v1/chat/completions` | OpenAI-compatible, JSON-schema output | `llama-server` (Vulkan build published upstream) | any OpenAI-compatible URL; a cloud API if the user enters a key |
+
+`/embed` (SpeechBrain) is dropped. Milestone 0 found no measurable difference between pyannote's own speaker vectors and ECAPA's on the labelled set (4 same-person comparisons, all of one person), and candidate D is not kept (section 5.3). Neither speakrs's command line nor Nemotron gives a vector per speaker, so the core computes it from the engine's turns: the WeSpeaker ResNet34-LM model in ONNX, fed pyannote's audio features, reproduces pyannote's stored vectors without PyTorch (section 3.6). They match pyannote's stored vectors as well when the turns come from speakrs or Nemotron (section 3.6); recognising people across videos with them is checked at the start of M2 (section 9).
+
+### 5.3 Diarization candidates
+
+| Candidate | For | Against |
+|---|---|---|
+| A. speakrs (community-1 pipeline in Rust) | Measured: closest to the reference by far (97.1% of frames, same speaker count on 25 of 30), which measures how faithfully it ports pyannote rather than accuracy; no failure; 3.6 GiB of RAM at most, on a recording of several hours. Prebuilt binary that needs only the C library. No PyTorch, no token, 33 MB of ungated weights. | Measured: 4.9× real time on CPU, under the proposed 10×; it keeps about 4.6 of the 16 hardware threads busy, and neither thread setting in its binary helped. On AMD, CPU only (section 3.5). Young project. The command line gives no vectors and no overlapping speech in exclusive mode. Its agreement with the reference is partly agreement with itself (same models). |
+| B. Nemotron 3 Diarization in NeMo-Speech.cpp | Measured: 502× real time on the GPU, 42× on CPU, 23× on a small integrated GPU, nearly the same labels on all of them (identical on the two RADV devices), no failure (several hours of audio in under a minute). Prebuilt for Windows and Linux. Vibe ships the same model through its own runtime. | Measured: finds fewer speakers than the reference (same count on 11 of 30), often giving a minority speaker's turns to the main one, and marks 10% more speech. 7.8 GiB of RAM on the recording of several hours. At most 8 speakers. No speaker vectors. AMD's driver needs the same workaround as Whisper. |
+| C. pyannote + PyTorch, downloaded on demand | Known quality: it is the reference. Server script already written. | 1.6–3 GB per GPU vendor. Windows + AMD limited to RX 7000/9000 on Windows 11 25H2. 2.1× real time on CPU. Not rerun in Milestone 0: it is the reference. |
+| D. No diarization model: SaT sentences, one voice embedding per sentence, sentences grouped by voice, groups named from the registered voices | Measured: 31× real time on CPU, no GPU, no PyTorch (ONNX models). | Measured: lowest on other speakers' speech (46.9% of frames), same speaker count on 9 of 30, and its frames cannot reach 90% by construction. Needs the transcript first. |
+
+Outcome of Milestone 0: D is not kept, and B is the default (decision 6, section 10). The listening showed that the extra speakers A finds are mostly the main person split off, and that in every disputed stretch checked, where B seemed to put a guest's speech under the main speaker, it was the main speaker and pyannote (with A) was wrong (section 3.6). B is also 100 times faster and prebuilt for Windows. A stays as an option on the CPU, and C as an optional "reference" pack (pyannote itself) where it is supported. What B gets wrong in the other direction, a guest given to the main speaker, is checked by ear before M2.
+
+Whatever the engine, a name is decided per speaker or per group, never per sentence, with three outcomes: a clear match gets the name, a score in between is put to the user as "is this X?", and the rest stays an unnamed speaker (section 3.4). Registered voices are one file per person in a folder: the vectors of that person's samples, the embedding model that made them, and the recording and time range of each sample. Vectors of different models cannot be compared, so the model name is part of the file.
+
+### 5.4 Presets from the detected hardware
+
+The core reads the GPUs through Vulkan (vendor, memory) and proposes a preset. The user can change it.
+
+| Detected | Transcription | LLM |
+|---|---|---|
+| GPU with 12 GB or more | Whisper large-v3 | 9–12B model |
+| GPU with 8 GB | Whisper large-v3 (4.6–4.7 GiB at peak on Vulkan, 8× real time on the RX 7900 GRE) | 4B model |
+| GPU with 4–6 GB | large-v3-turbo (2.1 GiB, 25–27×) or its q8_0 (1.3–1.5 GiB, 28×) | 4B model, or remote |
+| No usable GPU, or only a small integrated one | turbo q8_0 on the CPU, with a warning about duration (3.8× on this 8-core desktop CPU, so about 16 minutes per hour of video) | remote, or none |
+
+A small integrated GPU is not a GPU preset: the 2-unit Radeon here ran turbo q8_0 at 2.5×, slower than the CPU. Larger integrated GPUs are unmeasured, so the first run can time a few seconds of audio on each and keep the faster one. Speeds and memory in this table come from one AMD card and one CPU (section 3.6); turbo's accuracy against large-v3 is unknown until a hand-corrected transcript exists.
+
+### 5.5 Data
+
+One folder per video in the app's library:
+
+- `project.json`: source path and hash, duration, frame rate, whether the frame rate is variable, language.
+- `audio.wav`: 16 kHz mono.
+- `whisper.json`, `diarization.json`: the raw engine answers, kept so everything derived can be computed again.
+- `transcript.json`: words, sentences, paragraphs, speaker labels.
+- `edits.json`: speaker names, chapters, cut decisions. The only file a user's work lives in.
+
+A step is done when its output exists for the same input hash, engine, model and parameters. All times are milliseconds; frames appear only at export.
+
+The voice library is global: named speakers and their vectors. Voiceprints are biometric data: they stay on the machine, are never uploaded, and one action deletes a speaker and everything derived from the voice.
+
+## 6. Chapters and cuts
+
+### 6.1 Chapters
+
+1. Build numbered paragraphs from the transcript (speaker, start time, text).
+2. Ask the LLM for chapter starts as **paragraph numbers** with a title, in the video's language, under a JSON schema that only accepts numbers in range. Give it a target count from the duration. Ask for an importance level per boundary.
+3. In code: map each number to the time of its first word, move it back to the preceding silence, then enforce YouTube's rules (first at `00:00`, at least three, ascending, at least 10 s each).
+4. A "fewer / more chapters" control filters by importance without calling the LLM again.
+5. A two-hour transcript is about 25–40k tokens: one pass where the model's context allows it, otherwise overlapping windows and a merge pass.
+
+Research reports that zero-shot LLMs produce about twice too many chapters and degrade beyond 20–30 minutes. The target count and the importance filter are there for that. Quality is measured on the 397 transcribed videos that already have chapters (to check first: how many are creator-written and not YouTube's automatic ones).
+
+### 6.2 Cuts
+
+Two sources of proposals, never applied automatically:
+
+- **Detectors (no LLM, instant, explainable).** Dead air from the gaps between word times and the audio level. Repeated takes: consecutive sentences that start alike, keep the last. Filler words from a French and an English list (limit: Whisper often omits fillers, so this finds only those it wrote). Per-speaker selection.
+- **LLM proposals.** Off-topic or redundant passages as paragraph ranges with a reason. Same rule: paragraph numbers, never timestamps.
+
+Review: the transcript is the editor. A proposed cut is struck-through text with its reason; the user accepts or rejects per item or per category, sets the padding around cuts, and plays the video with cuts applied.
+
+### 6.3 Exports
+
+| Export | For |
+|---|---|
+| YouTube chapter text | Pasting in the description. Computed on the timeline after cuts. |
+| SRT, VTT, plain text | Subtitles and transcript, with speaker names |
+| FCP7 XML | Premiere, Resolve |
+| FCPXML | Final Cut, Resolve |
+| OTIO, with chapter markers | Kdenlive, Resolve, recent Premiere |
+| LosslessCut project (`.llc`) | Users without an editor. Cuts land on keyframes: fine for dead air, not for filler words. |
+
+Variable frame rate (OBS and phone recordings): detect at import with ffprobe, warn, and offer a constant-frame-rate copy before any editor export.
+
+auto-editor (Unlicense) already writes these timeline formats and reads its own JSON timeline. Milestone 5 first checks whether shipping it as the exporter replaces writing them.
+
+## 7. Packaging and distribution
+
+- **Installer**: shell, core, ffmpeg, `whisper-server` (the portable Vulkan build: 20 files, 68 MB on Linux), the diarization engine (speakrs: 21 MB compressed; or NeMo-Speech.cpp: 19 MB compressed), `llama-server`; the size is to recount from these (about 100–150 MB was the estimate before Milestone 0). Windows: NSIS installer. Linux: AppImage and `.deb`.
+- **First run:** hardware check, preset proposal, model download with progress. Whisper large-v3 is 3.1 GB. The LLM is downloaded the first time the user asks for chapters or cuts.
+- **Models:** Whisper ggml files are public on Hugging Face (the sniff_machine Dockerfile already downloads them without a token). Diarization weights from their own ungated repositories (speakrs's CC-BY-4.0 conversions, or Nemotron under OpenMDW) and WeSpeaker's ResNet34-LM in ONNX (26.5 MB, CC-BY-4.0), with the attributions in the About page; community-1 from a mirror only for the optional PyTorch pack. No Hugging Face account for the user.
+- **Engine builds:** `whisper-server` with Vulkan is built in CI for Windows x64 and Linux x64 from a pinned commit, with `GGML_NATIVE=OFF`. Upstream publishes none. The Linux build of Milestone 0 (Ubuntu 22.04 base) needs glibc 2.34 or newer, `libgomp` and a GCC 12 C++ runtime: ship those two libraries beside it. The CI recipe pins master 140136e, while section 3.6 measured v1.9.5 + a46fadb, so the first CI build is timed again on the 12-minute sample. speakrs and NeMo-Speech.cpp ship as their prebuilt releases.
+- **Signing:** sign the installer and every sidecar. An unsigned engine is what antivirus removes. The code stays closed at first (section 10), so SignPath Foundation and Certum Open Source, both for open-source projects only, wait until it opens. Until then (section 3.5): alpha testers can run unsigned builds, with a SmartScreen "Run anyway" and a possible Smart App Control block; a public release needs either a certificate issued to an individual (Certum from €209, SSL.com from $129 a year plus a signing plan), whose SmartScreen prompt fades as reputation builds, or the Microsoft Store as an MSIX package, which the Store signs for free. Whether the Store accepts the sidecars and the models downloaded after install is not verified. Each release signs many files (app, installer, ffmpeg, Python, and each engine's executables and libraries: about 14 for the Windows `whisper-server` build alone, by its recipe; not built yet): count signatures when choosing a plan. Azure Artifact Signing is closed to individuals outside the USA and Canada.
+- **Licences while closed:** every component planned allows it, with conditions (section 3.5). ffmpeg ships as an LGPL build, as a separate executable, with its licence and its exact source hosted next to the download. CC-BY-4.0 model files get credit, a licence link and a "modified" notice, and the app's terms place no restriction on them. The manifest carries each model's licence and attribution text, and an About page lists every third-party licence, including what the Python wheels bundle.
+- **Diagnostics page:** GPU found, Vulkan loader found, a 10-second self-test per engine, and the exact reason when something fails. If an engine file is missing, offer to download it again.
+
+## 8. Repository layout
+
+```
+core/            Python package: pipeline/, engines/, domain/, exports/, store/, api/
+ui/              web front-end
+shell/           Tauri app
+engines/         build recipes and pinned versions of the sidecars
+models/          manifest of models (URL, sha256, size, licence, attribution, min GPU memory)
+eval/            evaluation sets and scripts (transcription, diarization, voices, chapters)
+spikes/          dated probes, starting with 2026-12-08_backend_probe/
+tests/
+```
+
+The repository will be published later (section 10), so from the first commit it holds no home paths, no recording ids or titles, no audio, no voice vectors and no evaluation data. Machine paths and the lists of recordings come from the ignored `local/` folder, and recordings are named by neutral keys (R01–R30, T01–T20). The spikes of 2026-12-08 were scanned for private data on that day and cleaned; they are scanned again before the code opens, since names spoken in a video, or a topic, can identify a recording without any id. Commits carry the owner's usual git identity (the owner's choice, 2026-12-08). The repository is private on GitHub until the code opens.
+
+## 9. Milestones
+
+Each milestone after M0 ends in something a person can run.
+
+**M0. Spike: settle the engines.** No product code.
+- Build `whisper-server` with Vulkan for Windows and Linux, on an old enough Linux base (glibc) and with `GGML_NATIVE=OFF`. The Linux build runs here; the Windows build needs a hosted CI runner, so its recipe is written now and run once a private repository exists. Run the 12-minute sample on this machine's host drivers: both AMD Vulkan drivers installed here (Mesa's RADV 23.2.1 and AMD's packaged driver, vulkan-amdgpu-pro 24.10) and the integrated GPU as a stand-in for small hardware. Windows+AMD can be run on this machine if its Windows partition boots (to confirm). The NVIDIA cells wait for a card (decision 3): a rented cloud GPU or a tester. Pass: it completes, every word has a DTW time, at least 5× real time, and at most 15% of the HIP reference's words left unmatched after lower-casing and removing punctuation (the threshold is a proposal; measured 6.5–9.1%, section 3.6). The 8 GB card stays unmeasured until one is available.
+- If it fails on Windows+AMD, the likeliest place given the open crash reports, try in this order: the Vulkan patches Vibe carries for ggml; a whisper.cpp master build after 2026-12-07, which carries the fixes for older AMD GPUs (section 3.5); another ggml runtime that publishes Windows Vulkan builds (NeMo-Speech.cpp with Nemotron 3.5 ASR, which transcribed French on an AMD GPU in one report) behind the same contract; transcription on CPU for that cell.
+- Diarization: run candidates A and B, and C on CPU, on 30 of the 417 stored diarizations. Record speed, speaker count, and agreement with the stored result ([score.py](spikes/2026-12-08_m0_diarization/score.py), whose frame measure is that of [compare_diar.py](spikes/2026-12-08_backend_probe/compare_diar.py)). The noise floor is 98.66%: pyannote on CPU against itself on GPU. Proposed pass for a default: no PyTorch, at least 10× real time on CPU or through Vulkan, the same speaker count on 8 files in 10, a median agreement of 90% or more, and the worst five listened to.
+- Candidate D on the same 30 recordings: SaT sentences without diarization, an ONNX speaker-embedding model on CPU, and a clustering better than a fixed cut (tuned on stored diarizations outside the 30). Split sentences longer than about 10 s before embedding. Keep only detected speech in each sentence's audio and leave sentences with too little speech out of the grouping; include recordings with background music (R20 is the known hard case). Score every candidate per word as well as per frame: D's sentence spans include pauses, so the frame score understates it (section 3.4), and the per-word score is what the transcript shows.
+- Voices: the 417 stored results already hold pyannote's vector per speaker, and the database holds the ECAPA embedding of every turn. Adapt `speakers/evaluate_speakers.py` (leave one content out) to score both. The labelled set is small, 8 named speakers and 12 labels carrying a name: enough to see a clear difference, not to set a threshold. Decides whether `/embed` exists.
+- Smaller hardware: time large-v3-turbo on Vulkan and a CPU-only run.
+- English: the stored data has none. Collect a few English videos with speakers to name, and hand-correct a reference transcript for one French and one English sample.
+- Closed distribution: compare the interim signing routes for an individual, and check the licence of every bundled binary and model.
+- Output: one results table, and the engine choices of section 5 confirmed or changed.
+
+Status on 2026-12-08 (results in section 3.6):
+- **Done.**
+  - The Linux build and its runs. They pass on the discrete GPU under both drivers once the driver and the device are set, with the cooperative-matrix shaders off on AMD's driver: 8.0–8.6× with large-v3, a DTW time on every word, 6.5–9.1% of words unmatched. They fail with nothing set (crash). The integrated GPU and the CPU stay under 5×.
+  - Diarization A, B and D on the 30 recordings, timed: none passes every criterion.
+  - Voices: no measurable difference between pyannote's vectors and ECAPA's (4 same-person comparisons, one person), so `/embed` is dropped. WeSpeaker's ONNX model gives a vector per speaker from speakrs's or Nemotron's turns (section 5.2).
+  - speakrs probes on tuning recordings: its thread settings, and running beside Whisper.
+  - Smaller hardware: turbo, its q8_0, the integrated GPU and the CPU.
+  - Closed distribution: researched (section 3.5).
+- **Not done.**
+  - The Windows build and run. The recipe and the test guide are written ([windows-vulkan.yml](spikes/2026-12-08_m0_whisper/windows-vulkan.yml), [WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md)); they need a private repository with Actions, or the Windows partition.
+  - The NVIDIA cells.
+  - C on the CPU over the 30 recordings: it is the reference itself, and its CPU speed is in section 3.1.
+  - English, and the hand-corrected transcripts.
+  - The listening of the other direction: stretches where NeMo may give a guest's speech to the main speaker (the voice check flags about 49 words). The listening of the 16 recordings, and of the 14 stretches where NeMo said the main speaker against pyannote, is done (section 3.6).
+  - Recognising people across videos with the vectors computed from the engines' turns (section 5.2).
+
+**M1. Pipeline from the command line.** `video in → project folder + SRT out` on Linux and Windows: ffmpeg, the engine supervisor with its choice of GPU driver and device, AMD's workaround, the log check and the fallback to the CPU (section 5.1), the Whisper sidecar, the model manager, the ported word and sentence code. Testers drop a video on an executable.
+
+**M2. Speakers.** First the listening of NeMo's other direction (section 9, M0 status). Then NeMo's Nemotron behind `/diarize` (section 5.2), one vector per speaker computed by the core with WeSpeaker's ResNet34-LM in ONNX and checked first for recognition across videos on the named speakers, turns merged into the transcript, the voice library: name a speaker, recognise them in the next video. Still command line, with SRT and text carrying names.
+
+**M3. Desktop app, first alpha.** Installer, first-run wizard, import with progress, transcript view synchronised with the player, rename speakers, export SRT, VTT and text. The player decision is tested here: a low-resolution preview copy made by ffmpeg so that playback does not depend on the webview's codecs. If Linux playback stays unreliable in Tauri's webview, switch the shell to Electron; the core and UI do not change.
+
+**M4. Chapters.** The LLM sidecar and its model download, chapter proposals, the chapter editor, YouTube export, and the evaluation on the chaptered videos.
+
+**M5. Cuts.** Detectors, LLM proposals, the review editor with preview, editor exports, variable-frame-rate handling.
+
+**M6. Release.** Signing, updater, diagnostics and self-repair, French and English UI, user guide.
+
+## 10. Decisions (2026-12-08)
+
+| # | Question | Decision | What it changes |
+|---|---|---|---|
+| 1 | Own app, or build on Vibe? | Own app | Vibe stays the reference for packaging (Tauri sidecars, ggml Vulkan builds). |
+| 2 | Open source? | Yes, but later | SignPath Foundation is out until the code opens: interim signing was compared in M0 (sections 3.5 and 7). Every bundled component must allow closed distribution. Nothing private enters the repository history (section 8). The licence is chosen when the code opens. |
+| 3 | Test hardware | This machine's Windows partition works, for Windows + AMD. For NVIDIA, the owner can reach cards of 8 GB and more; a Windows machine with an old 2 GB NVIDIA card also exists but is not representative (8 GB is about the typical card today). | Windows+AMD is tested on this machine's Windows partition, and NVIDIA on a card of 8 GB or more. The 2 GB card is at most an optional smoke test; the plan does not shape itself around it. Nemotron diarization takes about 0.13 GB of GPU memory at any length (its RAM grows with the length: 0.9 GiB for 46 minutes, 7.8 GiB for 7 hours). Both wait for a Windows build of `whisper-server`; NeMo-Speech.cpp's Windows binaries are prebuilt. |
+| 4 | Languages | French and English for now, if any language costs more work | It does cost more, mostly outside the engines. Whisper and SaT are multilingual, and the pipeline will assume no language. What each extra language costs: a filler-word list, prompts checked for chapter and cut quality, an evaluation set, and the UI translation. None of that exists for English yet either: the stored data is all French. So French and English are what gets built and tested; another language means those four items. |
+| 5 | Core in Python or Rust? | Python | As planned: an embedded CPython without PyTorch, and the sniff_machine pure functions ported. |
+| 6 | Default diarization engine: speakrs (A) or NeMo's Nemotron (B)? | B, NeMo's Nemotron; speakrs stays as an option on the CPU | Decided by the rule set before the last listening: B if most disputed stretches were the main speaker. All 14 were (section 3.6). A's lead in agreement with pyannote was mostly pyannote agreeing with itself; the extra speakers A finds are mostly the main person split off. B passes the speed criterion (502× on the GPU, 42× on CPU), is prebuilt for Windows and takes 0.13 GB of GPU memory. Still to check by ear: B giving a guest's speech to the main speaker (M0 status, section 9). |
+| 7 | What "voice identification" means | The YouTuber registers their own voice, and those of other YouTubers in the video, as references; the transcript names each speaker after the registered voice it matches | Section 2. What the diarization engine must get right is the naming of registered people: merging another person into a registered one gives that person's words the wrong name, while splitting a registered person is undone when each part matches the reference (section 3.6). |
+
+For decision 6, the reason the sentence route was first considered, pyannote's Hugging Face token, is met by both A and B: their weights download without a token and they run offline. Naming per speaker with three outcomes (section 5.3) works the same with either.
+
+## 11. Not verified
+
+- Anything on Windows, anything on NVIDIA, and an 8 GB card (none available, section 10). The Vulkan results rest on one AMD card and the CPU's integrated GPU, on Linux.
+- English, from transcription to chapters: the stored data is all French.
+- Speed and memory of any LLM on Vulkan.
+- Why Vulkan is slower here than in section 3.1's container: the older Mesa, the portable build, or the matrix cores today's runs did without. And whether a newer AMD driver, or a build with an older shader compiler, avoids the crash with nothing set.
+- Nemotron giving a guest's speech to the main speaker: not listened to (the voice check flags about 49 words, and 198 words are in pieces too short to judge). And both engines on overlapping speech: the scores use pyannote's exclusive turns, which keep one speaker per instant.
+- speakrs's speed on other CPUs, and how much of Whisper's 12% difference between two sessions comes from the GPU's state. The side-by-side run of speakrs and Whisper was done once, on one recording.
+- The scores against people, and the guest tests, rest on pyannote's turns with a person per label, which favours speakrs (section 3.6); whether the unknown labels of R20, R24 and R26 are distinct people; naming a registered guest is measured on 7 guests.
+- Recognising people by voice beyond the 8 named speakers. Vectors from speakrs's or Nemotron's turns match pyannote's on 5 tuning recordings; recognition across videos with them is not tested.
+- Integrated GPUs larger than this 2-unit Radeon.
+- That a mirror of community-1 (only for the optional pack C) is acceptable to its authors: the licence text allows it, nobody confirmed it.
+- Video playback in Tauri's Linux webview.
+- Whether auto-editor can serve as the exporter.
+- Which formats Premiere and Resolve import today: Adobe's pages could not be read, and Resolve's list comes from a copy of the version 18 manual. Test each export in the real editor in M5.
+- `chat_json()` against `llama-server` (the `chat_template_kwargs` field).
+- Transcription accuracy itself, and so whether turbo is worse than large-v3. Two backends running large-v3 differ by 4.5–9.1% of words on this sample (word error rate 7.4–11.4%), and turbo differs from large-v3 on the same backend by 7.4–9.9% (11.5–14.2%, HIP's q8_0 aside): neither says which is right. Accuracy needs a hand-corrected reference, not a comparison between backends.
+
+## 12. Sources
+
+- ROCm release notes and compatibility matrix: https://rocm.docs.amd.com/en/latest/about/release-notes.html, https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html
+- Docker Desktop GPU support: https://docs.docker.com/desktop/features/gpu/
+- ONNX Runtime releases: https://github.com/microsoft/onnxruntime/releases
+- whisper.cpp releases and issues: https://github.com/ggml-org/whisper.cpp/releases, https://github.com/ggml-org/whisper.cpp/issues/4046, https://github.com/ggml-org/whisper.cpp/issues/3662
+- pyannote community-1: https://huggingface.co/pyannote/speaker-diarization-community-1, https://github.com/pyannote/pyannote-audio/issues/1905
+- speakrs: https://github.com/avencera/speakrs
+- NeMo-Speech.cpp: https://github.com/NVIDIA/NeMo-Speech.cpp
+- Diarization CPU benchmark: https://memozero.io/en/blog/speaker-diarization-models-comparison/
+- Vibe: https://github.com/thewh1teagle/vibe
+- llama.cpp: https://github.com/ggml-org/llama.cpp/releases
+- YouTube chapters: https://support.google.com/youtube/answer/9884579
+- auto-editor: https://github.com/WyattBlue/auto-editor
+- LosslessCut: https://github.com/mifi/lossless-cut
+- Chapter-Llama: https://arxiv.org/abs/2504.00072
+- Windows signing: https://learn.microsoft.com/azure/artifact-signing/quickstart, https://signpath.org/terms, https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation, https://shop.certum.eu/standard-code-signing-in-the-cloud.html, https://learn.microsoft.com/en-us/windows/apps/publish/store-policies
+- Milestone 0 research (section 3.5): the links in its table; the full claim list with quotes is kept outside the repository
+- Tauri sidecars: https://v2.tauri.app/develop/sidecar

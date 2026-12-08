@@ -1,0 +1,39 @@
+# private: machine paths, recording lists, audio, voice vectors, scores (see PLAN.md section 8)
+/local/
+__pycache__/
+*.py[cod]
+.venv/
+venv*/
+.env
+*.token
+*cookies*
+.claude/settings.local.json
+
+# audio and video
+*.wav
+*.WAV
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.opus
+*.webm
+*.mp4
+*.mkv
+
+# arrays, databases, models, logs
+*.npy
+*.npz
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.bin
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.nemo
+*.log
