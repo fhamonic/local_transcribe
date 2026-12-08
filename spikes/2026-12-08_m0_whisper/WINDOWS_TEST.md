@@ -104,6 +104,7 @@ Optional, as a stand-in for small hardware: the same with the integrated GPU (`-
 - Windows version, Adrenalin version (AMD Software, System tab), and the `Get-CimInstance` output of section 1.
 - `devices.txt`: the `ggml_vulkan` lines and the `whisper_backend_init_gpu` lines.
 - `times.txt`: http code, seconds and bytes of both runs.
+- Whether progress reaches the log during a request. While run 1 is going, in a second PowerShell window, run `Get-Content C:\m0\out\win-dgpu\server.log -Tail 2` a few times over a minute. Note whether `progress =` lines appear as the request goes, or only all at once when it ends. The app reads them from this file to show progress and to detect a hung server; if Windows holds them back, it needs a patched build.
 - GPU memory, from Task Manager: in Performance > GPU (the RX 7900 GRE), "Dedicated GPU memory" and "Shared GPU memory" before the start, after the model has loaded, and the highest value seen during the runs. In Details, the "Dedicated GPU memory" column (right-click a column header > Select columns) shows the same per process for `whisper-server.exe`.
 - If the server exits or a request fails: the last 30 lines of `server.log` (`Get-Content "$OUT\server.log" -Tail 30`).
 - Then copy `$M0\out` to Linux and compare it with the HIP output of the same sample: `python3 spikes/2026-12-08_backend_probe/compare_words.py <HIP run1.json> <out/win-dgpu/run1.json>`.

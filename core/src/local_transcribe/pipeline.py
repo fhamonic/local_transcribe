@@ -51,14 +51,25 @@ def _same_file(a: Path, b: Path) -> bool:
     return a.exists() and b.exists() and os.path.samefile(a, b)
 
 
-def _project_source(folder: Path) -> str | None:
-    """The source named by the project.json in `folder`; "" when there is none."""
+def _project_source(folder: Path) -> dict | None:
+    """The source recorded by the project.json in `folder` (path, bytes, mtime); {} when there is none."""
     try:
-        return json.loads((folder / "project.json").read_text(encoding="utf-8"))["source"]["path"]
+        recorded = json.loads((folder / "project.json").read_text(encoding="utf-8"))["source"]
+        return recorded if isinstance(recorded.get("path"), str) else None
     except FileNotFoundError:
-        return ""
-    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None  # not a project.json of this app
+
+
+def _is_source(recorded: dict, source: Path) -> bool:
+    owner = Path(recorded["path"])
+    if os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source)) or _same_file(owner, source):
+        return True
+    # Moved with its folder, or on a drive that came back under another letter or mount point: the recorded path is
+    # gone, and the name and size still match
+    return (not owner.exists() and owner.name == source.name
+            and recorded.get("bytes") == source.stat().st_size)
 
 
 def _writable(folder: Path) -> bool:
@@ -91,14 +102,11 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     if not _writable(folder):
         folder = paths.data_dir() / "projects" / name
         report(f"{source.parent} is not writable: the project goes to {folder}")
-    owner = _project_source(folder)
-    if owner == "":
+    recorded = _project_source(folder)
+    if recorded == {} or (recorded is not None and _is_source(recorded, source)):
         return folder
-    if owner is not None and (os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source))
-                              or _same_file(Path(owner), source)):
-        return folder
-    raise ValueError(f"{folder} holds the project of {owner or 'another file'}: pass -o to replace it, or choose "
-                     "another folder")
+    owner = recorded["path"] if recorded else "another file"
+    raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
 def _clear_logs(logs: Path) -> None:
@@ -243,7 +251,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    attempts = supervisor.ladder(server_bin, device)
+    attempts = supervisor.ladder(server_bin, device, report)
 
     folder.mkdir(parents=True, exist_ok=True)
     wav, json_path, transcript_path, project_path, subtitles = outputs(source, folder)
@@ -260,7 +268,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     def fetch(name: str) -> Path:
         if name not in fetched:
             on_progress = progress and (lambda have, total: progress(f"downloading {name}", 100 * have / total))
-            fetched[name] = models.ensure(name, models_dir, on_progress=on_progress)
+            fetched[name] = models.ensure(name, models_dir, on_progress=on_progress, on_wait=lambda: report(
+                f"waiting for another copy of local-transcribe to finish fetching {name}"))
         return fetched[name]
 
     warnings = []

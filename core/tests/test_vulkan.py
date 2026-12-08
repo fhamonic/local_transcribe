@@ -69,7 +69,7 @@ def test_candidates_merge_the_drivers_and_put_discrete_and_workaround_free_first
 
 def test_ladder(monkeypatch):
     devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
-    monkeypatch.setattr(vulkan, "candidates", lambda server: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
     auto = supervisor.ladder(Path("whisper-server"))
     # discrete GPUs only, the AMD driver with its workaround, then the CPU
     assert [a.description for a in auto] == ["Radeon RX 7900 GRE (RADV GFX1100) (radv)",
@@ -85,13 +85,13 @@ def test_ladder(monkeypatch):
 def test_the_workaround_goes_only_to_amd_driver_devices_with_matrix_cores(monkeypatch):
     amd = vulkan.parse_devices(AMD)
     assert [d.needs_coopmat_off for d in amd + vulkan.parse_devices(RADV)] == [True, False, False, False]
-    monkeypatch.setattr(vulkan, "candidates", lambda server: amd)
+    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: amd)
     assert [a.env for a in supervisor.gpu_attempts(Path("x"))] == [{"GGML_VK_DISABLE_COOPMAT": "1"}, {}]
 
 
 def test_gpu_attempts_list_integrated_gpus_in_the_order_gpu_n_counts_them(monkeypatch):
     devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
-    monkeypatch.setattr(vulkan, "candidates", lambda server: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
     listed = supervisor.gpu_attempts(Path("x"))
     assert [(a.device.integrated, a.device.driver) for a in listed] == [
         (False, "radv"), (False, "AMD proprietary driver"), (True, "radv"), (True, "AMD proprietary driver")]
@@ -101,7 +101,7 @@ def test_gpu_attempts_list_integrated_gpus_in_the_order_gpu_n_counts_them(monkey
 
 @pytest.mark.parametrize("device", ["gpu0", "cuda", "GPU:0", "gpu:", "gpu:x", "gpu:-1", ""])
 def test_an_unknown_device_is_refused(device, monkeypatch):
-    monkeypatch.setattr(vulkan, "candidates", lambda server: vulkan.parse_devices(RADV))
+    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: vulkan.parse_devices(RADV))
     with pytest.raises(supervisor.EngineError, match="unknown device"):
         supervisor.ladder(Path("x"), device)
 
@@ -166,8 +166,32 @@ def test_an_engine_that_cannot_start_is_reported_not_taken_for_no_gpu(tmp_path):
     unrunnable.chmod(0o644)
     with pytest.raises(vulkan.EngineError, match="cannot run"):
         vulkan.list_devices(unrunnable)
-    # Any other failure without a device leaves the CPU to try
-    assert vulkan.list_devices(script(tmp_path / "c/whisper-server", "exit 1\n")) == []
+    with pytest.raises(vulkan.ListingFailed, match="exit code 1"):
+        vulkan.list_devices(script(tmp_path / "c/whisper-server", "exit 1\n"))
+
+
+def test_a_listing_that_fails_is_reported_and_leaves_the_others_and_the_cpu(monkeypatch):
+    """A driver that crashes while the GPUs are listed must hide neither the GPUs of the other passes nor the CPU."""
+    crash = vulkan.ListingFailed("whisper-server --help ended with killed by SIGSEGV")
+    lists = {None: vulkan.parse_devices(RADV), "amd.json": crash}
+
+    def list_devices(server, env=None):
+        found = lists[(env or {}).get("VK_ICD_FILENAMES")]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [{"VK_ICD_FILENAMES": "amd.json",
+                                                                "VK_DRIVER_FILES": "amd.json"}])
+    monkeypatch.setattr(vulkan, "list_devices", list_devices)
+    told = []
+    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append)] == [
+        "Radeon RX 7900 GRE (RADV GFX1100) (radv)", "CPU"]
+    assert told == ["no GPU listed with VK_ICD_FILENAMES=amd.json VK_DRIVER_FILES=amd.json: whisper-server --help "
+                    "ended with killed by SIGSEGV"]
+    lists[None] = crash  # the default listing fails too: the CPU is still tried
+    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append)] == ["CPU"]
+    assert len(told) == 3
 
 
 def test_a_missing_windows_dll_is_named(monkeypatch):

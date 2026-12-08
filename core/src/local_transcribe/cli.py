@@ -72,8 +72,9 @@ def _signals_end_the_run():
         return
     previous = {}
     for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
-        if hasattr(signal, name):
-            sig = getattr(signal, name)
+        sig = getattr(signal, name, None)
+        # Ignored on purpose (nohup, a launcher): left ignored, as Python itself leaves an ignored SIGINT
+        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
             previous[sig] = signal.signal(sig, _on_signal)
     try:
         yield
@@ -123,7 +124,7 @@ def main(argv=None) -> int:
 def run(args, console: Console) -> int:
     server = paths.whisper_server(args.whisper_server)
     if args.command == "devices":
-        gpus = supervisor.gpu_attempts(server)
+        gpus = supervisor.gpu_attempts(server, console.report)
         for n, a in enumerate(gpus):
             kind = f"integrated: used only with --device gpu:{n}" if a.device.integrated else "discrete"
             print(f"gpu:{n}  {a.description}, {kind}"

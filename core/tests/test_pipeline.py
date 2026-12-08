@@ -10,7 +10,7 @@ import pytest
 
 import fake_whisper_server
 from local_transcribe import models, pipeline, proc, supervisor, vulkan, whisper
-from test_media import ffmpeg_or_skip
+from conftest import ffmpeg_or_skip
 from test_supervisor import gone
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -44,7 +44,7 @@ class Run:
         shutil.copy(FIXTURES / "jfk.mp3", path)
         return path
 
-    def ensure(self, name, folder, on_progress=None, entry=None):
+    def ensure(self, name, folder, on_progress=None, entry=None, on_wait=None):
         self.fetched.append(name)
         path = folder / models.manifest()[name]["file"]
         folder.mkdir(parents=True, exist_ok=True)
@@ -237,6 +237,33 @@ def test_a_project_of_the_same_source_is_redone_and_only_this_runs_logs_stay(run
     folder = run("gpu0=crash")
     assert run(out=None) == folder
     assert logs(folder) == [("attempt0", A)]
+
+
+def test_a_project_moved_with_its_video_is_still_its_own(run):
+    """A renamed folder, or a drive back under another letter: the recorded path is gone, the name and size match."""
+    run()
+    moved = run.tmp / "videos 2026"
+    run.source.parent.rename(moved)
+    folder = run(source=moved / "talk.mp3")
+    assert folder == moved / "talk.mp3.transcript"
+    assert project(folder)["source"]["path"] == str(moved / "talk.mp3")
+
+
+def test_a_project_recorded_under_another_name_of_the_same_file_is_its_own(run):
+    folder = run()
+    link = run.tmp / "link.mp3"
+    link.symlink_to(run.source)
+    (folder / "project.json").write_text(json.dumps({"source": {"path": str(link)}}))
+    assert run() == folder
+
+
+def test_a_gone_source_of_another_size_keeps_its_project(run):
+    folder = run.source.parent / "talk.mp3.transcript"
+    folder.mkdir()
+    gone_one = {"source": {"path": str(run.tmp / "old/talk.mp3"), "bytes": 1}}
+    (folder / "project.json").write_text(json.dumps(gone_one))
+    with pytest.raises(ValueError, match="holds the project of"):
+        run()
 
 
 @pytest.fixture

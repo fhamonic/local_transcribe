@@ -27,6 +27,9 @@ class Handler(BaseHTTPRequestHandler):
         s.ranges.append(rng)
         if s.delays:  # seconds before answering this request
             time.sleep(s.delays.pop(0))
+        if s.statuses:  # an error answer instead of this request's file
+            self.send_error(s.statuses.pop(0))
+            return
         data = (s.folder / self.path.lstrip("/")).read_bytes()
         start = int(rng.split("=")[1].split("-")[0]) if rng and s.honour_range else 0
         body = data[start:]
@@ -51,8 +54,8 @@ class Handler(BaseHTTPRequestHandler):
 def server(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "CHUNK", 1000)  # a cut on a block boundary leaves exactly what was sent on disk
     monkeypatch.setattr(models, "RETRY_PAUSE_S", 0)
-    state = SimpleNamespace(folder=tmp_path / "served", ranges=[], sent=[], delays=[], breaks=[], honour_range=True,
-                            content_length=True)
+    state = SimpleNamespace(folder=tmp_path / "served", ranges=[], sent=[], delays=[], statuses=[], breaks=[],
+                            honour_range=True, content_length=True)
     state.folder.mkdir()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     httpd.state = state
@@ -109,24 +112,24 @@ def test_a_part_longer_than_the_model_is_downloaded_again(server, tmp_path):
 
 
 @pytest.mark.parametrize("content_length", [True, False], ids=["with Content-Length", "without Content-Length"])
-def test_a_dropped_connection_is_resumed(server, tmp_path, content_length):
+def test_a_dropped_connection_is_resumed_as_long_as_bytes_come(server, tmp_path, content_length):
     server.content_length = content_length  # without it, the body just ends early: only its length shows the cut
-    server.breaks = [(50_000, None)] * models.RETRIES
+    server.breaks = [(50_000, None)] * (models.RETRIES + 2)  # more drops than retries, each after some progress
     entry = entry_for(server, CONTENT)
     assert models.ensure("m", tmp_path / "models", entry=entry).read_bytes() == CONTENT
-    assert server.ranges == [None] + [f"bytes={50_000 * n}-" for n in range(1, 1 + models.RETRIES)]
+    assert server.ranges == [None] + [f"bytes={50_000 * n}-" for n in range(1, 3 + models.RETRIES)]
 
 
 @pytest.mark.parametrize("content_length", [True, False], ids=["with Content-Length", "without Content-Length"])
-def test_a_download_that_keeps_breaking_is_kept_for_the_next_run(server, tmp_path, content_length):
+def test_a_download_that_stops_bringing_bytes_is_kept_for_the_next_run(server, tmp_path, content_length):
     server.content_length = content_length
-    server.breaks = [(50_000, None)] * (1 + models.RETRIES)
+    server.breaks = [(50_000, None)] + [(0, None)] * (1 + models.RETRIES)
     entry = entry_for(server, CONTENT)
     folder = tmp_path / "models"
     with pytest.raises(RuntimeError, match="run again to resume"):
         models.ensure("m", folder, entry=entry)
-    assert len(server.ranges) == 1 + models.RETRIES
-    kept = 50_000 * (1 + models.RETRIES)
+    assert server.ranges == [None] + ["bytes=50000-"] * (1 + models.RETRIES)
+    kept = 50_000
     assert (folder / "m.bin.part").read_bytes() == CONTENT[:kept] and not (folder / "m.bin").exists()
     assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
     assert server.ranges[-1] == f"bytes={kept}-"
@@ -142,6 +145,35 @@ def test_a_stalled_download_is_resumed(server, tmp_path, monkeypatch, where):
     entry = entry_for(server, CONTENT)
     assert models.ensure("m", tmp_path / "models", entry=entry).read_bytes() == CONTENT
     assert server.ranges == [None, None if where == "before the headers" else "bytes=50000-"]
+
+
+def test_a_busy_server_is_retried_and_a_missing_file_is_not(server, tmp_path):
+    entry = entry_for(server, CONTENT)
+    server.statuses = [503, 429]
+    assert models.ensure("m", tmp_path / "a", entry=entry).read_bytes() == CONTENT
+    assert server.ranges == [None] * 3
+    server.statuses = [404]
+    with pytest.raises(models.requests.HTTPError, match="404"):
+        models.ensure("m", tmp_path / "b", entry=entry)
+    assert len(server.ranges) == 4
+
+
+def test_waiting_for_the_lock_is_told_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "LOCK_POLL_S", 0.02)
+    lock, told, done = tmp_path / "m.bin.lock", [], threading.Event()
+
+    def second():
+        with models.locked(lock, on_wait=lambda: told.append(time.monotonic())):
+            done.set()
+    with models.locked(lock):
+        waiter = threading.Thread(target=second)
+        waiter.start()
+        time.sleep(0.3)
+        assert len(told) == 1 and not done.is_set()
+    waiter.join(5)
+    assert done.is_set() and len(told) == 1
+    with models.locked(lock, on_wait=lambda: pytest.fail("told without waiting")):
+        pass
 
 
 def test_a_wrong_checksum_removes_the_download(server, tmp_path):

@@ -1,4 +1,3 @@
-import os
 import subprocess
 import wave
 from pathlib import Path
@@ -8,23 +7,6 @@ import pytest
 from local_transcribe import media, proc
 
 FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def ffmpeg_or_skip() -> str:
-    """ffmpeg as the app finds it (LT_FFMPEG_DIR, else the PATH), with ffprobe beside it. Without them the test is
-    skipped, unless LT_REQUIRE_ENGINE=1: CI that means to run these must not pass by skipping them."""
-    try:
-        media.tool("ffprobe")
-        return media.tool("ffmpeg")
-    except FileNotFoundError as e:
-        if os.environ.get("LT_REQUIRE_ENGINE") == "1":
-            pytest.fail(str(e))
-        pytest.skip(str(e))
-
-
-@pytest.fixture
-def ffmpeg() -> str:
-    return ffmpeg_or_skip()
 
 
 def test_probe_and_extract_an_mp3(ffmpeg):

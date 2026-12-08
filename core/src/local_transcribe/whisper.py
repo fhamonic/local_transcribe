@@ -84,7 +84,9 @@ def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None,
     `log_path` (the server's log, written with --print-progress), on_progress(percent) follows the server, and
     Stalled is raised when the percentage has not moved for `stall_s`; the caller then stops the server, which ends the
     request. The server prints every 5% of the audio, so by default `stall_s` is STALL_S, or a 5% step at half real
-    time when that is longer (audio over 3 h 20 min)."""
+    time when that is longer (audio over 3 h 20 min). Until the first percentage, the limit is the whole file at half
+    real time: that line comes only after VAD, the mel and 5% of the decoding, and a server whose stderr is buffered
+    (a file on Windows may be) prints none before it ends."""
     result, error = {}, []
 
     def post():
@@ -95,23 +97,26 @@ def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None,
 
     if log_path and stall_s is None:
         stall_s = max(STALL_S, _seconds(wav) / 10)
+    first_s = max(stall_s, 2 * _seconds(wav)) if log_path else None
     start = _size(log_path)
     thread = threading.Thread(target=post, daemon=True)
     thread.start()
     if on_progress:
         on_progress(0)
-    last, moved = 0, time.monotonic()
+    last, moved, printed = 0, time.monotonic(), False
     while thread.is_alive():
         thread.join(_POLL_S)
         if not log_path:
             continue
         found = _PROGRESS.findall(_log_since(log_path, start))
         if found and int(found[-1]) != last:
-            last, moved = int(found[-1]), time.monotonic()
+            last, moved, printed = int(found[-1]), time.monotonic(), True
             if on_progress:
                 on_progress(last)
-        elif thread.is_alive() and time.monotonic() - moved > stall_s:
-            raise Stalled(f"whisper-server has stayed at {last}% for {stall_s / 60:.0f} min; see its log {log_path}")
+        elif thread.is_alive() and time.monotonic() - moved > (stall_s if printed else first_s):
+            what = f"has stayed at {last}% for {stall_s / 60:.0f} min" if printed else \
+                f"has printed no progress in {first_s / 60:.0f} min"
+            raise Stalled(f"whisper-server {what}; see its log {log_path}")
     if error:
         raise error[0]
     if "segments" not in result:

@@ -103,15 +103,16 @@ def start(fake, a, log_dir) -> supervisor.Server:
 
 def gone(pid: int, within: float = 5) -> bool:
     deadline = time.monotonic() + within
-    while time.monotonic() < deadline:
+    while True:
         try:
             with open(f"/proc/{pid}/stat") as f:
                 if f.read().rsplit(")", 1)[1].split()[0] == "Z":
                     return True
         except FileNotFoundError:
             return True
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(0.05)
-    return False
 
 
 def test_the_server_runs_in_the_models_folder_with_bare_model_names(fake, tmp_path, monkeypatch):
@@ -312,13 +313,18 @@ time.sleep(60)
 def test_the_server_dies_with_a_killed_core(fake, tmp_path):
     core = subprocess.Popen([sys.executable, "-c", PARENT, *map(str, fake), str(tmp_path / "logs")],
                             stdout=subprocess.PIPE, text=True)
+    pid = None
     try:
         pid = int(core.stdout.readline())
         assert not gone(pid, within=0.2)
     finally:
         core.kill()
         core.wait()
-    assert gone(pid)
+    try:
+        assert gone(pid)
+    finally:
+        if pid is not None and not gone(pid, within=0):  # a regression must not leave a server behind
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_every_child_gets_no_window_and_utf8(fake, tmp_path, monkeypatch):

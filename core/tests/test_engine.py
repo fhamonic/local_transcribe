@@ -9,7 +9,7 @@ import pytest
 
 from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
-from test_media import ffmpeg_or_skip
+from conftest import ffmpeg_or_skip
 from test_supervisor import Impostor, taken_first
 
 pytestmark = pytest.mark.engine

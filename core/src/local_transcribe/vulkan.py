@@ -54,15 +54,21 @@ def parse_devices(log: str, env: dict | None = None) -> list[Device]:
 _NO_LIBRARY = re.compile(r"error while loading shared libraries: .*")
 
 
+class ListingFailed(EngineError):
+    """`--help` ended in an error without listing a device: a Vulkan driver that crashes while it is asked, for
+    instance. The CPU may still work, so callers go on without these GPUs."""
+
+
 def list_devices(server: Path, env: dict | None = None, timeout: float = 60) -> list[Device]:
     """The Vulkan devices `server` sees with `env` added to the environment. Raises EngineError when the engine cannot
-    start at all, which would otherwise look like a machine without a GPU."""
+    start at all, which would otherwise look like a machine without a GPU, and ListingFailed when it started but
+    failed before listing any device."""
     server = Path(os.path.abspath(server))
     try:
         # Run from its own folder: ggml also loads backend libraries it finds in the current one
         out = proc.run([str(server), "--help"], cwd=server.parent, env=clean_env(env), timeout=timeout)
     except subprocess.TimeoutExpired:
-        return []
+        raise ListingFailed(f"{server} --help took over {timeout:.0f} s") from None
     except OSError as e:
         raise EngineError(f"cannot run {server}: {e.strerror or e}") from e
     text = out.stdout + "\n" + out.stderr
@@ -70,6 +76,8 @@ def list_devices(server: Path, env: dict | None = None, timeout: float = 60) -> 
     missing = _NO_LIBRARY.search(text)
     if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
         raise EngineError(f"{server} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
+    if not devices and out.returncode != 0:  # --help exits 0 with or without a GPU
+        raise ListingFailed(f"{server} --help ended with {proc.exit_reason(out.returncode)}")
     return devices
 
 
@@ -117,11 +125,18 @@ def other_driver_envs() -> list[dict]:
     return [{"VK_ICD_FILENAMES": str(m), "VK_DRIVER_FILES": str(m)} for m in icd_manifests()]
 
 
-def candidates(server: Path) -> list[Device]:
+def candidates(server: Path, report=None) -> list[Device]:
     """Every (driver, device) way the engine can reach a GPU: first as the loader offers them by default, then through
     other_driver_envs(). Discrete GPUs come before integrated ones; duplicates (the same device through the same
-    driver) are dropped."""
-    listings = [list_devices(server)] + [list_devices(server, env) for env in other_driver_envs()]
+    driver) are dropped. A listing that fails is told to `report` and skipped: one broken driver must not hide the
+    others, nor the CPU."""
+    listings = []
+    for env in [None, *other_driver_envs()]:
+        try:
+            listings.append(list_devices(server, env))
+        except ListingFailed as e:
+            if report:
+                report(f"no GPU listed{' with ' + ' '.join(f'{k}={v}' for k, v in env.items()) if env else ''}: {e}")
     unique, seen = [], set()
     for devices in listings:
         # Twin cards share a name and a driver: counted within one listing, both stay, and the next listing of the

@@ -6,7 +6,6 @@ import email.policy
 import io
 import json
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -17,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import supervisor, whisper
+from local_transcribe import media, supervisor, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -58,6 +57,7 @@ class Handler(BaseHTTPRequestHandler):
                 body += block
         request["received"] = int(self.headers["Content-Length"]) - left
         if stub.keep:
+            request["tail"] = bytes(body[-64:])
             request.update(parse_multipart(self.headers["Content-Type"], bytes(body)))
         answer = json.dumps(stub.answer(request)).encode()
         self.send_response(200)
@@ -119,10 +119,12 @@ def wav_frames(content: bytes) -> tuple:
 
 def test_transcribe_sends_the_wav_and_its_fields_as_multipart_with_a_length(stub, tmp_path):
     wav = make_wav(tmp_path / "audio.wav", 1)
-    whisper.transcribe(stub.url, wav, "fr")
+    whisper.transcribe(stub.url, wav, "fr", timeout=10)  # a Content-Length too long would wait for bytes that never come
     (request,) = stub.requests
     assert "Transfer-Encoding" not in request["headers"]
     assert request["received"] == int(request["headers"]["Content-Length"])
+    boundary = request["headers"]["Content-Type"].split("boundary=")[1]
+    assert request["tail"].endswith(f"\r\n--{boundary}--\r\n".encode())  # one too short loses the last byte
     assert request["fields"] == {**whisper.TRANSCRIBE, "language": "fr"} and not request["defects"]
     assert request["files"] == {"file": ("audio.wav", "audio/wav", wav.read_bytes())}
 
@@ -261,11 +263,34 @@ def test_the_default_stall_limit_grows_with_the_audio(stub, tmp_path, fast_poll,
     monkeypatch.setattr(whisper, "STALL_S", 0.3)
     log = tmp_path / "whisper-server.log"
     log.touch()
-    stub.answer = stub.hang
+
+    def answer(request):
+        progress_lines(log, 5)
+        return stub.hang(request)
+    stub.answer = answer
     t = time.monotonic()
-    with pytest.raises(whisper.Stalled):
+    with pytest.raises(whisper.Stalled, match="stayed at 5%"):
         whisper.transcribe(stub.url, make_wav(tmp_path / "audio.wav", 12), "fr", log)
     assert 1.2 <= time.monotonic() - t < 4  # a tenth of 12 s, over STALL_S
+
+
+def test_a_server_that_prints_no_progress_gets_the_whole_file_at_half_real_time(stub, tmp_path, fast_poll):
+    """Its first line comes after VAD, the mel and 5% of the decoding, and a buffered stderr may hold them all until
+    the end: before any line, only twice the audio's length is a stall."""
+    log = tmp_path / "whisper-server.log"
+    log.touch()
+    wav = make_wav(tmp_path / "audio.wav", 0.8)
+
+    def slow(request):
+        time.sleep(1.2)  # over stall_s, under twice the audio
+        return {"segments": []}
+    stub.answer = slow
+    assert whisper.transcribe(stub.url, wav, "fr", log, stall_s=0.3) == {"segments": []}
+    stub.answer = stub.hang
+    t = time.monotonic()
+    with pytest.raises(whisper.Stalled, match="no progress"):
+        whisper.transcribe(stub.url, wav, "fr", log, stall_s=0.3)
+    assert 1.6 <= time.monotonic() - t < 4
 
 
 MUSIC = ("0.25*sin(2*PI*220*pow(2,mod(floor(t*4)*7,12)/12)*t)*(1-0.7*mod(t*4,1))"
@@ -273,7 +298,7 @@ MUSIC = ("0.25*sin(2*PI*220*pow(2,mod(floor(t*4)*7,12)/12)*t)*(1-0.7*mod(t*4,1))
 
 
 def intro_then_jfk(out: Path, expression: str, seconds: int, speech=True) -> Path:
-    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc=exprs='{expression}':s=16000:d={seconds}"]
+    cmd = [media.tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", f"aevalsrc=exprs='{expression}':s=16000:d={seconds}"]
     if speech:
         cmd += ["-i", str(FIXTURES / "jfk.mp3"), "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1"]
     subprocess.run(cmd + ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(out)], check=True)
@@ -281,9 +306,7 @@ def intro_then_jfk(out: Path, expression: str, seconds: int, speech=True) -> Pat
 
 
 @pytest.mark.engine
-def test_detection_finds_speech_after_a_minute_of_silence_or_music(engine, tmp_path):
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg not on PATH")
+def test_detection_finds_speech_after_a_minute_of_silence_or_music(engine, ffmpeg, tmp_path):
     server, folder = engine
     silence_jfk = intro_then_jfk(tmp_path / "silence_jfk.wav", "0", 60)
     music_jfk = intro_then_jfk(tmp_path / "music_jfk.wav", MUSIC, 60)

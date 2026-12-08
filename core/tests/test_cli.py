@@ -85,7 +85,7 @@ def test_ctrl_c_is_cancelled_with_130(stub, capsys):
 
 def test_a_file_alone_is_transcribed(stub, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(supervisor, "gpu_attempts", lambda server: [])
+    monkeypatch.setattr(supervisor, "gpu_attempts", lambda server, report=None: [])
     Path("devices").touch()
     video = FIXTURES / "jfk.mp3"
     assert cli.main([str(video)]) == 0 and stub.calls[-1].source == video
@@ -134,6 +134,18 @@ def test_signal_handlers_are_restored_after_a_run(stub):
             signal.signal(s, handler)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGHUP")
+def test_a_signal_ignored_by_the_caller_stays_ignored(stub):
+    """`nohup local-transcribe ...` over SSH: the hangup at logout must not end the run."""
+    saved = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        stub.body = lambda progress: os.kill(os.getpid(), signal.SIGHUP)
+        assert cli.main(["transcribe", "talk.mp3"]) == 0
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, saved)
+
+
 def test_devices_lists_every_gpu_as_gpu_n_counts_them(tmp_path, monkeypatch, capsys):
     if sys.platform == "win32":
         pytest.skip("the fake server is started through its shebang")
@@ -166,7 +178,7 @@ import sys
 from pathlib import Path
 from local_transcribe import cli, models, vulkan
 
-def ensure(name, folder, on_progress=None, entry=None):
+def ensure(name, folder, on_progress=None, entry=None, on_wait=None):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / models.manifest()[name]["file"]
     path.touch()

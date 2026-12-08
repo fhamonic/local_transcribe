@@ -73,11 +73,11 @@ def cpu_threads() -> int:
     return max(4, (os.cpu_count() or 8) // 2)
 
 
-def gpu_attempts(server: Path) -> list[Attempt]:
+def gpu_attempts(server: Path, report=None) -> list[Attempt]:
     """An attempt for every GPU the engine can reach, integrated ones included, in the order `--device gpu:N` counts
-    them: the list `local-transcribe devices` prints."""
+    them: the list `local-transcribe devices` prints. `report` hears of listings that failed."""
     attempts = []
-    for d in vulkan.candidates(server):
+    for d in vulkan.candidates(server, report):
         env = dict(d.env)
         if d.needs_coopmat_off:
             env["GGML_VK_DISABLE_COOPMAT"] = "1"
@@ -85,7 +85,7 @@ def gpu_attempts(server: Path) -> list[Attempt]:
     return attempts
 
 
-def ladder(server: Path, device: str = "auto") -> list[Attempt]:
+def ladder(server: Path, device: str = "auto", report=None) -> list[Attempt]:
     """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the N-th of
     gpu_attempts(), and nothing else)."""
     if not re.fullmatch(r"auto|cpu|gpu:\d+", device):
@@ -93,7 +93,7 @@ def ladder(server: Path, device: str = "auto") -> list[Attempt]:
     cpu = Attempt("CPU", flags=["-ng", "-t", str(cpu_threads())])
     if device == "cpu":
         return [cpu]
-    gpus = gpu_attempts(server)
+    gpus = gpu_attempts(server, report)
     if device.startswith("gpu:"):
         n = int(device[4:])
         if n >= len(gpus):
