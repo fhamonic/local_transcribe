@@ -1,0 +1,11 @@
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake make g++ ca-certificates libvulkan-dev spirv-headers glslc mesa-vulkan-drivers vulkan-tools \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth=1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp /app \
+    && test "$(git -C /app rev-parse HEAD)" = "d1be6fde11ac6e0407606b4e42fe72d34add8037" \
+    && git -C /app fetch -q --depth=2 origin a46fadb36a9bbaf40021c5135fb3ee34cca6a42b \
+    && git -C /app cherry-pick -n a46fadb36a9bbaf40021c5135fb3ee34cca6a42b
+WORKDIR /app
+RUN cmake -S . -B build -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    && cmake --build build -j$(nproc) --target whisper-server whisper-cli
