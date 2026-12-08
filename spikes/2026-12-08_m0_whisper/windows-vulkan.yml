@@ -1,0 +1,296 @@
+# whisper-server and whisper-cli with the Vulkan backend: a Windows x64 zip and a portable Linux x64 tar.gz.
+# Milestone 0, PLAN.md section 9. Written 2026-12-08 and not run yet.
+#
+# To use: copy this file to .github/workflows/ of a PRIVATE repository, then Actions > whisper-vulkan > Run workflow.
+# The workflow checks out ggml-org/whisper.cpp itself; the repository holding it needs no other file.
+# How to test the Windows zip: WINDOWS_TEST.md next to this file.
+#
+# Upstream files the steps copy. The line numbers refer to these commits:
+#   [L-REL]  llama.cpp .github/workflows/release.yml at aa16847d7c49c1094d076dc8e1cdd2413b485a98
+#            (master on 2026-12-08; the file last changed in 18264f8ee545, 2026-12-02)
+#            https://github.com/ggml-org/llama.cpp/blob/aa16847d7c49c1094d076dc8e1cdd2413b485a98/.github/workflows/release.yml
+#   [L-VK]   llama.cpp .github/workflows/build-vulkan.yml at the same commit
+#            https://github.com/ggml-org/llama.cpp/blob/aa16847d7c49c1094d076dc8e1cdd2413b485a98/.github/workflows/build-vulkan.yml
+#   [W-REL]  whisper.cpp .github/workflows/release.yml at the pinned commit below
+#            https://github.com/ggml-org/whisper.cpp/blob/140136efff9100c7888b276182073c138c4e4fde/.github/workflows/release.yml
+#   [VIBE]   thewh1teagle/vibe server/libs/libs.chore, lines 118-123 (the MSVC mutex define)
+#            https://github.com/thewh1teagle/vibe/blob/0a957b082d862e9e3b53285423bdc7fdf95d9df6/server/libs/libs.chore#L118-L123
+
+name: whisper-vulkan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # whisper.cpp master "sync : sync ggml", committed 2026-12-07T16:14:02Z: the last of the 117 commits of the
+  # 2026-12-07 ggml sync, and master HEAD on 2026-12-08 (all 53 upstream checks green, none of them MSVC + Vulkan).
+  # The sync carries llama.cpp #33123 as whisper.cpp commit c40fbe0fc15850133bd8fc0914bd692e2771676b, which changes
+  # ggml/src/ggml-vulkan/ggml-vulkan.cpp (AMD RDNA1 misclassification on the Windows driver, FA subgroup guard).
+  # The newest tag, v1.9.6 (2026-11-23), does not have it, and no newer tag existed on 2026-12-08.
+  WHISPER_SHA: 140136efff9100c7888b276182073c138c4e4fde
+  # Latest LunarG SDK on 2026-12-08 (https://vulkan.lunarg.com/sdk/latest/windows.txt and linux.txt).
+  # [L-REL] line 1118 pins 1.4.357.0.
+  VULKAN_VERSION: 1.4.363.1
+  # Published by LunarG: https://sdk.lunarg.com/sdk/sha/1.4.363.1/windows/vulkansdk-windows-X64-1.4.363.1.exe.txt
+  VULKAN_SHA256_WINDOWS: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+  # Published by LunarG: https://sdk.lunarg.com/sdk/sha/1.4.363.1/linux/vulkansdk-linux-x86_64-1.4.363.1.tar.xz.txt
+  VULKAN_SHA256_LINUX: b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33eb8
+
+jobs:
+  windows:
+    # [L-REL] lines 1110-1114: the job that builds ggml-vulkan.dll runs on windows-2025.
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        # pwsh, not bash: Git Bash would rewrite /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR into a path.
+        # A pwsh step fails only on the exit code of its last native command, hence the $LASTEXITCODE checks.
+        shell: pwsh
+
+    steps:
+      - name: Checkout whisper.cpp at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_SHA }}
+          path: whisper.cpp
+          persist-credentials: false
+
+      - name: Check the commit
+        run: |
+          $head = git -C whisper.cpp rev-parse HEAD
+          if ($head -ne $env:WHISPER_SHA) { throw "checked out $head, expected $env:WHISPER_SHA" }
+
+      # [L-REL] lines 1141-1148 (the same lines are in [L-VK] lines 204-210): download, silent install, VULKAN_SDK and
+      # PATH. Changes: the version above, a sha256 check, and Start-Process -Wait so the step cannot end before the
+      # installer does (upstream runs it with "&"); the arm64 component argument is dropped.
+      - name: Install Vulkan SDK
+        run: |
+          $installer = "$env:RUNNER_TEMP\VulkanSDK-Installer.exe"
+          curl.exe -fsS -o $installer -L "https://sdk.lunarg.com/sdk/download/${env:VULKAN_VERSION}/windows/vulkansdk-windows-X64-${env:VULKAN_VERSION}.exe"
+          if ($LASTEXITCODE -ne 0) { throw "download failed ($LASTEXITCODE)" }
+          $sha = (Get-FileHash -Algorithm SHA256 $installer).Hash
+          if ($sha -ne $env:VULKAN_SHA256_WINDOWS) { throw "installer sha256 $sha, expected $env:VULKAN_SHA256_WINDOWS" }
+          $p = Start-Process -FilePath $installer -ArgumentList '--accept-licenses','--default-answer','--confirm-command','install' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          if (-not (Test-Path "C:\VulkanSDK\${env:VULKAN_VERSION}\bin\glslc.exe")) { throw "glslc.exe missing after install" }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\${env:VULKAN_VERSION}"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\${env:VULKAN_VERSION}\bin"
+
+      # Flags: [W-REL] lines 172-180 (windows job: -A x64, BUILD_SHARED_LIBS=ON, GGML_NATIVE=OFF, and on x64
+      # GGML_BACKEND_DL=ON with GGML_CPU_ALL_VARIANTS=ON), plus GGML_VULKAN=ON as in [L-REL] line 1125 and
+      # [VIBE] lines 118-123 for /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR (builds from VS 17.10 on otherwise need
+      # MSVCP140.dll 14.40 or newer). Default Visual Studio generator, i.e. MSVC, like [L-REL]'s x64 Vulkan entry
+      # (lines 1122-1125, no -G) and [W-REL]'s msbuild. Under MSVC, GGML_CPU_ALL_VARIANTS skips the ivybridge,
+      # piledriver, cooperlake, zen4 and sapphirerapids variants.
+      - name: Configure
+        run: |
+          cmake -S whisper.cpp -B build -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=ON `
+            -DGGML_NATIVE=OFF `
+            -DGGML_BACKEND_DL=ON `
+            -DGGML_CPU_ALL_VARIANTS=ON `
+            -DGGML_VULKAN=ON `
+            -DWHISPER_BUILD_TESTS=OFF `
+            "-DCMAKE_CXX_FLAGS_INIT=/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR" | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) { throw "configure failed ($LASTEXITCODE)" }
+          # ggml-vulkan leaves out shader features the installed glslc cannot compile; these lines say which.
+          Select-String -Path configure.log -Pattern 'glslc|Vulkan|OpenMP' | ForEach-Object { $_.Line }
+
+      # [W-REL] lines 182-185 build every target (msbuild ALL_BUILD); this is the same through cmake.
+      - name: Build
+        run: |
+          cmake --build build --config Release -j $env:NUMBER_OF_PROCESSORS
+          if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+
+      # [W-REL] lines 223-226 zip build/bin/Release with Compress-Archive; here only the two executables, the
+      # ggml*/whisper* DLLs and LICENSE, plus DEPENDENTS.txt (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt.
+      # ggml-vulkan.dll and ggml-cpu-*.dll are loaded at run time and their load failures are silent, so a zip without
+      # them would run on the CPU without saying so: the step fails instead.
+      - name: Pack
+        run: |
+          $bin = "build\bin\Release"
+          $name = "whisper-vulkan-win-x64-" + $env:WHISPER_SHA.Substring(0, 7)
+          foreach ($f in 'whisper-server.exe', 'whisper-cli.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll') {
+            if (-not (Test-Path "$bin\$f")) { throw "missing $bin\$f" }
+          }
+          if (-not (Get-ChildItem "$bin\ggml-cpu-*.dll")) { throw "no ggml-cpu-*.dll in $bin" }
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item "$bin\whisper-server.exe", "$bin\whisper-cli.exe", "$bin\ggml*.dll", "$bin\whisper*.dll" $name
+          Copy-Item whisper.cpp\LICENSE $name
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $files = Get-ChildItem $name -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Sort-Object Name
+          $deps = foreach ($f in $files) {
+            "===== $($f.Name)"
+            & $dumpbin /nologo /dependents $f.FullName
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $($f.Name) ($LASTEXITCODE)" }
+          }
+          $shipped = $files | ForEach-Object { $_.Name.ToLower() }
+          $system = $deps | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1].ToLower() } } |
+            Where-Object { $_ -notin $shipped } | Sort-Object -Unique
+          $summary = @("DLLs imported but not in this zip (from Windows, the GPU driver or the VC++ runtime):") + @($system | ForEach-Object { "  $_" }) +
+            @("", "ggml-cpu-*.dll and ggml-vulkan.dll are not imported by any file: whisper-server loads them at start from its own folder.", "")
+          ($summary + $deps) | Out-File "$name\DEPENDENTS.txt" -Encoding utf8
+          $summary | Write-Output
+
+          $msvc = ($dumpbin -split '\\MSVC\\')[1].Split('\')[0]
+          @(
+            "whisper.cpp $env:WHISPER_SHA (ggml-org/whisper.cpp)"
+            "Vulkan SDK $env:VULKAN_VERSION (LunarG)"
+            "MSVC toolset $msvc, $(cmake --version | Select-Object -First 1)"
+            "runner $env:ImageOS $env:ImageVersion, run $env:GITHUB_RUN_ID, $(Get-Date -Format o)"
+            "flags: -A x64 -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON -DWHISPER_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS_INIT=/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"
+          ) | Out-File "$name\BUILD_INFO.txt" -Encoding utf8
+
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $zipsha = (Get-FileHash -Algorithm SHA256 "$name.zip").Hash.ToLower()
+          "$zipsha  $name.zip" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Get-ChildItem $name | Format-Table Name, Length -AutoSize | Out-String | Write-Output
+          Add-Content $env:GITHUB_ENV "PACKAGE=$name.zip"
+          Add-Content $env:GITHUB_ENV "PACKAGE_DIR=$name"
+
+      # [L-REL] lines 1203-1207: upload the archive as it is (archive: false), not zipped again.
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      # The runner has no GPU: this only shows that the executables start with the DLLs of the zip.
+      - name: Start test
+        continue-on-error: true
+        run: |
+          & "$env:PACKAGE_DIR\whisper-server.exe" --help
+          "whisper-server --help exit code: $LASTEXITCODE"
+          & "$env:PACKAGE_DIR\whisper-cli.exe" --help
+          "whisper-cli --help exit code: $LASTEXITCODE"
+
+  linux:
+    # [L-REL] lines 252-264: ubuntu-vulkan builds x64 on ubuntu-22.04, so glibc 2.35 is the floor.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        # bash with -e and -o pipefail
+        shell: bash
+
+    steps:
+      - name: Checkout whisper.cpp at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_SHA }}
+          path: whisper.cpp
+          persist-credentials: false
+
+      - name: Check the commit
+        run: |
+          head=$(git -C whisper.cpp rev-parse HEAD)
+          [ "$head" = "$WHISPER_SHA" ] || { echo "checked out $head, expected $WHISPER_SHA"; exit 1; }
+
+      # [L-VK] lines 114-125 (ubuntu-llvmpipe job, ubuntu-26.04): LunarG tarball, unpacked with one path component
+      # stripped. Changes: the version is pinned instead of read from linux.txt, the file is named by version (same
+      # 366,690,104 bytes as vulkan_sdk.tar.xz on 2026-12-08), the sha256 is checked, and curl + tar replace
+      # llama.cpp's local unarchive-tar action. [L-REL] lines 279-286 take the SDK from LunarG's jammy apt repo
+      # instead, which stops at 1.4.313.0, and ggml-vulkan leaves out shader features an older glslc lacks.
+      # LunarG states its Linux binaries need glibc 2.35 or newer, which 22.04 has.
+      - name: Install Vulkan SDK
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/vulkan_sdk.tar.xz" \
+            "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_VERSION.tar.xz"
+          echo "$VULKAN_SHA256_LINUX  $RUNNER_TEMP/vulkan_sdk.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/vulkan_sdk"
+          tar -xJf "$RUNNER_TEMP/vulkan_sdk.tar.xz" -C "$RUNNER_TEMP/vulkan_sdk" --strip-components=1
+          rm "$RUNNER_TEMP/vulkan_sdk.tar.xz"
+          test -f "$RUNNER_TEMP/vulkan_sdk/setup-env.sh"
+
+      # Flags: [L-REL] lines 300-311 (CMAKE_INSTALL_RPATH='$ORIGIN', CMAKE_BUILD_WITH_INSTALL_RPATH=ON,
+      # GGML_BACKEND_DL=ON, GGML_NATIVE=OFF, GGML_CPU_ALL_VARIANTS=ON, GGML_VULKAN=ON) and [W-REL] lines 114-124
+      # (ubuntu-cpu: CMAKE_BUILD_TYPE=Release), plus BUILD_SHARED_LIBS=ON and WHISPER_BUILD_TESTS=OFF as on Windows.
+      # CMAKE_PREFIX_PATH and GGML_CCACHE=OFF as in build_linux.sh next to this file, the local build of the same
+      # recipe (which builds v1.9.5 + a46fadb in an ubuntu:22.04 container; this job builds the pinned master commit,
+      # which contains a46fadb). WHISPER_BUILD_IS_DEV stays at its default (ON): this is a master commit, not a tag.
+      # setup-env.sh as in [L-VK] line 145; environment does not carry over between steps, so it is sourced here.
+      - name: Configure and build
+        run: |
+          source "$RUNNER_TEMP/vulkan_sdk/setup-env.sh"
+          glslc --version
+          cmake -S whisper.cpp -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU_ALL_VARIANTS=ON \
+            -DGGML_VULKAN=ON \
+            -DCMAKE_PREFIX_PATH="$VULKAN_SDK" \
+            -DGGML_CCACHE=OFF \
+            -DWHISPER_BUILD_TESTS=OFF | tee configure.log
+          grep -E 'glslc|Vulkan|OpenMP' configure.log || true
+          cmake --build build --config Release -j "$(nproc)"
+          for f in whisper-server whisper-cli libwhisper.so libggml.so libggml-base.so libggml-vulkan.so; do
+            test -e "build/bin/$f" || { echo "missing build/bin/$f"; exit 1; }
+          done
+          ls build/bin/libggml-cpu-*.so > /dev/null
+
+      # The newest symbol versions the binaries need (glibc, libstdc++), their RUNPATH and NEEDED libraries.
+      # Command from the research notes: objdump -T ... | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      - name: Check portability
+        run: |
+          cd build/bin
+          mapfile -t elfs < <(find . -maxdepth 1 -type f -exec sh -c 'file -b "$1" | grep -q "^ELF"' _ {} \; -print | sort)
+          newest() { objdump -T "$@" 2>/dev/null | grep -o "$PATTERN" | sort -uV | tail -1 || true; }
+          {
+            echo "newest GLIBC:   $(PATTERN='GLIBC_[0-9][0-9.]*' newest "${elfs[@]}")"
+            echo "newest GLIBCXX: $(PATTERN='GLIBCXX_[0-9][0-9.]*' newest "${elfs[@]}")"
+            echo "newest CXXABI:  $(PATTERN='CXXABI_[0-9][0-9.]*' newest "${elfs[@]}")"
+            echo "built on: $(lsb_release -ds), $(ldd --version | head -1), $(gcc --version | head -1)"
+            echo
+            echo "file | newest GLIBC | RUNPATH | NEEDED"
+            for f in "${elfs[@]}"; do
+              echo "${f#./} | $(PATTERN='GLIBC_[0-9][0-9.]*' newest "$f") | $(readelf -d "$f" | grep -oP '(RUNPATH|RPATH).*\[\K[^]]*' || true) | $(readelf -d "$f" | grep -oP 'NEEDED.*\[\K[^]]*' | tr '\n' ' ' || true)"
+            done
+          } | tee PORTABILITY.txt
+          cat PORTABILITY.txt >> "$GITHUB_STEP_SUMMARY"
+          max=$(PATTERN='GLIBC_[0-9][0-9.]*' newest "${elfs[@]}")
+          if [ "$(printf '%s\n' "$max" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+            echo "::warning::binaries need $max, newer than Ubuntu 22.04's GLIBC_2.35"
+          fi
+
+      # [W-REL] lines 126-131 (ubuntu-cpu "Pack artifacts"), same layout: all of build/bin under one top folder.
+      - name: Pack
+        run: |
+          name="whisper-vulkan-linux-x64-${WHISPER_SHA:0:7}"
+          cp whisper.cpp/LICENSE build/bin/
+          printf 'whisper.cpp %s\nVulkan SDK %s (LunarG tarball)\n' "$WHISPER_SHA" "$VULKAN_VERSION" > build/bin/BUILD_INFO.txt
+          tar -czvf "$name.tar.gz" --transform "s,^\.,$name," -C build/bin .
+          sha256sum "$name.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PACKAGE=$name.tar.gz" >> "$GITHUB_ENV"
+
+      # [L-REL] lines 319-323: upload the tar.gz as it is.
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      # No GPU on the runner. Shows that the executables start, and how libggml-vulkan.so resolves the Vulkan loader
+      # without the SDK's LD_LIBRARY_PATH (at run time only the system's libvulkan.so.1 and a driver are needed).
+      - name: Start test
+        continue-on-error: true
+        run: |
+          ldd build/bin/libggml-vulkan.so | grep -E 'vulkan|not found' || true
+          for exe in whisper-server whisper-cli; do
+            code=0; "build/bin/$exe" --help > "$RUNNER_TEMP/$exe.help" 2>&1 || code=$?
+            echo "$exe --help exit code: $code"; head -n 5 "$RUNNER_TEMP/$exe.help"
+          done
