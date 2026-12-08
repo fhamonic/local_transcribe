@@ -470,7 +470,7 @@ Status on 2026-12-08: the first slice is in [core/](core/) (branch `m1`), run on
 
 **M6. Release.** Signing, updater, diagnostics and self-repair, French and English UI, user guide.
 
-## 10. Decisions (2026-12-08)
+## 10. Decisions (2026-12-08 and 2026-12-09)
 
 | # | Question | Decision | What it changes |
 |---|---|---|---|
@@ -482,6 +482,7 @@ Status on 2026-12-08: the first slice is in [core/](core/) (branch `m1`), run on
 | 6 | Default diarization engine: speakrs (A) or NeMo's Nemotron (B)? | B, NeMo's Nemotron; speakrs stays as an option on the CPU | Decided by the rule set before the last listening: B if most disputed stretches were the main speaker. All 14 were (section 3.6). A's lead in agreement with pyannote was mostly pyannote agreeing with itself; the extra speakers A finds are mostly the main person split off. B passes the speed criterion (502× on the GPU, 42× on CPU), is prebuilt for Windows and takes 0.13 GB of GPU memory. Still to check by ear: B giving a guest's speech to the main speaker (M0 status, section 9). |
 | 7 | What "voice identification" means | The YouTuber registers their own voice, and those of other YouTubers in the video, as references; the transcript names each speaker after the registered voice it matches | Section 2. What the diarization engine must get right is the naming of registered people: merging another person into a registered one gives that person's words the wrong name, while splitting a registered person is undone when each part matches the reference (section 3.6). |
 | 8 | The VC++ and OpenMP runtime DLLs in the Windows zip (2026-12-08) | The owner holds no Visual Studio licence yet, and the project stays private for a while | The CI zip bundles the DLLs for the owner's own tests. Before a build goes to anyone else, either a licence covers redistributing them, or the installer runs Microsoft's VC++ redistributable and the zip drops them. |
+| 9 | ggml's cooperative-matrix shaders on Windows with AMD's driver (2026-12-09) | Tried on first, then off if that attempt fails; off only on Linux, where they abort | Large-v3 runs 9 to 14% faster with them on and passes the criteria; which setting is more accurate is not known without a hand-corrected transcript (section 3.6). The core has not yet run with them on under Windows: the next Windows session checks it ([WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md), section 7). |
 
 For decision 6, the reason the sentence route was first considered, pyannote's Hugging Face token, is met by both A and B: their weights download without a token and they run offline. Naming per speaker with three outcomes (section 5.3) works the same with either.
 
