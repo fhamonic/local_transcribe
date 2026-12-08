@@ -155,5 +155,8 @@ In order of expected value for the effort:
   person 1, so they measure pyannote's errors in that direction, not either engine's error rate overall.
 - Overlap counts as "person 1" here when person 1 talks over a guest; both are speaking.
 - The voice check and the naming use the same embedding network as pyannote's and speakrs's clustering.
+- The word counts use the word times stored in sniff_machine, and `whisper_words()` places about 2% of words more
+  than 0.5 s off, mostly the first words after a pause ([NOTE_vad_word_times.md](../2026-12-08_m0_whisper/NOTE_vad_word_times.md)).
+  Those words were scored at the wrong instant. The listening is not affected.
 - The listening times are rounded to the second; the private list (`local/work/m0_logs/listening_merges.md`) has the
   exact ranges.

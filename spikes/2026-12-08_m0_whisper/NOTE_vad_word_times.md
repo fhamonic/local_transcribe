@@ -3,7 +3,7 @@
 2026-12-08. For whoever maintains sniff_machine's transcription code (a person, or an agent working in that
 repository). It concerns `whisper_words()` in `helpers/whisper_client.py`, which this project ported to
 `core/src/local_transcribe/transcript.py`; the port now carries the fix. Everything shown comes from public audio
-(jfk and generated silence); the stored transcriptions contributed counts only.
+(jfk and generated silence); a 12-minute French recording and the stored transcriptions contributed counts only.
 
 ## Summary
 
@@ -19,7 +19,9 @@ repository). It concerns `whisper_words()` in `helpers/whisper_client.py`, which
   (section 5).
 - **The fix** (section 4) looks up each DTW time's offset among the segment starts on both sides of that time, not
   at the word's own token time. The end keeps the start's offset. On 79 minutes of public test audio, starts more
-  than 0.5 s away from whisper.cpp's own map fall from 515 words to 40 of 3242.
+  than 0.5 s away from whisper.cpp's own map fall from 515 words to 40 of 3242. On a 12-minute French recording
+  (real speech, 110 joins), they fall from 39 to 6 of 1957, and starts more than 2 s off from 11 to 0. The error is
+  reduced, not removed.
 - **What to change in sniff_machine** (section 6): port the lookup and the end rule, and skip whitespace-only
   segments. Recompute what was stored from the old word times.
 
@@ -125,6 +127,18 @@ Word starts further from it than:
 - **The rule was settled on 24 of the 48 requests.** On the other 24 it leaves 25 words more than 0.5 s off,
   against 92 for the last-point rule and 321 for `whisper_words()` now.
 - Silence and faint noise gave similar results.
+
+**Measured on real speech.** A 12-minute French recording sent through the app's command line (140136e,
+large-v3, RADV), with the same truth rebuilt from that request's log: 111 speech regions, 110 joins, 1957 words.
+
+| | 0.1 s | 0.5 s | 2 s | largest |
+| --- | --- | --- | --- | --- |
+| `whisper_words()` now | 132 | 39 | 11 | 10.6 s |
+| last point at or before the DTW time | 41 | 12 | 2 | 2.3 s |
+| the fix | 28 | 6 | 0 | 1.7 s |
+
+The old formula's rate here (2.0% of starts over 0.5 s) is close to how often the fix moves stored starts by more
+than 0.5 s (1.7%, section 5).
 
 **Limits.**
 
