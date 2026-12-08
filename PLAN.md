@@ -407,7 +407,7 @@ Status on 2026-12-08 (results in section 3.6):
   - Smaller hardware: turbo, its q8_0, the integrated GPU and the CPU.
   - Closed distribution: researched (section 3.5).
 - **Not done.**
-  - The Windows run. The build runs in this repository's GitHub Actions ([whisper-vulkan.yml](.github/workflows/whisper-vulkan.yml)), and the test on this machine's Windows partition follows [WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md).
+  - The Windows run. The Windows and Linux builds of whisper.cpp 140136e succeeded in this repository's GitHub Actions on 2026-12-08, first attempt (Windows job 8 min 41 s, Linux 10 min 41 s; [whisper-vulkan.yml](.github/workflows/whisper-vulkan.yml)). The test on this machine's Windows partition follows [WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md).
   - The NVIDIA cells.
   - C on the CPU over the 30 recordings: it is the reference itself, and its CPU speed is in section 3.1.
   - English, and the hand-corrected transcripts.
@@ -415,6 +415,8 @@ Status on 2026-12-08 (results in section 3.6):
   - Recognising people across videos with the vectors computed from the engines' turns (section 5.2).
 
 **M1. Pipeline from the command line.** `video in → project folder + SRT out` on Linux and Windows: ffmpeg, the engine supervisor with its choice of GPU driver and device, AMD's workaround, the log check and the fallback to the CPU (section 5.1), the Whisper sidecar, the model manager, the ported word and sentence code. Testers drop a video on an executable.
+
+Status on 2026-12-08: the Linux slice is in [core/](core/) (branch `m1`). `local-transcribe transcribe VIDEO` extracts the audio, downloads and verifies the models, starts `whisper-server` through the supervisor, picks French or English from Whisper's language probabilities, and writes the project folder (audio, raw result, words, sentences, SRT). The supervisor reproduces and handles Milestone 0's three failures in its engine tests (36 tests in all). The ported word timing gives the same words as sniff_machine on its 1087 stored results, and on the 12-minute sample the command line gives Milestone 0's words and DTW times exactly. It uses the CI build of whisper.cpp 140136e, the source of the Windows build: 88.9 s per request on the sample with RADV (8.3×, against 92.1 s for v1.9.5), with identical words. Not done: Windows, the executable, the engine download, SaT sentences.
 
 **M2. Speakers.** First the listening of NeMo's other direction (section 9, M0 status). Then NeMo's Nemotron behind `/diarize` (section 5.2), one vector per speaker computed by the core with WeSpeaker's ResNet34-LM in ONNX and checked first for recognition across videos on the named speakers, turns merged into the transcript, the voice library: name a speaker, recognise them in the next video. Still command line, with SRT and text carrying names.
 

@@ -2,20 +2,19 @@
 
 Milestone 0 (PLAN.md 3.6) found three ways a GPU engine fails on a user's machine, and this module guards each:
 - with nothing set, AMD's packaged Vulkan driver aborts on the first request while compiling ggml's
-  cooperative-matrix shaders: the attempt on that driver turns those shaders off, and every GPU attempt sends a
-  warm-up request before it is trusted;
+  cooperative-matrix shaders: the attempt on that driver, for a device that reports matrix cores, turns those shaders
+  off, and every GPU attempt sends a warm-up request before it is trusted;
 - a wrong device, or no usable Vulkan device, falls back to the CPU without any error: the server's log must show
   the model loaded on the chosen device;
 - the device order depends on the installed Vulkan layers: devices are picked by what the engine reports, not by a
   number decided in advance.
-Attempts go down a ladder: each GPU the engine can reach (discrete first, driver needing no workaround first), then
-the CPU."""
+Attempts go down a ladder: each GPU the engine can reach (discrete first, AMD's packaged driver after the others),
+then the CPU."""
 import io
 import os
 import re
 import socket
 import subprocess
-import sys
 import time
 import wave
 from dataclasses import dataclass, field
@@ -23,9 +22,11 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import vulkan
+from local_transcribe import http, proc, vulkan, whisper
+from local_transcribe.proc import EngineError
 
 HEALTH_TIMEOUT_S = 300  # loading large-v3 from a slow disk
+PORT_TRIES = 3
 
 
 @dataclass
@@ -43,25 +44,28 @@ class Server:
     process: subprocess.Popen
     log_path: Path
     backend: str  # "Vulkan0", "CPU", ... as the server's log names where the model went
+    # Where this process's lines begin: the log holds every port try of the attempt, and an earlier try's lines must
+    # not count for this one
+    log_start: int = 0
 
     def log(self) -> str:
-        return self.log_path.read_text(encoding="utf-8", errors="replace")
+        return self.log_path.read_bytes()[self.log_start:].decode("utf-8", errors="replace")
 
     def alive(self) -> bool:
         return self.process.poll() is None
 
     def stop(self) -> None:
-        if self.process.poll() is None:
+        # On SIGTERM whisper-server first finishes the request in flight, tens of seconds, for a result nobody reads
+        try:
             self.process.terminate()
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
+            self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            # Also reached when a second Ctrl+C lands in the wait: a hung server must not keep the GPU
+            if self.process.poll() is None:
                 self.process.kill()
                 self.process.wait()
-
-
-class EngineError(RuntimeError):
-    pass
 
 
 def cpu_threads() -> int:
@@ -69,21 +73,30 @@ def cpu_threads() -> int:
     return max(4, (os.cpu_count() or 8) // 2)
 
 
+def gpu_attempts(server: Path) -> list[Attempt]:
+    """An attempt for every GPU the engine can reach, integrated ones included, in the order `--device gpu:N` counts
+    them: the list `local-transcribe devices` prints."""
+    attempts = []
+    for d in vulkan.candidates(server):
+        env = dict(d.env)
+        if d.needs_coopmat_off:
+            env["GGML_VK_DISABLE_COOPMAT"] = "1"
+        attempts.append(Attempt(f"{d.name} ({d.driver})", env, ["-dev", str(d.index)], d))
+    return attempts
+
+
 def ladder(server: Path, device: str = "auto") -> list[Attempt]:
-    """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the N-th GPU of the
-    list `local-transcribe devices` prints, and nothing else)."""
+    """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the N-th of
+    gpu_attempts(), and nothing else)."""
+    if not re.fullmatch(r"auto|cpu|gpu:\d+", device):
+        raise EngineError(f"unknown device {device!r}: use auto, cpu or gpu:N")
     cpu = Attempt("CPU", flags=["-ng", "-t", str(cpu_threads())])
     if device == "cpu":
         return [cpu]
-    gpus = []
-    for d in vulkan.candidates(server):
-        env = dict(d.env)
-        if d.amd_packaged_driver:
-            env["GGML_VK_DISABLE_COOPMAT"] = "1"
-        gpus.append(Attempt(f"{d.name} ({d.driver})", env, ["-dev", str(d.index)], d))
+    gpus = gpu_attempts(server)
     if device.startswith("gpu:"):
         n = int(device[4:])
-        if not 0 <= n < len(gpus):
+        if n >= len(gpus):
             raise EngineError(f"no GPU number {n}: {len(gpus)} found")
         return [gpus[n]]
     # A small integrated GPU is slower than the CPU (Milestone 0: 2.5x against 3.8x real time), and larger ones are
@@ -99,6 +112,8 @@ def free_port() -> int:
 
 _MODEL_ON = re.compile(r"whisper_model_load: +(\S+?) total size")
 _USING = re.compile(r"whisper_backend_init_gpu: using (\S+) backend")
+_LOADED = re.compile(r"whisper_init_state: compute buffer \(decode\)")  # its last line before it binds the port
+_NO_BIND = "couldn't bind"
 
 
 def silence_wav(seconds: float = 1.0) -> bytes:
@@ -112,70 +127,135 @@ def silence_wav(seconds: float = 1.0) -> bytes:
 
 
 def warm_up(url: str, timeout: float = 600) -> None:
-    """One request without VAD, so the encoder runs and the GPU compiles its pipelines: the request on which AMD's
-    packaged driver aborts. Raises if the server does not answer."""
-    r = requests.post(f"{url}/inference", files={"file": ("warmup.wav", silence_wav(), "audio/wav")},
-                      data={"response_format": "json", "language": "en", "vad": "false"}, timeout=timeout)
+    """One request with the transcription's own settings (beam search, one word per segment) but without VAD, so the
+    encoder runs on the silence: the GPU compiles its pipelines and allocates what a real request needs. AMD's packaged
+    driver aborts on this request, and a card short of memory fails here rather than minutes into a video. Raises if
+    the server does not answer."""
+    r = http.LOCAL.post(f"{url}/inference", files={"file": ("warmup.wav", silence_wav(), "audio/wav")},
+                        data={**whisper.TRANSCRIBE, "language": "en", "vad": "false"}, timeout=timeout)
     r.raise_for_status()
 
 
 def start(server: Path, model: Path, vad_model: Path, dtw: str, attempt: Attempt, log_dir: Path) -> Server:
-    """Starts the server for one attempt and checks it; raises EngineError, after stopping it, if it is not usable."""
-    port = free_port()
+    """Starts the server for one attempt and checks it; raises EngineError, after stopping it, if it is not usable. A
+    port another program takes while the model loads is not the device's fault: the attempt is made again on another
+    port."""
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "whisper-server.log"
-    cmd = [str(server), "--host", "127.0.0.1", "--port", str(port), "--model", str(model), "--no-flash-attn",
-           "--dtw", dtw, "--vad-model", str(vad_model), "--print-progress"] + attempt.flags
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    with open(log_path, "w", encoding="utf-8") as log:
-        log.write(f"# {attempt.description}: {' '.join(cmd)}\n# env {attempt.env}\n")
-        log.flush()
-        process = subprocess.Popen(cmd, env=vulkan.clean_env(attempt.env), stdout=log, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, creationflags=flags)
-    srv = Server(f"http://127.0.0.1:{port}", attempt, process, log_path, backend="")
-    try:
-        deadline = time.monotonic() + HEALTH_TIMEOUT_S
-        while True:
-            if not srv.alive():
-                raise EngineError(f"{attempt.description}: the server exited with code {process.returncode} while loading")
-            try:
-                if requests.get(f"{srv.url}/health", timeout=2).status_code == 200:
-                    break
-            except requests.RequestException:
-                pass
-            if time.monotonic() > deadline:
-                raise EngineError(f"{attempt.description}: not ready after {HEALTH_TIMEOUT_S} s")
-            time.sleep(0.25)
-        text = srv.log()
-        m = _MODEL_ON.search(text)
-        srv.backend = m[1] if m else "unknown"
-        if attempt.device is not None:
-            using = _USING.search(text)
-            expected = f"Vulkan{attempt.device.index}"
-            if srv.backend != expected or (using and using[1] != expected):
-                raise EngineError(f"{attempt.description}: the model went to {srv.backend}, not {expected} "
-                                  "(the engine fell back without an error)")
-            try:
-                warm_up(srv.url)
-            except requests.RequestException as e:
-                raise EngineError(f"{attempt.description}: the first request failed ({e.__class__.__name__}); "
-                                  f"server {'exited' if not srv.alive() else 'still running'}") from e
-            if not srv.alive():
-                raise EngineError(f"{attempt.description}: the server exited after its first request")
-        return srv
-    except BaseException:
+    log_path.write_bytes(b"")
+    reason = ""
+    for _ in range(PORT_TRIES):
+        srv = _launch(server, model, vad_model, dtw, attempt, log_path)
+        try:
+            reason = _port_taken(srv) or _check(srv)
+        except BaseException:
+            srv.stop()
+            raise
+        if not reason:
+            return srv
         srv.stop()
-        raise
+    raise EngineError(f"{attempt.description}: {reason}, {PORT_TRIES} times")
+
+
+def _launch(server: Path, model: Path, vad_model: Path, dtw: str, attempt: Attempt, log_path: Path) -> Server:
+    server, model, vad_model = (Path(os.path.abspath(p)) for p in (server, model, vad_model))
+    # whisper-server.exe reads its arguments in the ANSI code page, which cannot carry every user name in a path
+    # (C:\Users\Frédéric\...): started in the models folder, it gets bare file names, and the folder goes to Windows
+    # in UTF-16
+    if model.parent == vad_model.parent:
+        model_arg, vad_arg = model.name, vad_model.name
+    else:
+        model_arg, vad_arg = str(model), str(vad_model)
+    port = free_port()
+    cmd = [str(server), "--host", "127.0.0.1", "--port", str(port), "--model", model_arg, "--no-flash-attn",
+           "--dtw", dtw, "--vad-model", vad_arg, "--print-progress"] + attempt.flags
+    log_start = log_path.stat().st_size
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write(f"# {attempt.description}: {' '.join(cmd)}\n# in {model.parent}\n# env {attempt.env}\n")
+        log.flush()
+        try:
+            process = proc.popen(cmd, cwd=model.parent, env=vulkan.clean_env(attempt.env), stdout=log,
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        except OSError as e:
+            raise EngineError(f"{attempt.description}: cannot run {server}: {e.strerror or e}") from e
+    return Server(f"http://127.0.0.1:{port}", attempt, process, log_path, backend="", log_start=log_start)
+
+
+def _port_taken(srv: Server) -> str:
+    """Waits until the server answers on its port. Returns why the port was not its own ("" when it is); raises
+    EngineError if the server fails otherwise."""
+    deadline = time.monotonic() + HEALTH_TIMEOUT_S
+    while True:
+        if not srv.alive():
+            if _NO_BIND in srv.log():
+                return "the port was taken while the model loaded"
+            raise EngineError(f"{srv.attempt.description}: the server exited while loading "
+                              f"({proc.exit_reason(srv.process.returncode)})")
+        try:
+            if http.LOCAL.get(f"{srv.url}/health", timeout=2).status_code == 200:
+                break
+        except requests.RequestException:
+            pass
+        if time.monotonic() > deadline:
+            raise EngineError(f"{srv.attempt.description}: not ready after {HEALTH_TIMEOUT_S} s")
+        time.sleep(0.25)
+    # The server binds only once its model and state are loaded: an answer before its log says so came from another
+    # program. The model's 'total size' line comes too early for this, before the weights are read.
+    if not _LOADED.search(srv.log()):
+        return "another program answered on the port"
+    return ""
+
+
+def _check(srv: Server) -> str:
+    """Checks where the model went and, on a GPU, the first request. Returns "" when usable, or why the port was not
+    the server's own; raises EngineError otherwise."""
+    attempt = srv.attempt
+    text = srv.log()
+    m = _MODEL_ON.search(text)
+    srv.backend = m[1] if m else "unknown"
+    if attempt.device is not None:
+        using = _USING.search(text)
+        expected = f"Vulkan{attempt.device.index}"
+        if srv.backend != expected or (using and using[1] != expected):
+            raise EngineError(f"{attempt.description}: the model went to {srv.backend}, not {expected} "
+                              "(the engine fell back without an error)")
+        try:
+            warm_up(srv.url)
+        except requests.RequestException as e:
+            raise EngineError(f"{attempt.description}: the first request failed ({e.__class__.__name__}); "
+                              f"server {'exited' if not srv.alive() else 'still running'}") from e
+    if not srv.alive():
+        if _NO_BIND in srv.log():
+            return "the port was taken while the model loaded"
+        raise EngineError(f"{attempt.description}: the server exited "
+                          f"({proc.exit_reason(srv.process.returncode)}) after "
+                          + ("its first request" if attempt.device is not None else "starting"))
+    return ""
+
+
+def _new_log_dir(log_dir: Path) -> Path:
+    # Numbered after the folders already there: numbering from 0 on each call would let the CPU fallback overwrite the
+    # log of the GPU attempt that failed
+    log_dir.mkdir(parents=True, exist_ok=True)
+    n = 0
+    while True:
+        folder = log_dir / f"attempt{n}"
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            n += 1
 
 
 def start_first_working(server: Path, model: Path, vad_model: Path, dtw: str, attempts: list[Attempt], log_dir: Path,
                         report=print) -> Server:
-    """The first attempt of the ladder that starts, loads where it should and survives a first request."""
+    """The first attempt of the ladder that starts, loads where it should and survives a first request. Each attempt
+    logs into a new attemptN folder of `log_dir`."""
     errors = []
-    for i, attempt in enumerate(attempts):
+    for attempt in attempts:
         report(f"starting whisper-server: {attempt.description}")
         try:
-            return start(server, model, vad_model, dtw, attempt, log_dir / f"attempt{i}")
+            return start(server, model, vad_model, dtw, attempt, _new_log_dir(log_dir))
         except EngineError as e:
             report(f"  not usable: {e}")
             errors.append(str(e))

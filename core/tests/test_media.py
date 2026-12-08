@@ -1,24 +1,38 @@
-import shutil
+import os
 import subprocess
 import wave
 from pathlib import Path
 
 import pytest
 
-from local_transcribe import media
+from local_transcribe import media, proc
 
 FIXTURES = Path(__file__).parent / "fixtures"
-needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not on PATH")
 
 
-@needs_ffmpeg
-def test_probe_and_extract_an_mp3():
+def ffmpeg_or_skip() -> str:
+    """ffmpeg as the app finds it (LT_FFMPEG_DIR, else the PATH), with ffprobe beside it. Without them the test is
+    skipped, unless LT_REQUIRE_ENGINE=1: CI that means to run these must not pass by skipping them."""
+    try:
+        media.tool("ffprobe")
+        return media.tool("ffmpeg")
+    except FileNotFoundError as e:
+        if os.environ.get("LT_REQUIRE_ENGINE") == "1":
+            pytest.fail(str(e))
+        pytest.skip(str(e))
+
+
+@pytest.fixture
+def ffmpeg() -> str:
+    return ffmpeg_or_skip()
+
+
+def test_probe_and_extract_an_mp3(ffmpeg):
     info = media.probe(FIXTURES / "jfk.mp3")
     assert info.has_audio and info.fps is None and 10.5 < info.duration_s < 11.5
 
 
-@needs_ffmpeg
-def test_extract_gives_16k_mono_pcm(tmp_path):
+def test_extract_gives_16k_mono_pcm(ffmpeg, tmp_path):
     out = tmp_path / "sub/audio.wav"
     media.extract_wav(FIXTURES / "jfk.mp3", out)
     with wave.open(str(out)) as w:
@@ -27,21 +41,47 @@ def test_extract_gives_16k_mono_pcm(tmp_path):
     assert not list(tmp_path.glob("sub/*.part*"))
 
 
-@needs_ffmpeg
-def test_a_video_reports_its_frame_rate(tmp_path):
+def test_a_video_reports_its_frame_rate(ffmpeg, tmp_path):
     video = tmp_path / "v.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=1", "-f", "lavfi",
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=1", "-f", "lavfi",
                     "-i", "sine=frequency=440:duration=1", "-shortest", "-pix_fmt", "yuv420p", str(video)], check=True)
     info = media.probe(video)
     assert info.has_audio and info.fps == pytest.approx(25) and not info.variable_fps
 
 
-@needs_ffmpeg
-def test_a_file_without_audio_fails_clearly(tmp_path):
+def test_a_file_without_audio_fails_clearly(ffmpeg, tmp_path):
     video = tmp_path / "silent.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10:duration=1",
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10:duration=1",
                     "-pix_fmt", "yuv420p", str(video)], check=True)
     assert not media.probe(video).has_audio
     with pytest.raises(RuntimeError, match="ffmpeg failed"):
         media.extract_wav(video, tmp_path / "a.wav")
     assert not (tmp_path / "a.wav").exists()
+
+
+def test_a_rename_that_keeps_failing_leaves_no_partial(ffmpeg, tmp_path, monkeypatch):
+    def locked(a, b):
+        raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+
+    monkeypatch.setattr(proc, "REPLACE_WAITS_S", (0,) * 9)
+    monkeypatch.setattr(proc.os, "replace", locked)
+    with pytest.raises(PermissionError):
+        media.extract_wav(FIXTURES / "jfk.mp3", tmp_path / "audio.wav")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_source_is_never_replaced_by_its_audio(ffmpeg, tmp_path):
+    source = tmp_path / "audio.wav"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "48000", "-ac",
+                    "2", str(source)], check=True)
+    before = source.read_bytes()
+    with pytest.raises(ValueError, match="source itself"):
+        media.extract_wav(source, tmp_path / "." / "audio.wav")
+    assert source.read_bytes() == before
+
+
+def test_tool_takes_a_file_not_a_folder_of_that_name(tmp_path, monkeypatch):
+    (tmp_path / "ffmpeg").mkdir()
+    (tmp_path / "ffmpeg.exe").write_text("")
+    monkeypatch.setenv("LT_FFMPEG_DIR", str(tmp_path))
+    assert media.tool("ffmpeg") == str(tmp_path / "ffmpeg.exe")

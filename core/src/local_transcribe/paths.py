@@ -20,11 +20,29 @@ def models_dir() -> Path:
 
 
 def whisper_server(explicit: str | None = None) -> Path:
-    """The whisper-server binary: `explicit`, else LT_WHISPER_SERVER, else the one installed in the data folder."""
-    name = "whisper-server.exe" if sys.platform == "win32" else "whisper-server"
-    for candidate in (explicit, os.environ.get("LT_WHISPER_SERVER"), data_dir() / "engines/whisper" / name):
-        if candidate and Path(candidate).is_file():
-            return Path(candidate)
-    raise FileNotFoundError(
-        f"whisper-server not found: pass --whisper-server, set LT_WHISPER_SERVER, or put the build in "
-        f"{data_dir() / 'engines/whisper'}")
+    """The whisper-server binary, as an absolute path: `explicit`, else LT_WHISPER_SERVER, else the one installed in the
+    data folder. A path that is given and not found is an error, not a reason to run another engine."""
+    for given, source in ((explicit, "--whisper-server"), (os.environ.get("LT_WHISPER_SERVER"), "LT_WHISPER_SERVER")):
+        if given:
+            found = _file(Path(given))
+            if not found:
+                raise FileNotFoundError(f"whisper-server not found: {given} (from {source}) is not a file")
+            return found
+    folder = data_dir() / "engines/whisper"
+    found = _file(folder / "whisper-server")
+    if not found:
+        raise FileNotFoundError(f"whisper-server not found: pass --whisper-server, set LT_WHISPER_SERVER, or put the "
+                                f"build in {folder}")
+    return found
+
+
+def _file(path: Path) -> Path | None:
+    tries = [path]
+    if sys.platform == "win32" and path.suffix.lower() != ".exe":
+        tries.append(path.with_name(path.name + ".exe"))  # CreateProcess would accept the name without it
+    for candidate in tries:
+        if candidate.is_file():
+            # pathlib turns './whisper-server' into 'whisper-server', which subprocess looks up on the PATH; and the
+            # engine runs in another folder than the user's
+            return Path(os.path.abspath(candidate))
+    return None

@@ -1,9 +1,9 @@
-# whisper-server and whisper-cli with the Vulkan backend: a Windows x64 zip and a portable Linux x64 tar.gz.
-# Milestone 0, PLAN.md section 9. Written 2026-12-08 and not run yet.
+# whisper-server with the Vulkan backend, packed with only what it loads: a Windows x64 zip and a portable Linux x64
+# tar.gz. Milestone 0, PLAN.md section 9.
 #
 # To use: copy this file to .github/workflows/ of a PRIVATE repository, then Actions > whisper-vulkan > Run workflow.
 # The workflow checks out ggml-org/whisper.cpp itself; the repository holding it needs no other file.
-# How to test the Windows zip: WINDOWS_TEST.md next to this file.
+# How to test the Windows zip: spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md.
 #
 # Upstream files the steps copy. The line numbers refer to these commits:
 #   [L-REL]  llama.cpp .github/workflows/release.yml at aa16847d7c49c1094d076dc8e1cdd2413b485a98
@@ -107,25 +107,99 @@ jobs:
           cmake --build build --config Release -j $env:NUMBER_OF_PROCESSORS
           if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 
-      # [W-REL] lines 223-226 zip build/bin/Release with Compress-Archive; here only the two executables, the
-      # ggml*/whisper* DLLs and LICENSE, plus DEPENDENTS.txt (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt.
+      # [W-REL] lines 223-226 zip build/bin/Release with Compress-Archive; here only whisper-server.exe and the DLLs it
+      # loads, LICENSE, the VC++ and OpenMP runtimes with VC_RUNTIME.txt (their licence note), DEPENDENTS.txt
+      # (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt.
       # ggml-vulkan.dll and ggml-cpu-*.dll are loaded at run time and their load failures are silent, so a zip without
       # them would run on the CPU without saying so: the step fails instead.
       - name: Pack
         run: |
           $bin = "build\bin\Release"
           $name = "whisper-vulkan-win-x64-" + $env:WHISPER_SHA.Substring(0, 7)
-          foreach ($f in 'whisper-server.exe', 'whisper-cli.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll') {
-            if (-not (Test-Path "$bin\$f")) { throw "missing $bin\$f" }
-          }
-          if (-not (Get-ChildItem "$bin\ggml-cpu-*.dll")) { throw "no ggml-cpu-*.dll in $bin" }
+          $cpu = @(Get-ChildItem "$bin\ggml-cpu-*.dll" | ForEach-Object Name)
+          if (-not $cpu) { throw "no ggml-cpu-*.dll in $bin" }
+          $built = @('whisper-server.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll') + $cpu
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item "$bin\whisper-server.exe", "$bin\whisper-cli.exe", "$bin\ggml*.dll", "$bin\whisper*.dll" $name
+          foreach ($f in $built) {
+            if (-not (Test-Path "$bin\$f")) { throw "missing $bin\$f" }
+            Copy-Item "$bin\$f" $name
+          }
           Copy-Item whisper.cpp\LICENSE $name
 
+          # The toolset that built the files: CMake caches the link.exe beside the cl.exe MSBuild used. The runner also
+          # has the 14.29 and 14.44 toolsets, so a dumpbin.exe found by searching can belong to an older one.
+          $linker = Get-Content build\CMakeCache.txt | ForEach-Object { if ($_ -match '^CMAKE_LINKER:FILEPATH=(.+)$') { $Matches[1] } }
+          if (-not $linker) { throw "no CMAKE_LINKER in build\CMakeCache.txt" }
+          $linker = [IO.Path]::GetFullPath($linker)
+          if (-not ($linker -match '\\VC\\Tools\\MSVC\\((\d+)\.(\d+)\.\d+)\\')) { throw "unexpected linker path $linker" }
+          $toolset = $Matches[1]
+          $linkerVersion = [version]"$($Matches[2]).$($Matches[3])"
+          $dumpbin = Join-Path (Split-Path $linker) dumpbin.exe
+          if (-not (Test-Path $dumpbin)) { throw "no dumpbin.exe beside $linker" }
+          $compilerFile = @(Get-ChildItem build\CMakeFiles\*\CMakeCXXCompiler.cmake)
+          if ($compilerFile.Count -ne 1) { throw "expected one CMakeCXXCompiler.cmake, found $($compilerFile.Count)" }
+          $compilerInfo = Get-Content -Raw $compilerFile[0].FullName
+          if (-not ($compilerInfo -match 'set\(CMAKE_CXX_COMPILER "([^"]+)"\)')) { throw "no CMAKE_CXX_COMPILER in $($compilerFile[0])" }
+          $cl = [IO.Path]::GetFullPath($Matches[1])
+          if (-not ($compilerInfo -match 'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)')) { throw "no CMAKE_CXX_COMPILER_VERSION in $($compilerFile[0])" }
+          $clVersion = $Matches[1]
+          if ((Split-Path $cl) -ne (Split-Path $linker)) { throw "cl.exe ($cl) and link.exe ($linker) are from different toolsets" }
+          foreach ($f in $built) {
+            $headers = & $dumpbin /nologo /headers "$name\$f"
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin /headers failed on $f ($LASTEXITCODE)" }
+            $v = @($headers | ForEach-Object { if ($_ -match '^\s*(\d+\.\d+) linker version') { $Matches[1] } })[0]
+            if (-not $v -or [version]$v -ne $linkerVersion) { throw "$f was linked by $v, not by the toolset $toolset" }
+          }
+
+          # The runtimes come from the same Visual Studio: VC\Redist\MSVC\<version>\x64\Microsoft.VC<toolset>.CRT and
+          # .OpenMP. Microsoft supports a runtime of the toolset's major version with the same or a later minor one.
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $dumpbin = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $json = & $vswhere -all -products * -format json
+          if ($LASTEXITCODE -ne 0) { throw "vswhere failed ($LASTEXITCODE)" }
+          $vs = @(($json -join "`n" | ConvertFrom-Json) | Where-Object { $linker.StartsWith($_.installationPath + '\', [StringComparison]::OrdinalIgnoreCase) })
+          if ($vs.Count -ne 1) { throw "vswhere lists $($vs.Count) Visual Studio instances holding $linker" }
+          $vs = $vs[0]
+          $redists = foreach ($d in (Get-ChildItem "$($vs.installationPath)\VC\Redist\MSVC" -Directory)) {
+            $sub = @(Get-ChildItem "$($d.FullName)\x64" -Directory -ErrorAction SilentlyContinue)
+            $crt = @($sub | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT$' })
+            $omp = @($sub | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.OpenMP$' })
+            if ($crt.Count -eq 1 -and $omp.Count -eq 1 -and (Test-Path "$($crt[0].FullName)\msvcp140.dll")) {
+              $fv = (Get-Item "$($crt[0].FullName)\msvcp140.dll").VersionInfo
+              [pscustomobject]@{
+                Version = [version]::new($fv.FileMajorPart, $fv.FileMinorPart, $fv.FileBuildPart, $fv.FilePrivatePart)
+                Crt = $crt[0].FullName
+                OpenMP = $omp[0].FullName
+              }
+            }
+          }
+          $redists | Format-Table Version, Crt, OpenMP -AutoSize | Out-String -Width 400 | Write-Output
+          $redist = $redists | Where-Object { $_.Version.Major -eq $linkerVersion.Major -and $_.Version.Minor -ge $linkerVersion.Minor } |
+            Sort-Object Version -Descending | Select-Object -First 1
+          if (-not $redist) {
+            $found = (Get-ChildItem "$($vs.installationPath)\VC\Redist\MSVC" -Name) -join ', '
+            throw "no x64 runtime of $linkerVersion or later in $($vs.installationPath)\VC\Redist\MSVC ($found)"
+          }
+          $runtime = @("$($redist.Crt)\msvcp140.dll", "$($redist.Crt)\vcruntime140.dll", "$($redist.Crt)\vcruntime140_1.dll", "$($redist.OpenMP)\vcomp140.dll")
+          foreach ($f in $runtime) {
+            $fv = (Get-Item $f).VersionInfo
+            if ([version]::new($fv.FileMajorPart, $fv.FileMinorPart) -lt $linkerVersion) { throw "$f is $($fv.FileVersion), older than the toolset $toolset" }
+            Copy-Item $f $name
+          }
+          @(
+            "msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll (Microsoft Visual C++ runtime) and vcomp140.dll (Microsoft"
+            "OpenMP runtime), version $($redist.Version). Copyright (c) Microsoft Corporation."
+            ""
+            "Copied unmodified from $($vs.displayName) $($vs.installationVersion):"
+            "  $($redist.Crt)"
+            "  $($redist.OpenMP)"
+            "They are Distributable Code of Visual Studio (the VC\redist folder in its REDIST list), redistributed under the"
+            "Microsoft Software License Terms for Visual Studio:"
+            "  https://learn.microsoft.com/visualstudio/releases/2026/redistribution"
+            "  https://visualstudio.microsoft.com/license-terms/"
+            ""
+            "The Universal C Runtime they use (api-ms-win-crt-*.dll) is part of Windows 10 and 11 and is not included."
+          ) | Out-File "$name\VC_RUNTIME.txt" -Encoding utf8
+
           $files = Get-ChildItem $name -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Sort-Object Name
           $deps = foreach ($f in $files) {
             "===== $($f.Name)"
@@ -133,21 +207,24 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $($f.Name) ($LASTEXITCODE)" }
           }
           $shipped = $files | ForEach-Object { $_.Name.ToLower() }
-          $system = $deps | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1].ToLower() } } |
+          $outside = $deps | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1].ToLower() } } |
             Where-Object { $_ -notin $shipped } | Sort-Object -Unique
-          $summary = @("DLLs imported but not in this zip (from Windows, the GPU driver or the VC++ runtime):") + @($system | ForEach-Object { "  $_" }) +
+          $summary = @("DLLs imported but not in this zip (from Windows; vulkan-1.dll from the GPU driver):") + @($outside | ForEach-Object { "  $_" }) +
             @("", "ggml-cpu-*.dll and ggml-vulkan.dll are not imported by any file: whisper-server loads them at start from its own folder.", "")
           ($summary + $deps) | Out-File "$name\DEPENDENTS.txt" -Encoding utf8
           $summary | Write-Output
 
-          $msvc = ($dumpbin -split '\\MSVC\\')[1].Split('\')[0]
           @(
             "whisper.cpp $env:WHISPER_SHA (ggml-org/whisper.cpp)"
             "Vulkan SDK $env:VULKAN_VERSION (LunarG)"
-            "MSVC toolset $msvc, $(cmake --version | Select-Object -First 1)"
+            "$($vs.displayName) $($vs.installationVersion), $((cmake --version)[0])"
+            "compiler: cl $clVersion, $cl"
+            "linker: $linkerVersion in the PE header of every built file, $linker"
+            "VC++ and OpenMP runtimes: $($redist.Version), $($redist.Crt) and $($redist.OpenMP)"
             "runner $env:ImageOS $env:ImageVersion, run $env:GITHUB_RUN_ID, $(Get-Date -Format o)"
             "flags: -A x64 -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON -DWHISPER_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS_INIT=/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"
           ) | Out-File "$name\BUILD_INFO.txt" -Encoding utf8
+          Get-Content "$name\BUILD_INFO.txt" | Write-Output
 
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           $zipsha = (Get-FileHash -Algorithm SHA256 "$name.zip").Hash.ToLower()
@@ -155,6 +232,38 @@ jobs:
           Get-ChildItem $name | Format-Table Name, Length -AutoSize | Out-String | Write-Output
           Add-Content $env:GITHUB_ENV "PACKAGE=$name.zip"
           Add-Content $env:GITHUB_ENV "PACKAGE_DIR=$name"
+
+      # Reads the zip itself. Every DLL its files import must be in it or come with Windows; vulkan-1.dll comes with the
+      # GPU driver and must not be shipped, since an app-local copy would be loaded instead of the driver's.
+      - name: Check the zip
+        run: |
+          $system = '^(api-ms-win-.+|kernel32|user32|advapi32|ws2_32|vulkan-1)\.dll$'
+          $expected = '^(whisper-server\.exe|whisper\.dll|ggml\.dll|ggml-base\.dll|ggml-vulkan\.dll|ggml-cpu-[a-z0-9]+\.dll|' +
+            'msvcp140\.dll|vcruntime140\.dll|vcruntime140_1\.dll|vcomp140\.dll|LICENSE|VC_RUNTIME\.txt|BUILD_INFO\.txt|DEPENDENTS\.txt)$'
+          $unzipped = Join-Path $env:RUNNER_TEMP unzipped
+          Expand-Archive $env:PACKAGE -DestinationPath $unzipped
+          $top = @(Get-ChildItem $unzipped)
+          if ($top.Count -ne 1 -or $top[0].Name -ne $env:PACKAGE_DIR) { throw "the zip should hold the folder $env:PACKAGE_DIR and nothing else" }
+          $root = $top[0].FullName
+          $names = @(Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
+          $problems = @($names | Where-Object { $_ -notmatch $expected } | ForEach-Object { "unexpected file in the zip: $_" })
+          $file = $null
+          $listed = @{}
+          foreach ($line in Get-Content (Join-Path $root DEPENDENTS.txt)) {
+            if ($line -match '^===== (\S+)$') {
+              $file = $Matches[1]
+              $listed[$file] = $true
+            } elseif ($file -and $line -match '^\s+(\S+\.dll)\s*$') {
+              $dll = $Matches[1]
+              if ($names -notcontains $dll -and $dll -notmatch $system) { $problems += "$file imports $dll, which is neither in the zip nor a Windows DLL" }
+            }
+          }
+          $problems += @($names | Where-Object { $_ -match '\.(exe|dll)$' -and -not $listed.ContainsKey($_) } | ForEach-Object { "$_ has no section in DEPENDENTS.txt" })
+          if ($problems) {
+            $problems | ForEach-Object { "::error::$_" }
+            throw "$($problems.Count) problems in $env:PACKAGE"
+          }
+          "$($names.Count) files; every DLL they import is in the zip or comes with Windows"
 
       # [L-REL] lines 1203-1207: upload the archive as it is (archive: false), not zipped again.
       - name: Upload
@@ -164,14 +273,12 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      # The runner has no GPU: this only shows that the executables start with the DLLs of the zip.
+      # The runner has no GPU: this only shows that whisper-server starts with the DLLs of the zip.
       - name: Start test
         continue-on-error: true
         run: |
           & "$env:PACKAGE_DIR\whisper-server.exe" --help
           "whisper-server --help exit code: $LASTEXITCODE"
-          & "$env:PACKAGE_DIR\whisper-cli.exe" --help
-          "whisper-cli --help exit code: $LASTEXITCODE"
 
   linux:
     # [L-REL] lines 252-264: ubuntu-vulkan builds x64 on ubuntu-22.04, so glibc 2.35 is the floor.
@@ -215,7 +322,7 @@ jobs:
       # Flags: [L-REL] lines 300-311 (CMAKE_INSTALL_RPATH='$ORIGIN', CMAKE_BUILD_WITH_INSTALL_RPATH=ON,
       # GGML_BACKEND_DL=ON, GGML_NATIVE=OFF, GGML_CPU_ALL_VARIANTS=ON, GGML_VULKAN=ON) and [W-REL] lines 114-124
       # (ubuntu-cpu: CMAKE_BUILD_TYPE=Release), plus BUILD_SHARED_LIBS=ON and WHISPER_BUILD_TESTS=OFF as on Windows.
-      # CMAKE_PREFIX_PATH and GGML_CCACHE=OFF as in build_linux.sh next to this file, the local build of the same
+      # CMAKE_PREFIX_PATH and GGML_CCACHE=OFF as in spikes/2026-12-08_m0_whisper/build_linux.sh, the local build of the same
       # recipe (which builds v1.9.5 + a46fadb in an ubuntu:22.04 container; this job builds the pinned master commit,
       # which contains a46fadb). WHISPER_BUILD_IS_DEV stays at its default (ON): this is a master commit, not a tag.
       # setup-env.sh as in [L-VK] line 145; environment does not carry over between steps, so it is sourced here.
@@ -237,16 +344,27 @@ jobs:
             -DWHISPER_BUILD_TESTS=OFF | tee configure.log
           grep -E 'glslc|Vulkan|OpenMP' configure.log || true
           cmake --build build --config Release -j "$(nproc)"
-          for f in whisper-server whisper-cli libwhisper.so libggml.so libggml-base.so libggml-vulkan.so; do
+          for f in whisper-server libwhisper.so libggml.so libggml-base.so libggml-vulkan.so; do
             test -e "build/bin/$f" || { echo "missing build/bin/$f"; exit 1; }
           done
           ls build/bin/libggml-cpu-*.so > /dev/null
 
-      # The newest symbol versions the binaries need (glibc, libstdc++), their RUNPATH and NEEDED libraries.
+      # whisper-server, the libraries it links (libwhisper.so.1, libggml.so.1, libggml-base.so.1) and the backends ggml
+      # loads at start from the executable's folder (libggml-cpu-*.so, libggml-vulkan.so). cp -a keeps the soname links.
+      - name: Stage
+        run: |
+          name="whisper-vulkan-linux-x64-${WHISPER_SHA:0:7}"
+          mkdir "$name"
+          cp -a build/bin/whisper-server build/bin/libwhisper.so* build/bin/libggml*.so* "$name/"
+          cp whisper.cpp/LICENSE "$name/"
+          echo "PACKAGE_DIR=$name" >> "$GITHUB_ENV"
+
+      # The newest symbol versions the staged files need (glibc, libstdc++), their RUNPATH and NEEDED libraries.
       # Command from the research notes: objdump -T ... | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      # A library they link must be staged too, or come with the system (glibc, the GCC runtime, the Vulkan loader).
       - name: Check portability
         run: |
-          cd build/bin
+          cd "$PACKAGE_DIR"
           mapfile -t elfs < <(find . -maxdepth 1 -type f -exec sh -c 'file -b "$1" | grep -q "^ELF"' _ {} \; -print | sort)
           newest() { objdump -T "$@" 2>/dev/null | grep -o "$PATTERN" | sort -uV | tail -1 || true; }
           {
@@ -265,16 +383,25 @@ jobs:
           if [ "$(printf '%s\n' "$max" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
             echo "::warning::binaries need $max, newer than Ubuntu 22.04's GLIBC_2.35"
           fi
+          system='^(libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1|libgomp\.so\.1|ld-linux-x86-64\.so\.2|libvulkan\.so\.1)$'
+          missing=0
+          for f in "${elfs[@]}"; do
+            for lib in $(readelf -d "$f" | grep -oP 'NEEDED.*\[\K[^]]*' || true); do
+              if [ ! -e "$lib" ] && [[ ! $lib =~ $system ]]; then
+                echo "::error::${f#./} needs $lib, which is neither staged nor a system library"
+                missing=1
+              fi
+            done
+          done
+          if [ "$missing" != 0 ]; then exit 1; fi
 
-      # [W-REL] lines 126-131 (ubuntu-cpu "Pack artifacts"), same layout: all of build/bin under one top folder.
+      # [W-REL] lines 126-131 (ubuntu-cpu "Pack artifacts"), same layout: the files under one top folder.
       - name: Pack
         run: |
-          name="whisper-vulkan-linux-x64-${WHISPER_SHA:0:7}"
-          cp whisper.cpp/LICENSE build/bin/
-          printf 'whisper.cpp %s\nVulkan SDK %s (LunarG tarball)\n' "$WHISPER_SHA" "$VULKAN_VERSION" > build/bin/BUILD_INFO.txt
-          tar -czvf "$name.tar.gz" --transform "s,^\.,$name," -C build/bin .
-          sha256sum "$name.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "PACKAGE=$name.tar.gz" >> "$GITHUB_ENV"
+          printf 'whisper.cpp %s\nVulkan SDK %s (LunarG tarball)\n' "$WHISPER_SHA" "$VULKAN_VERSION" > "$PACKAGE_DIR/BUILD_INFO.txt"
+          tar -czvf "$PACKAGE_DIR.tar.gz" "$PACKAGE_DIR"
+          sha256sum "$PACKAGE_DIR.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PACKAGE=$PACKAGE_DIR.tar.gz" >> "$GITHUB_ENV"
 
       # [L-REL] lines 319-323: upload the tar.gz as it is.
       - name: Upload
@@ -284,13 +411,15 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      # No GPU on the runner. Shows that the executables start, and how libggml-vulkan.so resolves the Vulkan loader
-      # without the SDK's LD_LIBRARY_PATH (at run time only the system's libvulkan.so.1 and a driver are needed).
+      # No GPU on the runner. Shows that whisper-server starts from the unpacked tar.gz, and how libggml-vulkan.so
+      # resolves the Vulkan loader without the SDK's LD_LIBRARY_PATH (at run time only the system's libvulkan.so.1 and
+      # a driver are needed).
       - name: Start test
         continue-on-error: true
         run: |
-          ldd build/bin/libggml-vulkan.so | grep -E 'vulkan|not found' || true
-          for exe in whisper-server whisper-cli; do
-            code=0; "build/bin/$exe" --help > "$RUNNER_TEMP/$exe.help" 2>&1 || code=$?
-            echo "$exe --help exit code: $code"; head -n 5 "$RUNNER_TEMP/$exe.help"
-          done
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$PACKAGE" -C "$RUNNER_TEMP/unpacked"
+          dir="$RUNNER_TEMP/unpacked/$PACKAGE_DIR"
+          ldd "$dir/libggml-vulkan.so" | grep -E 'vulkan|not found' || true
+          code=0; "$dir/whisper-server" --help > "$RUNNER_TEMP/whisper-server.help" 2>&1 || code=$?
+          echo "whisper-server --help exit code: $code"; head -n 5 "$RUNNER_TEMP/whisper-server.help"

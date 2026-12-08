@@ -1,9 +1,12 @@
 """Requests to whisper-server's /inference."""
+import io
 import re
 import threading
+import time
+import wave
 from pathlib import Path
 
-import requests
+from local_transcribe import http
 
 # The request of sniff_machine (helpers/whisper_client.py), whose word-time mapping transcript.whisper_words() expects:
 # one word per segment, DTW token times, Silero VAD
@@ -25,58 +28,127 @@ TRANSCRIBE = {
     "vad_speech_pad_ms": "400",
     "max_len": "1",
 }
+_VAD = {k: v for k, v in TRANSCRIBE.items() if k.startswith("vad")}
 
 LANGUAGES = ("fr", "en")  # the languages the app is built and tested for (PLAN.md, decision 4)
 
+# With VAD, the server runs VAD and the mel over all it is sent, then detects on the first 30 s of the speech VAD
+# kept. The slice only has to reach 30 s of speech past an intro; each minute more costs about 0.1 s and 18 MiB of the
+# server's memory. An intro longer than the slice gives an unclear detection, not a guess.
+DETECT_S = 600
+CLEAR = 0.5  # jfk after a minute of music or silence: en 0.90-0.93 (without VAD, 0.31-0.51)
 
-def detect_language(url: str, wav: Path, timeout: float = 600) -> dict[str, float]:
-    """Whisper's probability for each language, from the first 30 s of `wav` (the server returns after detection)."""
-    with open(wav, "rb") as f:
-        r = requests.post(f"{url}/inference", files={"file": (wav.name, f, "audio/wav")},
-                          data={"detect_language": "true", "response_format": "verbose_json"}, timeout=timeout)
-    r.raise_for_status()
-    return r.json().get("language_probabilities") or {}
+
+class Detection(dict):
+    """Whisper's probability for each language. `clear` is False when neither French nor English reaches CLEAR: no
+    speech in the slice, speech in another language, or too little of it to tell."""
+
+    def __init__(self, probabilities: dict[str, float], clear: bool):
+        super().__init__(probabilities)
+        self.clear = clear
+
+
+def detect_language(url: str, wav: Path, log_path: Path | None = None, *, seconds: float = DETECT_S,
+                    timeout: float = 600) -> Detection:
+    """The language of the speech in the first `seconds` of `wav`. Pass the server's log: when VAD finds no speech the
+    server answers with the probabilities of its previous request, and only its log tells them apart."""
+    start = _size(log_path)
+    result = _post(url, {"detect_language": "true", "response_format": "verbose_json", **_VAD}, wav.name,
+                   _head(wav, seconds), timeout)
+    probabilities = result.get("language_probabilities") or {}
+    if log_path and "auto-detected language" not in _log_since(log_path, start):
+        probabilities = {}
+    return Detection(probabilities, max(probabilities.get(lang, 0.0) for lang in LANGUAGES) >= CLEAR)
 
 
 def pick_language(probabilities: dict[str, float], allowed=LANGUAGES) -> str:
-    """The most probable of the allowed languages."""
-    return max(allowed, key=lambda lang: probabilities.get(lang, 0.0))
+    """The most probable of the allowed languages; ValueError when none of them has a probability."""
+    present = [lang for lang in allowed if lang in probabilities]
+    if not present:
+        raise ValueError(f"Whisper gave no probability for {' or '.join(allowed)}")
+    return max(present, key=probabilities.get)
 
 
 _PROGRESS = re.compile(r"progress =\s*(\d+)%")
+STALL_S = 20 * 60  # over 3 times a 5% step of a 3 h video on a slow CPU at 1.5x real time (6 min)
+_POLL_S = 0.5
+
+
+class Stalled(RuntimeError):
+    pass
 
 
 def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None, on_progress=None,
-               timeout: float = 24 * 3600) -> dict:
-    """The verbose_json result for `wav` in `language`. With `log_path` (the server's log, written with
-    --print-progress), on_progress(percent) is called as the server advances."""
+               timeout: float = 24 * 3600, stall_s: float | None = None) -> dict:
+    """The verbose_json result for `wav` in `language`. on_progress(0) is called once the request is sent. With
+    `log_path` (the server's log, written with --print-progress), on_progress(percent) follows the server, and
+    Stalled is raised when the percentage has not moved for `stall_s`; the caller then stops the server, which ends the
+    request. The server prints every 5% of the audio, so by default `stall_s` is STALL_S, or a 5% step at half real
+    time when that is longer (audio over 3 h 20 min)."""
     result, error = {}, []
 
     def post():
         try:
-            with open(wav, "rb") as f:
-                r = requests.post(f"{url}/inference", files={"file": (wav.name, f, "audio/wav")},
-                                  data={**TRANSCRIBE, "language": language}, timeout=timeout)
-            r.raise_for_status()
-            result.update(r.json())
+            result.update(_post(url, {**TRANSCRIBE, "language": language}, wav.name, wav, timeout))
         except BaseException as e:  # noqa: BLE001  re-raised in the caller's thread
             error.append(e)
 
-    start = log_path.stat().st_size if log_path and log_path.exists() else 0
+    if log_path and stall_s is None:
+        stall_s = max(STALL_S, _seconds(wav) / 10)
+    start = _size(log_path)
     thread = threading.Thread(target=post, daemon=True)
     thread.start()
-    last = -1
+    if on_progress:
+        on_progress(0)
+    last, moved = 0, time.monotonic()
     while thread.is_alive():
-        thread.join(0.5)
-        if on_progress and log_path and log_path.exists():
-            with open(log_path, encoding="utf-8", errors="replace") as f:
-                f.seek(start)
-                found = _PROGRESS.findall(f.read())
-            if found and int(found[-1]) != last:
-                last = int(found[-1])
+        thread.join(_POLL_S)
+        if not log_path:
+            continue
+        found = _PROGRESS.findall(_log_since(log_path, start))
+        if found and int(found[-1]) != last:
+            last, moved = int(found[-1]), time.monotonic()
+            if on_progress:
                 on_progress(last)
+        elif thread.is_alive() and time.monotonic() - moved > stall_s:
+            raise Stalled(f"whisper-server has stayed at {last}% for {stall_s / 60:.0f} min; see its log {log_path}")
     if error:
         raise error[0]
     if "segments" not in result:
         raise RuntimeError(f"whisper-server answered without segments: {str(result)[:200]}")
     return result
+
+
+def _post(url: str, fields: dict, filename: str, content: Path | bytes, timeout: float) -> dict:
+    body = http.Multipart(fields, "file", filename, content, "audio/wav")
+    r = http.LOCAL.post(f"{url}/inference", data=body, headers={"Content-Type": body.content_type}, timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+
+def _head(wav: Path, seconds: float) -> bytes:
+    """The first `seconds` of `wav`, as a WAV file."""
+    with wave.open(str(wav)) as w:
+        params, frames = w.getparams(), w.readframes(int(seconds * w.getframerate()))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setparams(params)
+        out.writeframes(frames)
+    return buf.getvalue()
+
+
+def _seconds(wav: Path) -> float:
+    with wave.open(str(wav)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+def _size(log_path: Path | None) -> int:
+    return log_path.stat().st_size if log_path and log_path.exists() else 0
+
+
+def _log_since(log_path: Path, start: int) -> str:
+    if not log_path.exists():
+        return ""
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        f.seek(start)
+        return f.read()

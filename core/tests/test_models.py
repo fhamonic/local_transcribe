@@ -1,79 +1,226 @@
 import hashlib
+import multiprocessing
+import re
 import threading
-from functools import partial
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
 from local_transcribe import models
 
+CONTENT = bytes(range(256)) * 1000
 
-class RangeHandler(SimpleHTTPRequestHandler):
-    """Serves files with byte ranges, as Hugging Face does, and counts the bytes it sends."""
-    sent = []
+
+class Handler(BaseHTTPRequestHandler):
+    """Serves files with byte ranges, as Hugging Face does, over HTTP/1.0, so that a body without Content-Length ends
+    when the connection closes. Records each request's Range header and the body bytes sent; `server.state` sets how
+    it misbehaves."""
 
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        data = (self.directory_path / self.path.lstrip("/")).read_bytes()
+        s = self.server.state
         rng = self.headers.get("Range")
-        start = int(rng.split("=")[1].split("-")[0]) if rng else 0
-        self.send_response(206 if rng else 200)
-        self.send_header("Content-Length", str(len(data) - start))
-        self.end_headers()
-        self.wfile.write(data[start:])
-        RangeHandler.sent.append(len(data) - start)
+        s.ranges.append(rng)
+        if s.delays:  # seconds before answering this request
+            time.sleep(s.delays.pop(0))
+        data = (s.folder / self.path.lstrip("/")).read_bytes()
+        start = int(rng.split("=")[1].split("-")[0]) if rng and s.honour_range else 0
+        body = data[start:]
+        # after `where` bytes of the body, drop the connection (then=None), or call then() and send the rest
+        where, then = s.breaks.pop(0) if s.breaks else (len(body), None)
+        try:
+            self.send_response(206 if start else 200)
+            if s.content_length:
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:where])
+            if then:
+                then()
+                self.wfile.write(body[where:])
+                where = len(body)
+        except OSError:  # the client gave up
+            return
+        s.sent.append(where)
 
 
 @pytest.fixture
-def server(tmp_path):
-    files = tmp_path / "served"
-    files.mkdir()
-    handler = partial(RangeHandler, directory=str(files))
-    RangeHandler.directory_path = files
-    RangeHandler.sent = []
-    httpd = HTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield files, f"http://127.0.0.1:{httpd.server_address[1]}"
+def server(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "CHUNK", 1000)  # a cut on a block boundary leaves exactly what was sent on disk
+    monkeypatch.setattr(models, "RETRY_PAUSE_S", 0)
+    state = SimpleNamespace(folder=tmp_path / "served", ranges=[], sent=[], delays=[], breaks=[], honour_range=True,
+                            content_length=True)
+    state.folder.mkdir()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.state = state
+    state.url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    yield state
     httpd.shutdown()
+    httpd.server_close()
 
 
-def entry_for(files, base, content: bytes, sha=None):
-    (files / "m.bin").write_bytes(content)
-    return {"file": "m.bin", "url": f"{base}/m.bin", "bytes": len(content),
+def entry_for(server, content: bytes, sha=None):
+    (server.folder / "m.bin").write_bytes(content)
+    return {"file": "m.bin", "url": f"{server.url}/m.bin", "bytes": len(content),
             "sha256": sha or hashlib.sha256(content).hexdigest()}
 
 
-def test_download_verify_and_remember(server, tmp_path):
-    files, base = server
-    entry = entry_for(files, base, b"x" * 100_000)
+def test_download_verify_and_remember(server, tmp_path, monkeypatch):
+    entry = entry_for(server, b"x" * 100_000)
     path = models.ensure("m", tmp_path / "models", entry=entry)
     assert path.read_bytes() == b"x" * 100_000
     assert path.with_name("m.bin.verified").exists()
-    RangeHandler.sent.clear()
+    monkeypatch.setattr(models, "sha256", lambda path: pytest.fail(f"{path.name} hashed again"))
+    monkeypatch.setattr(models, "locked", lambda path: pytest.fail("waited for the lock"))
     assert models.ensure("m", tmp_path / "models", entry=entry) == path
-    assert RangeHandler.sent == []  # verified once: no download, and no hashing either
+    assert server.sent == [100_000]  # verified once: no download, no hashing, and no lock to wait for
 
 
 def test_a_partial_download_is_resumed(server, tmp_path):
-    files, base = server
-    content = bytes(range(256)) * 1000
-    entry = entry_for(files, base, content)
+    entry = entry_for(server, CONTENT)
     folder = tmp_path / "models"
     folder.mkdir()
-    (folder / "m.bin.part").write_bytes(content[:100_000])
-    path = models.ensure("m", folder, entry=entry)
-    assert path.read_bytes() == content
-    assert RangeHandler.sent == [len(content) - 100_000]
+    (folder / "m.bin.part").write_bytes(CONTENT[:100_000])
+    assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
+    assert server.ranges == ["bytes=100000-"] and server.sent == [len(CONTENT) - 100_000]
+
+
+def test_a_server_that_ignores_the_range_gives_a_fresh_download(server, tmp_path):
+    server.honour_range = False
+    entry = entry_for(server, CONTENT)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "m.bin.part").write_bytes(b"?" * 100_000)
+    assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
+    assert server.ranges == ["bytes=100000-"] and server.sent == [len(CONTENT)]
+
+
+def test_a_part_longer_than_the_model_is_downloaded_again(server, tmp_path):
+    entry = entry_for(server, CONTENT)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "m.bin.part").write_bytes(CONTENT + b"more")
+    assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
+    assert server.ranges == [None]
+
+
+@pytest.mark.parametrize("content_length", [True, False], ids=["with Content-Length", "without Content-Length"])
+def test_a_dropped_connection_is_resumed(server, tmp_path, content_length):
+    server.content_length = content_length  # without it, the body just ends early: only its length shows the cut
+    server.breaks = [(50_000, None)] * models.RETRIES
+    entry = entry_for(server, CONTENT)
+    assert models.ensure("m", tmp_path / "models", entry=entry).read_bytes() == CONTENT
+    assert server.ranges == [None] + [f"bytes={50_000 * n}-" for n in range(1, 1 + models.RETRIES)]
+
+
+@pytest.mark.parametrize("content_length", [True, False], ids=["with Content-Length", "without Content-Length"])
+def test_a_download_that_keeps_breaking_is_kept_for_the_next_run(server, tmp_path, content_length):
+    server.content_length = content_length
+    server.breaks = [(50_000, None)] * (1 + models.RETRIES)
+    entry = entry_for(server, CONTENT)
+    folder = tmp_path / "models"
+    with pytest.raises(RuntimeError, match="run again to resume"):
+        models.ensure("m", folder, entry=entry)
+    assert len(server.ranges) == 1 + models.RETRIES
+    kept = 50_000 * (1 + models.RETRIES)
+    assert (folder / "m.bin.part").read_bytes() == CONTENT[:kept] and not (folder / "m.bin").exists()
+    assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
+    assert server.ranges[-1] == f"bytes={kept}-"
+
+
+@pytest.mark.parametrize("where", ["before the headers", "in the body"])
+def test_a_stalled_download_is_resumed(server, tmp_path, monkeypatch, where):
+    monkeypatch.setattr(models, "TIMEOUT_S", 0.5)
+    if where == "before the headers":
+        server.delays = [2]
+    else:
+        server.breaks = [(50_000, lambda: time.sleep(2))]
+    entry = entry_for(server, CONTENT)
+    assert models.ensure("m", tmp_path / "models", entry=entry).read_bytes() == CONTENT
+    assert server.ranges == [None, None if where == "before the headers" else "bytes=50000-"]
 
 
 def test_a_wrong_checksum_removes_the_download(server, tmp_path):
-    files, base = server
-    entry = entry_for(files, base, b"y" * 1000, sha="0" * 64)
+    entry = entry_for(server, b"y" * 1000, sha="0" * 64)
     with pytest.raises(RuntimeError, match="sha256"):
         models.ensure("m", tmp_path / "models", entry=entry)
     assert not (tmp_path / "models/m.bin").exists() and not (tmp_path / "models/m.bin.part").exists()
+
+
+@pytest.mark.parametrize("short", [1, 0], ids=["one byte short", "just enough"])
+def test_the_free_space_is_checked_before_downloading(server, tmp_path, monkeypatch, short):
+    entry = entry_for(server, CONTENT)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "m.bin.part").write_bytes(CONTENT[:100_000])
+    seen = []
+    monkeypatch.setattr(models.shutil, "disk_usage",
+                        lambda p: seen.append(p) or SimpleNamespace(free=len(CONTENT) - 100_000 - short))
+    if short:
+        with pytest.raises(RuntimeError, match=re.escape(f"not enough space in {folder} for m.bin: it needs 0.2 MB")):
+            models.ensure("m", folder, entry=entry)
+        assert server.ranges == [] and (folder / "m.bin.part").stat().st_size == 100_000
+    else:
+        assert models.ensure("m", folder, entry=entry).read_bytes() == CONTENT
+    assert seen == [folder]
+
+
+def ensure_elsewhere(entry, folder, chunk, results, refused=None):
+    """models.ensure in a spawned process. Puts the names of the files it hashed, or its error, in `results`, and
+    sets `refused` when the lock is held by another process."""
+    models.CHUNK = chunk
+    hashed = []
+    sha256, try_lock = models.sha256, models.try_lock
+
+    def counted(path):
+        hashed.append(path.name)
+        return sha256(path)
+
+    def watched(fd):
+        got = try_lock(fd)
+        if not got and refused is not None:
+            refused.set()
+        return got
+
+    models.sha256, models.try_lock = counted, watched
+    try:
+        models.ensure("m", folder, entry=entry)
+        results.put(hashed)
+    except Exception as e:
+        results.put(repr(e))
+
+
+def test_a_second_process_waits_for_the_first_ones_download(server, tmp_path):
+    entry = entry_for(server, CONTENT)
+    folder = tmp_path / "models"
+    midway, release = threading.Event(), threading.Event()
+    server.breaks = [(100_000, lambda: (midway.set(), release.wait(60)))]
+    ctx = multiprocessing.get_context("spawn")  # as on Windows, and no fork of this process's server thread
+    first_results, second_results, refused = ctx.Queue(), ctx.Queue(), ctx.Event()
+    first = ctx.Process(target=ensure_elsewhere, args=(entry, folder, models.CHUNK, first_results))
+    second = ctx.Process(target=ensure_elsewhere, args=(entry, folder, models.CHUNK, second_results, refused))
+    try:
+        first.start()
+        assert midway.wait(60)
+        second.start()
+        deadline = time.monotonic() + 60
+        while not refused.is_set() and len(server.ranges) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        release.set()
+        assert first_results.get(timeout=60) == ["m.bin.part"]
+        assert second_results.get(timeout=60) == []  # it found the first one's model verified: no hashing
+        assert refused.is_set() and server.ranges == [None]
+        assert (folder / "m.bin").read_bytes() == CONTENT
+    finally:
+        release.set()
+        for p in (first, second):
+            p.join(10)
+            if p.is_alive():
+                p.kill()
 
 
 def test_the_manifest_lists_each_model_with_its_checksum():

@@ -1,6 +1,11 @@
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from local_transcribe import supervisor, vulkan
+import pytest
+
+from local_transcribe import proc, supervisor, vulkan
 
 # Device lines whisper-server printed on the Milestone 0 machine (RX 7900 GRE and its CPU's integrated Radeon)
 RADV = """ggml_vulkan: Found 2 Vulkan devices:
@@ -25,12 +30,14 @@ def test_parse_devices():
 
 
 def test_clean_env_drops_device_and_library_overrides(monkeypatch):
-    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/other/lib")
-    monkeypatch.setenv("GGML_VK_VISIBLE_DEVICES", "5")
+    dropped = ("LD_LIBRARY_PATH", "GGML_VK_VISIBLE_DEVICES", "GGML_BACKEND_PATH", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES",
+               "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_INSTANCE_LAYERS")
+    for var in dropped:
+        monkeypatch.setenv(var, "leftover")
     monkeypatch.setenv("HOME_TEST_KEEP", "1")
-    env = vulkan.clean_env({"VK_ICD_FILENAMES": "x.json"})
-    assert "LD_LIBRARY_PATH" not in env and "GGML_VK_VISIBLE_DEVICES" not in env
-    assert env["HOME_TEST_KEEP"] == "1" and env["VK_ICD_FILENAMES"] == "x.json"
+    env = vulkan.clean_env({"VK_DRIVER_FILES": "x.json"})
+    assert not [var for var in dropped if var in env]
+    assert env["HOME_TEST_KEEP"] == "1" and env["VK_DRIVER_FILES"] == "x.json"
 
 
 def test_icd_manifests_are_found_in_the_loader_folders(tmp_path, monkeypatch):
@@ -73,3 +80,98 @@ def test_ladder(monkeypatch):
     assert [a.description for a in supervisor.ladder(Path("x"), "cpu")] == ["CPU"]
     picked = supervisor.ladder(Path("x"), "gpu:2")  # the integrated GPU, asked for by number
     assert len(picked) == 1 and picked[0].device.integrated and picked[0].flags == ["-dev", "1"]
+
+
+def test_the_workaround_goes_only_to_amd_driver_devices_with_matrix_cores(monkeypatch):
+    amd = vulkan.parse_devices(AMD)
+    assert [d.needs_coopmat_off for d in amd + vulkan.parse_devices(RADV)] == [True, False, False, False]
+    monkeypatch.setattr(vulkan, "candidates", lambda server: amd)
+    assert [a.env for a in supervisor.gpu_attempts(Path("x"))] == [{"GGML_VK_DISABLE_COOPMAT": "1"}, {}]
+
+
+def test_gpu_attempts_list_integrated_gpus_in_the_order_gpu_n_counts_them(monkeypatch):
+    devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
+    monkeypatch.setattr(vulkan, "candidates", lambda server: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+    listed = supervisor.gpu_attempts(Path("x"))
+    assert [(a.device.integrated, a.device.driver) for a in listed] == [
+        (False, "radv"), (False, "AMD proprietary driver"), (True, "radv"), (True, "AMD proprietary driver")]
+    for n, a in enumerate(listed):
+        assert supervisor.ladder(Path("x"), f"gpu:{n}") == [a]
+
+
+@pytest.mark.parametrize("device", ["gpu0", "cuda", "GPU:0", "gpu:", "gpu:x", "gpu:-1", ""])
+def test_an_unknown_device_is_refused(device, monkeypatch):
+    monkeypatch.setattr(vulkan, "candidates", lambda server: vulkan.parse_devices(RADV))
+    with pytest.raises(supervisor.EngineError, match="unknown device"):
+        supervisor.ladder(Path("x"), device)
+
+
+TWINS = """ggml_vulkan: 0 = NVIDIA GeForce RTX 3090 (NVIDIA) | uma: 0 | fp16: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = NVIDIA GeForce RTX 3090 (NVIDIA) | uma: 0 | fp16: 1 | matrix cores: NV_coopmat2
+"""
+
+
+def test_twin_cards_both_stay(monkeypatch):
+    monkeypatch.setattr(vulkan, "icd_manifests", lambda: [Path("nvidia.json")])
+    monkeypatch.setattr(vulkan, "list_devices", lambda server, env=None: vulkan.parse_devices(TWINS, env))
+    got = vulkan.candidates(Path("x"))
+    assert [(d.index, d.env) for d in got] == [(0, {}), (1, {})]
+
+
+SWITCHABLE = """ggml_vulkan: 0 = AMD Radeon 780M Graphics (AMD proprietary driver) | uma: 1 | fp16: 1 | matrix cores: KHR_coopmat
+"""
+BOTH = """ggml_vulkan: 0 = NVIDIA GeForce RTX 4060 Laptop GPU (NVIDIA) | uma: 0 | fp16: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Radeon 780M Graphics (AMD proprietary driver) | uma: 1 | fp16: 1 | matrix cores: KHR_coopmat
+"""
+
+
+def test_on_windows_a_gpu_hidden_by_amds_layer_is_found(monkeypatch):
+    monkeypatch.setattr(vulkan, "sys", SimpleNamespace(platform="win32"))
+    off = {"DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1": "1"}
+    monkeypatch.setattr(vulkan, "list_devices",
+                        lambda server, env=None: vulkan.parse_devices(BOTH if env == off else SWITCHABLE, env))
+    got = vulkan.candidates(Path("x"))
+    assert [(d.name, d.index, d.env) for d in got] == [("NVIDIA GeForce RTX 4060 Laptop GPU", 0, off),
+                                                        ("AMD Radeon 780M Graphics", 0, {})]
+
+
+def script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="stand-in engines are shell scripts")
+
+
+@needs_sh
+def test_the_engine_is_asked_from_its_own_folder_whatever_path_names_it(tmp_path, monkeypatch):
+    server = script(tmp_path / "bin/whisper-server",
+                    'echo "ggml_vulkan: 0 = $(pwd) (radv) | uma: 0 | fp16: 1 | matrix cores: none"\n')
+    monkeypatch.chdir(tmp_path)
+    assert [d.name for d in vulkan.list_devices(Path("bin/whisper-server"))] == [str(server.parent)]
+    monkeypatch.chdir(server.parent)
+    # pathlib makes './whisper-server' a bare name, which subprocess would look up on the PATH
+    assert [d.name for d in vulkan.list_devices(Path("./whisper-server"))] == [str(server.parent)]
+
+
+@needs_sh
+def test_an_engine_that_cannot_start_is_reported_not_taken_for_no_gpu(tmp_path):
+    missing = script(tmp_path / "a/whisper-server", "echo 'whisper-server: error while loading shared libraries: "
+                     "libwhisper.so.1: cannot open shared object file' >&2\nexit 127\n")
+    with pytest.raises(vulkan.EngineError, match="libwhisper.so.1"):
+        vulkan.list_devices(missing)
+    unrunnable = script(tmp_path / "b/whisper-server", "exit 0\n")
+    unrunnable.chmod(0o644)
+    with pytest.raises(vulkan.EngineError, match="cannot run"):
+        vulkan.list_devices(unrunnable)
+    # Any other failure without a device leaves the CPU to try
+    assert vulkan.list_devices(script(tmp_path / "c/whisper-server", "exit 1\n")) == []
+
+
+def test_a_missing_windows_dll_is_named(monkeypatch):
+    monkeypatch.setattr(proc, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, proc.STATUS_DLL_NOT_FOUND, "", ""))
+    with pytest.raises(vulkan.EngineError, match="DLL it needs is missing"):
+        vulkan.list_devices(Path("whisper-server.exe"))

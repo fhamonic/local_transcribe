@@ -1,12 +1,16 @@
 """With a real whisper-server: the three failures Milestone 0 found on an AMD machine (PLAN.md 3.6), and the command
 line end to end. Skipped without LT_WHISPER_SERVER and LT_MODELS_DIR (see conftest.py)."""
-import shutil
+import socket
+import threading
+from http.server import HTTPServer
 from pathlib import Path
 
 import pytest
 
-from local_transcribe import cli, media, supervisor, transcript, vulkan, whisper
+from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
+from test_media import ffmpeg_or_skip
+from test_supervisor import Impostor, taken_first
 
 pytestmark = pytest.mark.engine
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -15,8 +19,7 @@ DTW = "large.v3.turbo"
 
 @pytest.fixture
 def jfk_wav(tmp_path):
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg not on PATH")
+    ffmpeg_or_skip()
     wav = tmp_path / "jfk.wav"
     media.extract_wav(FIXTURES / "jfk.mp3", wav)
     return wav
@@ -53,14 +56,19 @@ def test_a_device_the_engine_silently_leaves_for_the_cpu_is_refused(engine, tmp_
     # An index past the end makes ggml drop Vulkan and load the model on the CPU, still answering HTTP 200
     bad = supervisor.Attempt("index past the end", {**gpus[0].env, "GGML_VK_VISIBLE_DEVICES": "99"}, gpus[0].flags,
                              gpus[0].device)
-    with pytest.raises(supervisor.EngineError, match="fell back"):
-        start(engine, [bad], tmp_path)
+    srv = None
+    try:
+        with pytest.raises(supervisor.EngineError, match="fell back"):
+            srv = start(engine, [bad], tmp_path)
+    finally:
+        if srv:
+            srv.stop()
 
 
 def test_amd_driver_without_its_workaround_crashes_and_the_next_attempt_is_used(engine, tmp_path):
-    amd = [d for d in vulkan.candidates(engine[0]) if d.amd_packaged_driver and not d.integrated]
+    amd = [d for d in vulkan.candidates(engine[0]) if d.needs_coopmat_off and not d.integrated]
     if not amd:
-        pytest.skip("AMD's packaged Vulkan driver is not installed here")
+        pytest.skip("no discrete GPU with matrix cores on AMD's packaged Vulkan driver here")
     d = amd[0]
     without = supervisor.Attempt("AMD driver, cooperative-matrix shaders on", dict(d.env), ["-dev", str(d.index)], d)
     fallback = supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])
@@ -73,9 +81,41 @@ def test_amd_driver_without_its_workaround_crashes_and_the_next_attempt_is_used(
         srv.stop()
 
 
+def test_a_port_taken_while_the_model_loads_is_not_blamed_on_the_device(engine, tmp_path, monkeypatch):
+    cpu = supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        taken_first(monkeypatch, busy.getsockname()[1])
+        srv = start(engine, [cpu], tmp_path)
+        try:
+            assert srv.attempt is cpu and srv.backend == "CPU"
+            assert "couldn't bind" in srv.log_path.read_text(encoding="utf-8")
+        finally:
+            srv.stop()
+
+
+def test_another_program_answering_on_the_port_is_not_taken_for_the_engine(engine, tmp_path, monkeypatch):
+    impostor = HTTPServer(("127.0.0.1", 0), Impostor)
+    threading.Thread(target=impostor.serve_forever, daemon=True).start()
+    try:
+        taken_first(monkeypatch, impostor.server_address[1])
+        srv = start(engine, [supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])], tmp_path)
+        try:
+            assert not srv.url.endswith(f":{impostor.server_address[1]}")
+            assert srv.log_path.read_text(encoding="utf-8").count("# CPU:") == 2
+            r = http.LOCAL.post(f"{srv.url}/inference", files={"file": ("s.wav", supervisor.silence_wav(), "audio/wav")},
+                                data={"response_format": "json"}, timeout=120)
+            assert r.status_code == 200  # the impostor has no /inference
+        finally:
+            srv.stop()
+    finally:
+        impostor.shutdown()
+        impostor.server_close()
+
+
 def test_command_line_end_to_end(engine, tmp_path):
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg not on PATH")
+    ffmpeg_or_skip()
     server, folder = engine
     out = tmp_path / "project"
     code = cli.main(["transcribe", str(FIXTURES / "jfk.mp3"), "-o", str(out), "--model", "large-v3-turbo-q8_0",

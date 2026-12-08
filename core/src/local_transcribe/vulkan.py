@@ -11,8 +11,12 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from local_transcribe import proc
+from local_transcribe.proc import EngineError
 
 _DEVICE = re.compile(r"^ggml_vulkan: (\d+) = (.*) \(([^()]*)\) \| uma: (\d) \|.*\| matrix cores: (\S+)")
 
@@ -28,8 +32,14 @@ class Device:
 
     @property
     def amd_packaged_driver(self) -> bool:
-        # Aborts while compiling ggml's cooperative-matrix shaders on the first request (Milestone 0, PLAN.md 3.6)
         return self.driver == "AMD proprietary driver"
+
+    @property
+    def needs_coopmat_off(self) -> bool:
+        # AMD's packaged driver aborts while compiling ggml's cooperative-matrix shaders on the first request
+        # (Milestone 0, PLAN.md 3.6: on Linux, with a card that reports matrix cores). A device that reports none never
+        # builds those shaders, and the setting's cost where they work is unmeasured.
+        return self.amd_packaged_driver and self.matrix_cores != "none"
 
 
 def parse_devices(log: str, env: dict | None = None) -> list[Device]:
@@ -41,31 +51,45 @@ def parse_devices(log: str, env: dict | None = None) -> list[Device]:
     return devices
 
 
+_NO_LIBRARY = re.compile(r"error while loading shared libraries: .*")
+
+
 def list_devices(server: Path, env: dict | None = None, timeout: float = 60) -> list[Device]:
-    """The Vulkan devices `server` sees with `env` added to the environment."""
-    run_env = clean_env(env)
+    """The Vulkan devices `server` sees with `env` added to the environment. Raises EngineError when the engine cannot
+    start at all, which would otherwise look like a machine without a GPU."""
+    server = Path(os.path.abspath(server))
     try:
-        out = subprocess.run([str(server), "--help"], env=run_env, capture_output=True, text=True, errors="replace",
-                             timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+        # Run from its own folder: ggml also loads backend libraries it finds in the current one
+        out = proc.run([str(server), "--help"], cwd=server.parent, env=clean_env(env), timeout=timeout)
+    except subprocess.TimeoutExpired:
         return []
-    return parse_devices(out.stdout + "\n" + out.stderr, env)
+    except OSError as e:
+        raise EngineError(f"cannot run {server}: {e.strerror or e}") from e
+    text = out.stdout + "\n" + out.stderr
+    devices = parse_devices(text, env)
+    missing = _NO_LIBRARY.search(text)
+    if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
+        raise EngineError(f"{server} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
+    return devices
 
 
 def clean_env(extra: dict | None = None) -> dict:
     """The current environment without the variables that change which libraries or devices an engine gets, plus
-    `extra`. A shell profile can point LD_LIBRARY_PATH at another C++ runtime, and a leftover device setting would
-    silently override the choice made here."""
+    `extra`. A shell profile can point LD_LIBRARY_PATH at another C++ runtime, GGML_BACKEND_PATH at another tool's
+    backend, and a leftover device or driver setting would silently override the choice made here."""
     env = {k: v for k, v in os.environ.items()
-           if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "GGML_VK_VISIBLE_DEVICES",
-                        "GGML_VK_DISABLE_COOPMAT", "MESA_VK_DEVICE_SELECT", "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE")}
+           if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "GGML_BACKEND_PATH", "GGML_VK_VISIBLE_DEVICES",
+                        "GGML_VK_DISABLE_COOPMAT", "MESA_VK_DEVICE_SELECT",
+                        "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE", "VK_ICD_FILENAMES", "VK_DRIVER_FILES",
+                        "VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",
+                        "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE")}
     env.update(extra or {})
     return env
 
 
 def icd_manifests() -> list[Path]:
     """The Vulkan driver manifests installed on Linux, in the loader's search folders. Windows registers drivers in the
-    registry instead, and there the loader's default choice is used."""
+    registry instead."""
     if not sys.platform.startswith("linux"):
         return []
     home = Path.home()
@@ -84,16 +108,29 @@ def icd_manifests() -> list[Path]:
     return out
 
 
+def other_driver_envs() -> list[dict]:
+    """Environments that show the engine the drivers the loader's default choice may hide: on Linux each installed
+    driver alone; on Windows the default with AMD's switchable-graphics layer off, the layer that hides RADV on Linux
+    (whether it hides anything on Windows, such as the NVIDIA GPU of a Ryzen laptop, is unmeasured)."""
+    if sys.platform == "win32":
+        return [{"DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1": "1"}]
+    return [{"VK_ICD_FILENAMES": str(m), "VK_DRIVER_FILES": str(m)} for m in icd_manifests()]
+
+
 def candidates(server: Path) -> list[Device]:
-    """Every (driver, device) way the engine can reach a GPU: first as the loader offers them by default, then, on
-    Linux, through each installed driver alone. Discrete GPUs come before integrated ones; duplicates (the same
-    device through the same driver) are dropped."""
-    found = list_devices(server)
-    for manifest in icd_manifests():
-        found += list_devices(server, {"VK_ICD_FILENAMES": str(manifest), "VK_DRIVER_FILES": str(manifest)})
+    """Every (driver, device) way the engine can reach a GPU: first as the loader offers them by default, then through
+    other_driver_envs(). Discrete GPUs come before integrated ones; duplicates (the same device through the same
+    driver) are dropped."""
+    listings = [list_devices(server)] + [list_devices(server, env) for env in other_driver_envs()]
     unique, seen = [], set()
-    for d in found:
-        if (d.name, d.driver) not in seen:
-            seen.add((d.name, d.driver))
-            unique.append(d)
+    for devices in listings:
+        # Twin cards share a name and a driver: counted within one listing, both stay, and the next listing of the
+        # same pair adds nothing
+        nth = Counter()
+        for d in devices:
+            key = (d.name, d.driver, nth[d.name, d.driver])
+            nth[d.name, d.driver] += 1
+            if key not in seen:
+                seen.add(key)
+                unique.append(d)
     return sorted(unique, key=lambda d: (d.integrated, d.amd_packaged_driver))

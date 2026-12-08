@@ -1,7 +1,9 @@
 """Words and sentences of a whisper.cpp result.
 
 Ported from sniff_machine (helpers/whisper_client.py: whisper_words; helpers/transcripts.py: split_on_punctuation,
-build_sentences), without its database layer."""
+build_sentences), without its database layer. The VAD time mapping of whisper_words differs from sniff_machine's:
+see spikes/2026-12-08_m0_whisper/NOTE_vad_word_times.md."""
+import bisect
 import math
 import re
 import statistics
@@ -12,7 +14,7 @@ from dataclasses import dataclass
 class Word:
     text: str  # as Whisper writes it, with the space it puts before most words: " l'histoire", " ?"
     start_ms: int  # DTW time of its first token
-    end_ms: int  # DTW time of its last token: often equal to start_ms, sometimes before it
+    end_ms: int  # DTW time of its last token, moved by the same offset: often equal to start_ms, sometimes before it
     prob: float | None  # product of its token probabilities (None: no token given)
 
 
@@ -31,26 +33,65 @@ MAX_MEDIAN_SHIFT_MS = 2000
 MIN_WORDS_FOR_SHIFT_CHECK = 50
 
 
+def _vad_offsets(segments: list[dict], times: list[int]) -> list[int]:
+    """What to add to each DTW time (10 ms units, on the VAD-compressed timeline) to put it on the original one.
+
+    whisper.cpp maps each segment start back to the original audio from its first token's time, and leaves token
+    times compressed. So every segment with tokens is a point of that map. The offset is constant within a speech
+    region and changes where whisper.cpp joins two regions with 0.2 s of silence; a point inside a join can be off by
+    up to the removed pause. Token times run ahead of DTW times, often across a join, so neither a word's own offset
+    nor that of the last point before its DTW time is safe. A DTW time takes the offset of one of the two points
+    around it: the left one if it comes before the widest step of [left point, DTW times between them, right point],
+    since a join adds its 0.2 s to the padding VAD keeps around speech."""
+    points = {}
+    for segment in segments:
+        tokens = segment.get("words") or []
+        if tokens:
+            points.setdefault(round(100 * tokens[0]["start"]), round(100 * segment["start"]))
+    keys = sorted(points)
+    offsets, between = [0] * len(times), {}
+    for k, t in enumerate(times):
+        i = bisect.bisect_right(keys, t) - 1
+        if 0 <= i < len(keys) - 1:
+            between.setdefault(i, []).append(k)
+        else:
+            p = keys[max(i, 0)]
+            offsets[k] = points[p] - p
+    for i, ks in between.items():
+        ks.sort(key=times.__getitem__)
+        steps = [keys[i]] + [times[k] for k in ks] + [keys[i + 1]]
+        widest = max(range(len(steps) - 1), key=lambda j: steps[j + 1] - steps[j])
+        for n, k in enumerate(ks):
+            p = keys[i] if n < widest else keys[i + 1]
+            offsets[k] = points[p] - p
+    return offsets
+
+
+def _has_dtw(segment: dict) -> bool:
+    tokens = segment.get("words") or []
+    return bool(tokens) and tokens[0]["t_dtw"] >= 0 and tokens[-1]["t_dtw"] >= 0
+
+
 def whisper_words(result: dict) -> list[Word]:
     """The words of a verbose_json result in order, on the timeline of the audio sent. The request asks for one
     word per segment (max_len=1, split_on_word)."""
+    segments = [s for s in result["segments"] if s["text"].strip()]
+    offsets = iter(_vad_offsets(result["segments"], [s["words"][0]["t_dtw"] for s in segments if _has_dtw(s)]))
     words, shifts = [], []
-    for segment in result["segments"]:
-        if len(segment["text"]) == 0:
-            continue
+    for segment in segments:
         tokens = segment.get("words") or []
-        # With VAD, whisper.cpp maps segment times back to the original audio but leaves token times on the
-        # VAD-compressed timeline: carry each DTW time by its token's offset from the segment
-        if tokens and tokens[0]["t_dtw"] >= 0 and tokens[-1]["t_dtw"] >= 0:
-            start = tokens[0]["t_dtw"] + round(100 * (segment["start"] - tokens[0]["start"]))
-            end = tokens[-1]["t_dtw"] + round(100 * (segment["end"] - tokens[-1]["end"]))
+        if _has_dtw(segment):
+            # The last token keeps the first one's offset: a trailing comma that DTW puts after a removed pause
+            # would otherwise end its word after the pause
+            offset = next(offsets)
+            start, end = tokens[0]["t_dtw"] + offset, tokens[-1]["t_dtw"] + offset
             shifts.append(abs(start - round(100 * segment["start"])))
         else:
             start, end = round(100 * segment["start"]), round(100 * segment["end"])
         prob = math.prod(t["probability"] for t in tokens) if tokens else None
         words.append(Word(segment["text"], 10 * start, 10 * end, prob))  # DTW unit: 10 ms
-    # On 414 stored transcriptions the medians are 0.1 to 0.5 s; tens of seconds mean the VAD offset was applied
-    # twice or never
+    # On the 1080 stored transcriptions with 50 timed words or more the medians are 0.14 to 0.46 s; tens of seconds
+    # mean the VAD offset was applied twice or never
     if len(shifts) >= MIN_WORDS_FOR_SHIFT_CHECK and 10 * statistics.median(shifts) > MAX_MEDIAN_SHIFT_MS:
         raise ValueError(
             f"word times are {10 * statistics.median(shifts) / 1000:.1f} s (median) away from the segment times: "

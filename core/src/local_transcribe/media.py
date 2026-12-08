@@ -10,13 +10,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from local_transcribe import proc
+
 
 def tool(name: str) -> str:
     """ffmpeg or ffprobe: LT_FFMPEG_DIR if set, else the PATH."""
     folder = os.environ.get("LT_FFMPEG_DIR")
     if folder:
         for candidate in (Path(folder) / name, Path(folder) / f"{name}.exe"):
-            if candidate.exists():
+            if candidate.is_file():
                 return str(candidate)
     found = shutil.which(name)
     if not found:
@@ -33,8 +35,8 @@ class MediaInfo:
 
 
 def probe(path: Path) -> MediaInfo:
-    out = subprocess.run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
-                          str(path)], capture_output=True, text=True, errors="replace")
+    out = proc.run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
+                    str(path)])
     if out.returncode != 0:
         raise RuntimeError(f"ffprobe cannot read {path.name}: {out.stderr.strip()[-300:]}")
     info = json.loads(out.stdout)
@@ -60,18 +62,21 @@ def _rate(text: str | None) -> Fraction | None:
 
 def extract_wav(source: Path, target: Path, on_line=None) -> None:
     """The first audio stream of `source` as 16 kHz mono 16-bit WAV at `target`."""
+    if target.exists() and source.exists() and os.path.samefile(source, target):
+        raise ValueError(f"{target} is the source itself: its audio would replace it; choose another output folder")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Written under a temporary name, then renamed: nothing ever reads a half-written wav under the final name
     partial = target.with_name(f"{target.stem}.{os.getpid()}.part{target.suffix}")
     cmd = [tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-fflags", "+discardcorrupt+genpts", "-err_detect",
            "ignore_err", "-i", str(source), "-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:resampler=soxr",
            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(partial)]
-    proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1)
+    ffmpeg = proc.popen(cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                        bufsize=1)
     last = deque(maxlen=10)
     buffer = ""
     try:
         # stderr is always read: an unread pipe fills up and blocks ffmpeg on long files
-        for ch in iter(lambda: proc.stderr.read(1), ""):
+        for ch in iter(lambda: ffmpeg.stderr.read(1), ""):
             if ch in "\r\n":
                 if buffer.strip():
                     last.append(buffer.strip())
@@ -81,11 +86,15 @@ def extract_wav(source: Path, target: Path, on_line=None) -> None:
             else:
                 buffer += ch
     except BaseException:
-        proc.kill()
-        proc.wait()
+        ffmpeg.kill()
+        ffmpeg.wait()
         partial.unlink(missing_ok=True)
         raise
-    if proc.wait() != 0:
+    if ffmpeg.wait() != 0:
         partial.unlink(missing_ok=True)
-        raise RuntimeError(f"ffmpeg failed with exit code {proc.returncode}:\n" + "\n".join(last))
-    os.replace(partial, target)
+        raise RuntimeError(f"ffmpeg failed with {proc.exit_reason(ffmpeg.returncode)}:\n" + "\n".join(last))
+    try:
+        proc.replace(partial, target)
+    except OSError:
+        partial.unlink(missing_ok=True)
+        raise
