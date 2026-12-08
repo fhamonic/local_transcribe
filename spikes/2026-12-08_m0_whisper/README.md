@@ -20,7 +20,7 @@ What the binaries need from the system:
 - `libvulkan.so.1`, any loader version: ggml-vulkan loads every Vulkan function through the dispatcher, and the
   host's loader 1.3.204 works.
 
-`windows-vulkan.yml` is a GitHub Actions recipe for the same build on Windows (MSVC) and Linux, at whisper.cpp master
+[`.github/workflows/whisper-vulkan.yml`](../../.github/workflows/whisper-vulkan.yml) is a GitHub Actions recipe for the same build on Windows (MSVC) and Linux, at whisper.cpp master
 140136e (it carries the fix for older AMD GPUs on Windows); `WINDOWS_TEST.md` is the test guide for a Windows
 machine. Neither has run yet.
 
@@ -58,4 +58,4 @@ the first includes compiling the GPU pipelines. Results: PLAN.md section 3.6.
 - `build_linux.sh`: the portable build
 - `bench_whisper.sh`: times one configuration (binary, or the ROCm image with `HIP_IMAGE`), records the device, VRAM
   and GTT, and the words with a DTW time
-- `windows-vulkan.yml`, `WINDOWS_TEST.md`: the Windows build recipe and test guide (not run)
+- `WINDOWS_TEST.md`: the Windows test guide; the build recipe is `../../.github/workflows/whisper-vulkan.yml`

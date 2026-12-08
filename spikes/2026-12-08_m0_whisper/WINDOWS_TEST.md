@@ -8,7 +8,7 @@ Everything below runs in Windows PowerShell (5.1 or 7). Use `curl.exe`, never `c
 
 | What | Where from | Check |
 |---|---|---|
-| `whisper-vulkan-win-x64-140136e.zip` | Artifacts of the `whisper-vulkan` run ([windows-vulkan.yml](windows-vulkan.yml), private repository) | sha256 printed in the run summary |
+| `whisper-vulkan-win-x64-140136e.zip` | Artifacts of the `whisper-vulkan` run ([whisper-vulkan.yml](../../.github/workflows/whisper-vulkan.yml), in this private repository) | sha256 printed in the run summary |
 | `ggml-large-v3.bin`, 3,095,033,483 bytes | `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin`, or a copy of `local/work/models/` | sha256 `64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2` |
 | `ggml-silero-v6.2.0.bin`, 885,098 bytes | `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin`, or a copy of `local/work/models/` | sha256 `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |
 | `sample12.wav` (the 12-minute sample, 16 kHz mono, 736 s) | `local/work/audio/` on Linux, copied over a disk both systems read | same sha256 as `sha256sum` gives on Linux |

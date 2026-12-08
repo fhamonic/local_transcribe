@@ -407,7 +407,7 @@ Status on 2026-12-08 (results in section 3.6):
   - Smaller hardware: turbo, its q8_0, the integrated GPU and the CPU.
   - Closed distribution: researched (section 3.5).
 - **Not done.**
-  - The Windows build and run. The recipe and the test guide are written ([windows-vulkan.yml](spikes/2026-12-08_m0_whisper/windows-vulkan.yml), [WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md)); they need a private repository with Actions, or the Windows partition.
+  - The Windows run. The build runs in this repository's GitHub Actions ([whisper-vulkan.yml](.github/workflows/whisper-vulkan.yml)), and the test on this machine's Windows partition follows [WINDOWS_TEST.md](spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md).
   - The NVIDIA cells.
   - C on the CPU over the 30 recordings: it is the reference itself, and its CPU speed is in section 3.1.
   - English, and the hand-corrected transcripts.
