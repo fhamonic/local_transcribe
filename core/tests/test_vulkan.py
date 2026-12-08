@@ -55,6 +55,8 @@ def test_icd_manifests_are_found_in_the_loader_folders(tmp_path, monkeypatch):
 
 
 def test_candidates_merge_the_drivers_and_put_discrete_and_workaround_free_first(monkeypatch):
+    # On Windows other_driver_envs() ignores the driver manifests, and the RADV listing below would never be asked for
+    monkeypatch.setattr(vulkan, "sys", SimpleNamespace(platform="linux"))
     lists = {None: vulkan.parse_devices(AMD), "radv.json": vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}),
              "amd.json": vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})}
     monkeypatch.setattr(vulkan, "icd_manifests", lambda: [Path("radv.json"), Path("amd.json")])

@@ -191,7 +191,8 @@ sys.exit(cli.main(sys.argv[1:]))
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX signals, and the fake's shebang")
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+# Not signal.SIGHUP: Windows has none, and the AttributeError at import would stop pytest before any test of any file
+@pytest.mark.parametrize("sig", [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)])
 def test_a_polite_kill_stops_the_engine_on_the_way_out(run, monkeypatch, sig):
     r = run
     monkeypatch.setenv("FAKE_WHISPER_FAULTS", "gpu0=stall")

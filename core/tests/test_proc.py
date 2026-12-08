@@ -41,8 +41,8 @@ def test_replace_gives_up_after_its_tries(tmp_path, monkeypatch):
 
 
 class Kernel32:
-    def __init__(self, error_mode=0x0004):
-        self.calls, self.error_mode = [], error_mode
+    def __init__(self, error_mode=0x0004, refused=()):
+        self.calls, self.error_mode, self.refused = [], error_mode, refused
 
     def GetErrorMode(self):
         return self.error_mode
@@ -61,7 +61,7 @@ class Kernel32:
 
     def AssignProcessToJobObject(self, job, handle):
         self.calls.append(("AssignProcessToJobObject", job, handle))
-        return 1
+        return 0 if handle in self.refused else 1
 
 
 def test_error_dialogs_are_turned_off_on_windows(monkeypatch):
@@ -94,16 +94,23 @@ def test_children_go_into_one_job_killed_when_the_core_ends(monkeypatch):
     monkeypatch.setattr(proc, "_kernel32", lambda: k)
     monkeypatch.setattr(proc, "_job", None)
     for handle in (11, 12):
-        proc._tie_to_core(type("Process", (), {"_handle": handle})())
+        assert proc._tie_to_core(type("Process", (), {"_handle": handle})()) is True
     assert k.calls == [("CreateJobObjectW",), ("SetInformationJobObject", 0x1234, 9, 0x2000, 144),
                        ("AssignProcessToJobObject", 0x1234, 11), ("AssignProcessToJobObject", 0x1234, 12)]
+
+
+def test_a_child_windows_refuses_to_put_in_the_job_is_flagged(monkeypatch):
+    k = Kernel32(refused=(13,))
+    monkeypatch.setattr(proc, "_kernel32", lambda: k)
+    monkeypatch.setattr(proc, "_job", None)
+    assert proc._tie_to_core(type("Process", (), {"_handle": 13})()) is False
 
 
 def test_popen_ties_the_child_on_windows(monkeypatch):
     tied = []
     monkeypatch.setattr(proc, "WINDOWS", True)
     monkeypatch.setattr(proc, "LINUX", False)
-    monkeypatch.setattr(proc, "_tie_to_core", tied.append)
+    monkeypatch.setattr(proc, "_tie_to_core", lambda p: tied.append(p) or False)
     child = proc.popen([sys.executable, "-c", "pass"], stdout=subprocess.DEVNULL)
     child.wait()
-    assert tied == [child]
+    assert tied == [child] and child.tied_to_core is False

@@ -76,17 +76,23 @@ GPU = vulkan.Device(0, "Radeon RX 7900 GRE (RADV GFX1100)", "radv", False, "none
 
 
 @pytest.fixture
-def fake(tmp_path):
-    """(server, model, vad model, record file); the models share a folder, as models.ensure() puts them."""
-    if sys.platform == "win32":
-        pytest.skip("the stand-in server is a script run by its shebang")
-    server = tmp_path / "bin/whisper-server"
+def fake_paths(tmp_path):
+    """(server, model, vad model, record file); the models share a folder, as models.ensure() puts them. Nothing is
+    written at the server's path."""
+    server, models = tmp_path / "bin/whisper-server", tmp_path / "models"
     server.parent.mkdir()
-    server.write_text(f"#!{sys.executable}\n{FAKE}")
-    server.chmod(0o755)
-    models = tmp_path / "models"
     models.mkdir()
     return server, models / "m.bin", models / "v.bin", tmp_path / "record.jsonl"
+
+
+@pytest.fixture
+def fake(fake_paths):
+    """fake_paths with the stand-in written at the server's path."""
+    if sys.platform == "win32":
+        pytest.skip("the stand-in server is a script run by its shebang")
+    fake_paths[0].write_text(f"#!{sys.executable}\n{FAKE}")
+    fake_paths[0].chmod(0o755)
+    return fake_paths
 
 
 def records(path: Path) -> list[dict]:
@@ -327,7 +333,9 @@ def test_the_server_dies_with_a_killed_core(fake, tmp_path):
             os.kill(pid, signal.SIGKILL)
 
 
-def test_every_child_gets_no_window_and_utf8(fake, tmp_path, monkeypatch):
+def test_every_child_gets_no_window_and_utf8(fake_paths, tmp_path, monkeypatch):
+    # fake_paths, not fake: Popen is replaced, nothing runs, and the stand-in's shebang would skip this on Windows
+    fake = fake_paths
     calls = []
 
     class Recorded(Exception):
@@ -363,3 +371,13 @@ def test_exit_reasons():
     assert proc.exit_reason(0xC0000135).startswith("exit code 0xC0000135: a DLL it needs is missing")
     assert proc.exit_reason(0xC0000005) == "exit code 0xC0000005"
     assert proc.exit_reason(-signal.SIGABRT) == "killed by SIGABRT"
+
+
+@pytest.mark.parametrize("tied, warned", [(False, True), (True, False), (None, False)])
+def test_a_server_outside_the_cores_job_is_reported(monkeypatch, tmp_path, tied, warned):
+    process = SimpleNamespace() if tied is None else SimpleNamespace(tied_to_core=tied)  # None: not Windows
+    monkeypatch.setattr(supervisor, "start", lambda *a, **k: SimpleNamespace(process=process))
+    told = []
+    supervisor.start_first_working(Path("s"), Path("m"), Path("v"), "large.v3", [supervisor.Attempt("CPU")],
+                                   tmp_path, report=told.append)
+    assert any("would outlive a killed local-transcribe" in m for m in told) == warned

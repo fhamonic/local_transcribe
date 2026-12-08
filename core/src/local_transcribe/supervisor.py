@@ -159,9 +159,9 @@ def start(server: Path, model: Path, vad_model: Path, dtw: str, attempt: Attempt
 
 def _launch(server: Path, model: Path, vad_model: Path, dtw: str, attempt: Attempt, log_path: Path) -> Server:
     server, model, vad_model = (Path(os.path.abspath(p)) for p in (server, model, vad_model))
-    # whisper-server.exe reads its arguments in the ANSI code page, which cannot carry every user name in a path
-    # (C:\Users\Frédéric\...): started in the models folder, it gets bare file names, and the folder goes to Windows
-    # in UTF-16
+    # whisper-server.exe gets its arguments in the ANSI code page and decodes model paths as UTF-8, so a path with
+    # any non-ASCII character (an accented user name under C:\Users) fails: started in the models folder, it gets bare
+    # file names, and the folder reaches Windows in UTF-16
     if model.parent == vad_model.parent:
         model_arg, vad_arg = model.name, vad_model.name
     else:
@@ -255,8 +255,13 @@ def start_first_working(server: Path, model: Path, vad_model: Path, dtw: str, at
     for attempt in attempts:
         report(f"starting whisper-server: {attempt.description}")
         try:
-            return start(server, model, vad_model, dtw, attempt, _new_log_dir(log_dir))
+            srv = start(server, model, vad_model, dtw, attempt, _new_log_dir(log_dir))
         except EngineError as e:
             report(f"  not usable: {e}")
             errors.append(str(e))
+            continue
+        if getattr(srv.process, "tied_to_core", True) is False:
+            report("  warning: Windows did not put whisper-server in this process's job: it would outlive a killed "
+                   "local-transcribe")
+        return srv
     raise EngineError("no device works:\n  " + "\n  ".join(errors))

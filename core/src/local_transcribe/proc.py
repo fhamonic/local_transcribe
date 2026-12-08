@@ -33,7 +33,7 @@ def popen(cmd: list[str], **kwargs) -> subprocess.Popen:
         kwargs["preexec_fn"] = _die_with_parent()
     process = subprocess.Popen(cmd, creationflags=NO_WINDOW, **kwargs)
     if WINDOWS:
-        _tie_to_core(process)
+        process.tied_to_core = _tie_to_core(process)
     return process
 
 
@@ -134,20 +134,20 @@ def _kernel32():
     return _kernel32_dll
 
 
-def _tie_to_core(process: subprocess.Popen) -> None:
+def _tie_to_core(process: subprocess.Popen) -> bool:
     """Puts `process` in a job that Windows closes when the core ends, killing what it holds. Only the core holds the
-    job's handle. Where this fails the child still runs; it would only outlive a killed core."""
+    job's handle. False where this fails: the child still runs, and would only outlive a killed core."""
     global _job
     k = _kernel32()
     if _job is None:
         job = k.CreateJobObjectW(None, None)
         if not job:
-            return
+            return False
         limits = _ExtendedLimits()
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not k.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits),
                                          ctypes.sizeof(limits)):
             k.CloseHandle(job)
-            return
+            return False
         _job = job
-    k.AssignProcessToJobObject(_job, int(process._handle))
+    return bool(k.AssignProcessToJobObject(_job, int(process._handle)))
