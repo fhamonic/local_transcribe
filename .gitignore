@@ -1,6 +1,10 @@
 # private: machine paths, recording lists, audio, voice vectors, scores (see PLAN.md section 8)
 /local/
 __pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
 *.py[cod]
 .venv/
 venv*/
@@ -13,6 +17,7 @@ venv*/
 *.wav
 *.WAV
 *.mp3
+!core/tests/fixtures/jfk.mp3
 *.m4a
 *.flac
 *.ogg

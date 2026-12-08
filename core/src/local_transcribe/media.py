@@ -1,0 +1,91 @@
+"""ffmpeg: what a video holds, and its audio as 16 kHz mono WAV.
+
+extract_wav() is ported from sniff_machine (helpers/ffmpeg.py: convert_to_16k_mono_wav)."""
+import json
+import os
+import shutil
+import subprocess
+from collections import deque
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+
+
+def tool(name: str) -> str:
+    """ffmpeg or ffprobe: LT_FFMPEG_DIR if set, else the PATH."""
+    folder = os.environ.get("LT_FFMPEG_DIR")
+    if folder:
+        for candidate in (Path(folder) / name, Path(folder) / f"{name}.exe"):
+            if candidate.exists():
+                return str(candidate)
+    found = shutil.which(name)
+    if not found:
+        raise FileNotFoundError(f"{name} not found: install ffmpeg, or set LT_FFMPEG_DIR to the folder holding it")
+    return found
+
+
+@dataclass(frozen=True)
+class MediaInfo:
+    duration_s: float
+    has_audio: bool
+    fps: float | None  # None: no video stream
+    variable_fps: bool  # editors assume a constant rate: exports need a constant-rate copy (PLAN.md 6.3)
+
+
+def probe(path: Path) -> MediaInfo:
+    out = subprocess.run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
+                          str(path)], capture_output=True, text=True, errors="replace")
+    if out.returncode != 0:
+        raise RuntimeError(f"ffprobe cannot read {path.name}: {out.stderr.strip()[-300:]}")
+    info = json.loads(out.stdout)
+    streams = info.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None)
+    fps, variable = None, False
+    if video:
+        r, avg = _rate(video.get("r_frame_rate")), _rate(video.get("avg_frame_rate"))
+        fps = float(avg or r) if (avg or r) else None
+        # r_frame_rate is the base rate; an average that differs from it means frames come irregularly
+        variable = bool(r and avg and abs(float(r) - float(avg)) / float(r) > 0.01)
+    return MediaInfo(float(info.get("format", {}).get("duration") or 0.0),
+                     any(s.get("codec_type") == "audio" for s in streams), fps, variable)
+
+
+def _rate(text: str | None) -> Fraction | None:
+    try:
+        value = Fraction(text)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return value if value > 0 else None
+
+
+def extract_wav(source: Path, target: Path, on_line=None) -> None:
+    """The first audio stream of `source` as 16 kHz mono 16-bit WAV at `target`."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Written under a temporary name, then renamed: nothing ever reads a half-written wav under the final name
+    partial = target.with_name(f"{target.stem}.{os.getpid()}.part{target.suffix}")
+    cmd = [tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-fflags", "+discardcorrupt+genpts", "-err_detect",
+           "ignore_err", "-i", str(source), "-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:resampler=soxr",
+           "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(partial)]
+    proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1)
+    last = deque(maxlen=10)
+    buffer = ""
+    try:
+        # stderr is always read: an unread pipe fills up and blocks ffmpeg on long files
+        for ch in iter(lambda: proc.stderr.read(1), ""):
+            if ch in "\r\n":
+                if buffer.strip():
+                    last.append(buffer.strip())
+                    if on_line:
+                        on_line(buffer.strip())
+                buffer = ""
+            else:
+                buffer += ch
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        partial.unlink(missing_ok=True)
+        raise
+    if proc.wait() != 0:
+        partial.unlink(missing_ok=True)
+        raise RuntimeError(f"ffmpeg failed with exit code {proc.returncode}:\n" + "\n".join(last))
+    os.replace(partial, target)

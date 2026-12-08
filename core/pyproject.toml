@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-transcribe-core"
+version = "0.1.0"
+description = "Local transcription with word times: the pipeline, the engine supervisor and the exports"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+local-transcribe = "local_transcribe.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+local_transcribe = ["models.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "engine: runs a real whisper-server (set LT_WHISPER_SERVER and LT_MODELS_DIR; LT_REQUIRE_ENGINE=1 turns a skip into a failure)",
+]
