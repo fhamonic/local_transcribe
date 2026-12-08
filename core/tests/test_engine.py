@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper
+from local_transcribe import cli, http, media, supervisor, transcript, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
 from conftest import ffmpeg_or_skip
 from test_supervisor import Impostor, taken_first
@@ -65,18 +65,22 @@ def test_a_device_the_engine_silently_leaves_for_the_cpu_is_refused(engine, tmp_
             srv.stop()
 
 
-def test_amd_driver_without_its_workaround_crashes_and_the_next_attempt_is_used(engine, tmp_path):
-    amd = [d for d in vulkan.candidates(engine[0]) if d.needs_coopmat_off and not d.integrated]
-    if not amd:
+def test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off(engine, tmp_path, jfk_wav, monkeypatch):
+    """Whichever attempt is kept must transcribe. AMD's packaged driver runs cooperative matrices under Windows, and
+    under Linux aborts with them during the warm-up, which must then reject that attempt. Both systems try them on
+    here, though Linux does not by default."""
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)
+    gpus = supervisor.gpu_attempts(engine[0])
+    n = next((n for n, (first, *_) in enumerate(gpus)
+              if first.device.coopmat_off_attempt and not first.device.integrated), None)
+    if n is None:
         pytest.skip("no discrete GPU with matrix cores on AMD's packaged Vulkan driver here")
-    d = amd[0]
-    without = supervisor.Attempt("AMD driver, cooperative-matrix shaders on", dict(d.env), ["-dev", str(d.index)], d)
-    fallback = supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])
-    messages = []
-    srv = start(engine, [without, fallback], tmp_path, messages)
+    attempts = supervisor.ladder(engine[0], f"gpu:{n}")
+    assert [a.env.get("GGML_VK_DISABLE_COOPMAT") for a in attempts] == [None, "1"]
+    srv = start(engine, attempts, tmp_path)
     try:
-        assert srv.attempt is fallback
-        assert any("first request failed" in m or "exited" in m for m in messages), messages
+        words = transcript.whisper_words(whisper.transcribe(srv.url, jfk_wav, "en"))
+        assert "ask not what your country can do for you" in transcript.join(w.text for w in words).lower()
     finally:
         srv.stop()
 

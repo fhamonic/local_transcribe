@@ -125,11 +125,13 @@ def run(args, console: Console) -> int:
     server = paths.whisper_server(args.whisper_server)
     if args.command == "devices":
         gpus = supervisor.gpu_attempts(server, console.report)
-        for n, a in enumerate(gpus):
-            kind = f"integrated: used only with --device gpu:{n}" if a.device.integrated else "discrete"
-            print(f"gpu:{n}  {a.description}, {kind}"
-                  + (", needs GGML_VK_DISABLE_COOPMAT=1" if "GGML_VK_DISABLE_COOPMAT" in a.env else ""))
-        if not any(not a.device.integrated for a in gpus):
+        for n, attempts in enumerate(gpus):
+            d = attempts[0].device
+            kind = f"integrated: used only with --device gpu:{n}" if d.integrated else "discrete"
+            coopmat = (", tried with cooperative matrices on, then off if that fails" if len(attempts) > 1
+                       else ", cooperative matrices off" if "GGML_VK_DISABLE_COOPMAT" in attempts[0].env else "")
+            print(f"gpu:{n}  {d.name} ({d.driver}), {kind}{coopmat}")
+        if not any(not attempts[0].device.integrated for attempts in gpus):
             print("no discrete GPU: by default transcription runs on the CPU")
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,

@@ -153,12 +153,18 @@ def test_devices_lists_every_gpu_as_gpu_n_counts_them(tmp_path, monkeypatch, cap
     monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake iGPU,radv,integrated;Fake GPU B,AMD proprietary driver,coopmat;"
                                             "Fake GPU C,AMD proprietary driver")
     monkeypatch.setattr("local_transcribe.vulkan.other_driver_envs", lambda: [])
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
     assert cli.main(["devices", "--whisper-server", str(server)]) == 0
-    # Without matrix cores, AMD's driver never builds the shaders that crash it
+    # Without matrix cores, AMD's driver never builds the shaders that crash it on Linux
     assert capsys.readouterr().out.splitlines() == [
-        "gpu:0  Fake GPU B (AMD proprietary driver), discrete, needs GGML_VK_DISABLE_COOPMAT=1",
+        "gpu:0  Fake GPU B (AMD proprietary driver), discrete, tried with cooperative matrices on, then off if that "
+        "fails",
         "gpu:1  Fake GPU C (AMD proprietary driver), discrete",
         "gpu:2  Fake iGPU (radv), integrated: used only with --device gpu:2"]
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    cli.main(["devices", "--whisper-server", str(server)])
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "gpu:0  Fake GPU B (AMD proprietary driver), discrete, cooperative matrices off")
     monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake iGPU,radv,integrated")
     cli.main(["devices", "--whisper-server", str(server)])
     assert capsys.readouterr().out.splitlines()[-1] == "no discrete GPU: by default transcription runs on the CPU"

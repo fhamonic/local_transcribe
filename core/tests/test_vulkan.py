@@ -16,6 +16,11 @@ AMD = """ggml_vulkan: Found 2 Vulkan devices:
 ggml_vulkan: 0 = Radeon RX 7900 GRE (AMD proprietary driver) | uma: 0 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 64 | shared memory: 32768 | int dot: 1 | matrix cores: KHR_coopmat
 ggml_vulkan: 1 = AMD Radeon Graphics (AMD proprietary driver) | uma: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 64 | shared memory: 32768 | int dot: 1 | matrix cores: none
 """
+# The same machine under Windows, CI build 140136e: a field Linux did not print, "(TM)" in a name, and a matrix-cores value
+# that is not "none"
+WINDOWS = """ggml_vulkan: 0 = AMD Radeon RX 7900 GRE (AMD proprietary driver) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 64 | shared memory: 32768 | int dot: 1 | matrix cores: KHR_coopmat_m1
+ggml_vulkan: 1 = AMD Radeon(TM) Graphics (AMD proprietary driver) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 1 | matrix cores: none
+"""
 
 
 def test_parse_devices():
@@ -27,6 +32,9 @@ def test_parse_devices():
     assert amd[0].amd_packaged_driver and amd[0].matrix_cores == "KHR_coopmat"
     assert amd[0].env == {"VK_ICD_FILENAMES": "amd.json"}
     assert vulkan.parse_devices("whisper_init: no GPU found\nload_backend: loaded CPU backend") == []
+    win = vulkan.parse_devices(WINDOWS)
+    assert [(x.index, x.name, x.integrated, x.matrix_cores, x.coopmat_off_attempt) for x in win] == [
+        (0, "AMD Radeon RX 7900 GRE", False, "KHR_coopmat_m1", True), (1, "AMD Radeon(TM) Graphics", True, "none", False)]
 
 
 def test_clean_env_drops_device_and_library_overrides(monkeypatch):
@@ -69,36 +77,70 @@ def test_candidates_merge_the_drivers_and_put_discrete_and_workaround_free_first
         ("AMD Radeon Graphics", "AMD proprietary driver", None)]
 
 
-def test_ladder(monkeypatch):
+AMD_ON = "Radeon RX 7900 GRE (AMD proprietary driver)"
+AMD_OFF = AMD_ON + ", cooperative matrices off"
+
+
+def both_drivers(monkeypatch):
+    """The Milestone 0 machine on Linux: each GPU through RADV and through AMD's driver, in candidates()' order."""
     devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
-    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(
+        devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+
+
+def test_ladder(monkeypatch):
+    both_drivers(monkeypatch)
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
     auto = supervisor.ladder(Path("whisper-server"))
-    # discrete GPUs only, the AMD driver with its workaround, then the CPU
-    assert [a.description for a in auto] == ["Radeon RX 7900 GRE (RADV GFX1100) (radv)",
-                                             "Radeon RX 7900 GRE (AMD proprietary driver)", "CPU"]
+    # The discrete GPUs only, AMD's driver with cooperative matrices on and then off, then the CPU
+    assert [a.description for a in auto] == ["Radeon RX 7900 GRE (RADV GFX1100) (radv)", AMD_ON, AMD_OFF, "CPU"]
     assert auto[0].flags == ["-dev", "0"] and auto[0].env == {"VK_ICD_FILENAMES": "radv.json"}
-    assert auto[1].env == {"GGML_VK_DISABLE_COOPMAT": "1"}
-    assert auto[2].device is None and auto[2].flags[0] == "-ng"
+    assert [(a.env, a.flags, a.device) for a in auto[1:3]] == [
+        ({}, ["-dev", "0"], auto[1].device), ({"GGML_VK_DISABLE_COOPMAT": "1"}, ["-dev", "0"], auto[1].device)]
+    assert auto[3].device is None and auto[3].flags[0] == "-ng"
     assert [a.description for a in supervisor.ladder(Path("x"), "cpu")] == ["CPU"]
     picked = supervisor.ladder(Path("x"), "gpu:2")  # the integrated GPU, asked for by number
     assert len(picked) == 1 and picked[0].device.integrated and picked[0].flags == ["-dev", "1"]
 
 
-def test_the_workaround_goes_only_to_amd_driver_devices_with_matrix_cores(monkeypatch):
+def test_an_amd_driver_device_with_matrix_cores_is_tried_with_them_on_then_off(monkeypatch):
     amd = vulkan.parse_devices(AMD)
-    assert [d.needs_coopmat_off for d in amd + vulkan.parse_devices(RADV)] == [True, False, False, False]
+    assert [d.coopmat_off_attempt for d in amd + vulkan.parse_devices(RADV)] == [True, False, False, False]
     monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: amd)
-    assert [a.env for a in supervisor.gpu_attempts(Path("x"))] == [{"GGML_VK_DISABLE_COOPMAT": "1"}, {}]
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
+    assert [[(a.description, a.env) for a in attempts] for attempts in supervisor.gpu_attempts(Path("x"))] == [
+        [(AMD_ON, {}), (AMD_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"})],
+        [("AMD Radeon Graphics (AMD proprietary driver)", {})]]
+    d = vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})[0]
+    assert [a.env for a in supervisor.device_attempts(d)] == [
+        {"VK_ICD_FILENAMES": "amd.json"}, {"VK_ICD_FILENAMES": "amd.json", "GGML_VK_DISABLE_COOPMAT": "1"}]
 
 
-def test_gpu_attempts_list_integrated_gpus_in_the_order_gpu_n_counts_them(monkeypatch):
-    devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
-    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+def test_outside_windows_an_amd_driver_device_with_matrix_cores_gets_them_off_only(monkeypatch):
+    assert supervisor.TRY_COOPMAT_ON == (sys.platform == "win32")
+    both_drivers(monkeypatch)
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    assert [(a.description, a.env) for a in supervisor.ladder(Path("x"))] == [
+        ("Radeon RX 7900 GRE (RADV GFX1100) (radv)", {"VK_ICD_FILENAMES": "radv.json"}),
+        (AMD_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"}), ("CPU", {})]
+    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1")] == [AMD_OFF]
+    assert [a.env for a in supervisor.ladder(Path("x"), "gpu:3")] == [{}]  # no matrix cores: nothing to turn off
+    d = vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})[0]
+    assert [a.env for a in supervisor.device_attempts(d)] == [
+        {"VK_ICD_FILENAMES": "amd.json", "GGML_VK_DISABLE_COOPMAT": "1"}]
+
+
+def test_gpu_n_takes_every_attempt_on_the_nth_gpu_that_devices_lists(monkeypatch):
+    both_drivers(monkeypatch)
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
     listed = supervisor.gpu_attempts(Path("x"))
-    assert [(a.device.integrated, a.device.driver) for a in listed] == [
-        (False, "radv"), (False, "AMD proprietary driver"), (True, "radv"), (True, "AMD proprietary driver")]
-    for n, a in enumerate(listed):
-        assert supervisor.ladder(Path("x"), f"gpu:{n}") == [a]
+    assert [[(a.device.integrated, a.device.driver) for a in attempts] for attempts in listed] == [
+        [(False, "radv")], [(False, "AMD proprietary driver")] * 2, [(True, "radv")], [(True, "AMD proprietary driver")]]
+    for n, attempts in enumerate(listed):
+        assert supervisor.ladder(Path("x"), f"gpu:{n}") == attempts
+    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1")] == [AMD_ON, AMD_OFF]
+    with pytest.raises(supervisor.EngineError, match="no GPU number 4: 4 found"):
+        supervisor.ladder(Path("x"), "gpu:4")
 
 
 @pytest.mark.parametrize("device", ["gpu0", "cuda", "GPU:0", "gpu:", "gpu:x", "gpu:-1", ""])

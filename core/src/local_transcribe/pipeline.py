@@ -184,7 +184,7 @@ class Transcription:
                 remaining = group[[a is server.attempt for a in group].index(True) + 1:] + remaining
                 if not remaining:
                     raise EngineError(failure + self.hint(group)) from e
-                self.report(f"{failure}; going on with the next device")
+                self.report(f"{failure}; going on with {remaining[0].description}")
             finally:
                 server.stop()
         raise EngineError("no device to try")

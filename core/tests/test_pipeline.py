@@ -66,8 +66,9 @@ class Run:
         return [r for r in map(json.loads, lines) if key in r]
 
     def started(self) -> list[tuple[str, str]]:
-        """(device, model file) of each server started."""
-        return [(r["started"], r["argv"][r["argv"].index("--model") + 1]) for r in self.records("started")]
+        """(device, model file) of each server started; "+coopmat" ends the device when cooperative matrices were on."""
+        return [(r["started"] + ("+coopmat" if r["coopmat"] else ""), r["argv"][r["argv"].index("--model") + 1])
+                for r in self.records("started")]
 
     def text(self) -> str:
         return "\n".join(self.messages)
@@ -132,11 +133,10 @@ def test_a_gpu_that_fails_during_a_request_gives_way_to_the_next_attempts(run, f
     folder = run(f"gpu0={fault},gpu1={fault}")
     assert run.started() == [("gpu0", "ggml-large-v3.bin"), ("gpu1", "ggml-large-v3.bin"),
                              ("cpu", "ggml-large-v3-turbo-q8_0.bin")]
-    for n, name in enumerate((A, B)):
+    for n, (name, then) in enumerate(((A, B), (B, "CPU"))):
         log = folder / f"logs/attempt{n}/whisper-server.log"
-        assert any(m.startswith(f"{name} failed during {step}: ") and m.endswith(f"its log: {log}; going on with "
-                                                                                 "the next device")
-                   for m in run.messages), run.messages
+        assert any(m.startswith(f"{name} failed during {step}: ")
+                   and m.endswith(f"its log: {log}; going on with {then}") for m in run.messages), run.messages
     p = project(folder)
     assert (p["engine"]["attempt"], p["model"], p["language"]) == ("CPU", "large-v3-turbo-q8_0", "en")
     assert len(p["engine"]["failures"]) == 2 and (folder / "talk.srt").is_file()
@@ -155,6 +155,62 @@ def test_a_model_chosen_by_hand_is_used_on_every_device(run):
     folder = run("gpu0=crash,gpu1=crash", model="large-v3-turbo")
     assert [m for _, m in run.started()] == ["ggml-large-v3-turbo.bin"] * 3
     assert project(folder)["model"] == "large-v3-turbo"
+
+
+M = "Fake GPU M (AMD proprietary driver)"
+M_OFF = f"{M}, cooperative matrices off"
+
+
+def amd_gpu(monkeypatch, try_on: bool = True):
+    """A discrete GPU with matrix cores on AMD's packaged driver; `try_on` as on Windows."""
+    monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake GPU M,AMD proprietary driver,coopmat;Fake iGPU,radv,integrated")
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", try_on)
+
+
+def test_an_amd_driver_gpu_keeps_cooperative_matrices_on_when_they_work(run, monkeypatch):
+    amd_gpu(monkeypatch)
+    p = project(run())
+    assert run.started() == [("gpu0+coopmat", "ggml-large-v3.bin")]
+    assert (p["engine"]["attempt"], p["engine"]["env"], p["engine"]["failures"]) == (M, {}, [])
+
+
+@pytest.mark.parametrize("fault, failure", [("crash", f"{M}: the first request failed (ConnectionError); server exited "
+                                                     "(killed by SIGKILL)"),
+                                            ("detect", f"{M} failed during language detection: "),
+                                            ("die", f"{M} failed during transcription: ")])
+def test_an_amd_driver_gpu_that_fails_with_cooperative_matrices_on_goes_on_with_them_off(run, monkeypatch, fault,
+                                                                                        failure):
+    amd_gpu(monkeypatch)
+    folder = run(f"gpu0+coopmat={fault}")
+    assert run.started() == [("gpu0+coopmat", "ggml-large-v3.bin"), ("gpu0", "ggml-large-v3.bin")]
+    # The language found before a failure during transcription is kept
+    assert [r["request"] for r in run.records("request")].count("detect") == (2 if fault == "detect" else 1)
+    p = project(folder)
+    assert (p["engine"]["attempt"], p["engine"]["env"]) == (M_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"})
+    assert p["model"] == "large-v3" and p["language"] == "en" and (folder / "talk.srt").is_file()
+    (recorded,) = p["engine"]["failures"]
+    assert recorded.startswith(failure)
+    assert logs(folder) == [("attempt0", M), ("attempt1", M_OFF)]
+    if fault != "crash":  # failed after its warm-up: told by the pipeline, not the supervisor
+        assert any(m.startswith(failure) and m.endswith(f"; going on with {M_OFF}") for m in run.messages)
+
+
+def test_gpu_n_on_an_amd_driver_gpu_tries_both_attempts_and_nothing_else(run, monkeypatch):
+    amd_gpu(monkeypatch)
+    folder = run("gpu0+coopmat=crash", device="gpu:0")
+    assert project(folder)["engine"]["attempt"] == M_OFF
+    with pytest.raises(supervisor.EngineError) as e:
+        run("gpu0=die", device="gpu:0")
+    assert run.started() == [("gpu0+coopmat", "ggml-large-v3.bin"), ("gpu0", "ggml-large-v3.bin")] * 2
+    assert str(folder / "logs/attempt1/whisper-server.log") in str(e.value) and "--device cpu" in str(e.value)
+
+
+def test_outside_windows_an_amd_driver_gpu_runs_with_cooperative_matrices_off_only(run, monkeypatch):
+    amd_gpu(monkeypatch, try_on=False)
+    p = project(run())
+    assert run.started() == [("gpu0", "ggml-large-v3.bin")]
+    assert (p["engine"]["attempt"], p["engine"]["env"], p["engine"]["failures"]) == (
+        M_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"}, [])
 
 
 def test_bad_options_are_refused_before_anything_is_written(run):

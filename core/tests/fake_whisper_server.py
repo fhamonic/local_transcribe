@@ -4,10 +4,12 @@ from the request.
 
 `--help` prints one ggml_vulkan line per entry of FAKE_WHISPER_GPUS: "name,driver[,integrated][,coopmat]", entries
 separated by ";". A server runs on "cpu" when started with -ng, else on "gpuN" for -dev N. FAKE_WHISPER_FAULTS gives
-devices a fault, as in "gpu0=crash,gpu1=die":
+devices a fault, as in "gpu0=crash,gpu1=die"; "gpuN+coopmat=..." applies only while gpuN runs with cooperative
+matrices on (its entry has coopmat, and GGML_VK_DISABLE_COOPMAT is not 1):
 - exit: exits with code 3 while loading;
 - cpu: the model goes to the CPU whatever -dev says, as with a wrong device index;
-- crash: killed by its first request, as AMD's packaged driver is by the warm-up;
+- crash: killed by its first request, as AMD's packaged driver on Linux is by the warm-up, and like it drops the
+  connection a moment before it can be reaped;
 - detect: killed during language detection;
 - die: killed halfway through a transcription;
 - stall: stops making progress halfway through a transcription, and never answers;
@@ -28,6 +30,7 @@ import io
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -115,8 +118,10 @@ def main(args: list[str]) -> None:
         return
     device = "cpu" if "-ng" in args else f"gpu{args[args.index('-dev') + 1] if '-dev' in args else 0}"
     faults = dict(item.split("=") for item in os.environ.get("FAKE_WHISPER_FAULTS", "").split(",") if item)
-    fault = faults.get(device)
-    note({"started": device, "argv": args, "cwd": os.getcwd(), "pid": os.getpid()})
+    entry = gpus()[int(device[3:])] if device != "cpu" and int(device[3:]) < len(gpus()) else []
+    coopmat = "coopmat" in entry[2:] and os.environ.get("GGML_VK_DISABLE_COOPMAT") != "1"
+    fault = (faults.get(f"{device}+coopmat") if coopmat else None) or faults.get(device)
+    note({"started": device, "coopmat": coopmat, "argv": args, "cwd": os.getcwd(), "pid": os.getpid()})
     signal.signal(signal.SIGTERM, lambda *a: (note({"terminated": device, "pid": os.getpid()}), os._exit(0)))
     if fault == "exit":
         sys.exit(3)
@@ -145,6 +150,8 @@ def main(args: list[str]) -> None:
                         else "warm-up" if fields.get("vad") == "false" else "transcribe")
                 note({"request": kind, "device": device, "fields": fields})
                 if fault == "crash" and state["requests"] == 1:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    time.sleep(0.3)
                     kill_self()
                 if kind == "warm-up":
                     state["last"] = WARM_UP_HEARS

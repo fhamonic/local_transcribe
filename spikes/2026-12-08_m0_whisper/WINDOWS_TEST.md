@@ -165,7 +165,7 @@ Optional, as a stand-in for small hardware: the same with the integrated GPU (`-
 |---|---|---|
 | The same token repeated, `!` or random text; RDNA1, RDNA2, GCN/Vega | Wrong flash-attention output with AMD's Windows driver: llama.cpp #33118 (RX 5500M, Adrenalin 26.11.2), fixed by llama.cpp #33123, which this build has; an earlier RDNA2 case was fixed by #19921 | Keep `--no-flash-attn` |
 | Crash inside `amdvlk64.dll` (RX 9070 XT, RDNA4, Adrenalin 26.5.1) | whisper.cpp #3806, closed as stale with no fix | Keep `--no-flash-attn` |
-| Abort on the first request while the GPU pipelines compile (AMD's driver on a card that reports cooperative-matrix support) | Seen on Linux in Milestone 0 with AMD's packaged driver and the Linux build of v1.9.5 + a46fadb, even with `--no-flash-attn` (PLAN.md section 3.6); the Windows driver comes from the same vendor | `$env:GGML_VK_DISABLE_COOPMAT='1'` in the same window before `Start-Whisper`; record one run with it and, if the first crashed, say so |
+| Abort on the first request while the GPU pipelines compile (AMD's driver on a card that reports cooperative-matrix support) | Seen on Linux in Milestone 0 with AMD's packaged driver and the Linux build of v1.9.5 + a46fadb, even with `--no-flash-attn` (PLAN.md section 3.6). Not seen on Windows on 2026-12-08: the RX 7900 GRE (`matrix cores: KHR_coopmat_m1`) ran section 4 without the variable, faster than with it | `$env:GGML_VK_DISABLE_COOPMAT='1'` in the same window before `Start-Whisper`; record one run with it and, if the first crashed, say so |
 | Crash at start, before or right after the device lines | An overlay injected into the process: FPS Monitor on an RX 7900 XT, whisper.cpp #2867 | Quit or uninstall overlays (FPS counters, recorders, chat or game overlays). To try whether a Vulkan layer is the cause: `$env:VK_LOADER_DEBUG='layer'` shows the layers that load, and `$env:VK_LOADER_LAYERS_DISABLE='~implicit~'` (loader 1.3.262 or newer) turns them off; set it in the same window before `Start-Whisper`. This does not stop an overlay that injects itself another way. |
 | `Invalid queue` at the first request, old driver (AMD 20.x, Vega iGPU) | `vkGetDeviceQueue2` returns nothing on that driver (Vibe patch 0001, not upstream) | Update the driver; otherwise CPU only (`-ng`) |
 | Access violation while the model loads | MSVCP140.dll older than 14.40 (Vibe #1438) | This build has `/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR`, which avoids it, and ships its own `msvcp140.dll` 14.52 next to `whisper-server.exe`. If it still happens, record it with the last 30 lines of `server.log`. |
@@ -205,7 +205,7 @@ Record `nemo_doctor.json` (device names and drivers), `nemo_times.txt`, the JSON
 
 ## 7. The app's core on Windows (optional)
 
-After sections 2 to 6. This runs the Python core in `core/` (branch `m1`) on Windows. Its Windows-only code has so far run only against stand-ins (PLAN.md section 9, M1): the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names.
+After sections 2 to 6. This runs the Python core in `core/` (branch `m1`) on Windows: the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names. It first ran on 2026-12-08, at commit 8fb608f (PLAN.md section 9, M1). Since then the core tries AMD's cooperative-matrix shaders on first on Windows, and the checks that showed their result only in the console save it to a file. To keep the first session's results apart, start a new session with `Rename-Item C:\m0\out out-2026-12-08; New-Item -ItemType Directory C:\m0\out`.
 
 Open a new PowerShell window for this section, so that nothing set in sections 2 to 6 (`GGML_VK_DISABLE_COOPMAT`, `VK_LOADER_*`) carries over. Do not click inside a window while the core runs: in the classic console a click starts a selection, which pauses the program until Esc.
 
@@ -267,7 +267,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection: `139 passed, 50 skipped, 7 deselected` (on Linux all 190 pass). The skipped tests start a stand-in server through its `#!` line or send POSIX signals, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection: `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in server through its `#!` line or send POSIX signals, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin` and `ggml-silero-v6.2.0.bin` from `LT_MODELS_DIR` and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -278,9 +278,8 @@ $env:LT_REQUIRE_ENGINE = '1'   # a missing server, model or ffmpeg fails instead
 Remove-Item Env:LT_REQUIRE_ENGINE
 ```
 
-Expected: `7 passed` and the other tests deselected, as on Linux. Three of them may fail here for a reason that is a result, not a broken core:
-- `test_amd_driver_without_its_workaround_crashes_and_the_next_attempt_is_used` expects AMD's driver to abort without `GGML_VK_DISABLE_COOPMAT`. It skips if the RX 7900 GRE reports no matrix cores, and fails if the Windows driver does not abort.
-- `test_a_port_taken_while_the_model_loads_is_not_blamed_on_the_device` and `test_another_program_answering_on_the_port_is_not_taken_for_the_engine` hand the server a port another socket holds. Its HTTP library sets `SO_REUSEADDR`, which on Windows can let it share the port instead of failing to bind.
+Expected: `7 passed` and the other tests deselected, as on Linux. `test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off` runs the RX 7900 GRE's two attempts, cooperative matrices on, then off, and transcribes the JFK clip with the first one the warm-up accepts; it skips if the card reports no matrix cores. Its folder in `core_engine_tmp` shows which ran: `attempt0` alone means they worked on; an `attempt1` folder means they failed on and the card ran with them off. On 2026-12-08 the earlier version of this test sent only the warm-up, which passed with them on; a transcription with them on and this model (`large-v3-turbo-q8_0`) has not run on Windows yet. A failure in that transcription (a `ConnectionError`, say) would mean the warm-up let through an attempt that crashed later: a finding. On Linux, AMD's packaged driver aborts with them on during the warm-up, so outside Windows the core tries them off only. Two tests may fail here for a reason that is a result, not a broken core:
+- `test_a_port_taken_while_the_model_loads_is_not_blamed_on_the_device` and `test_another_program_answering_on_the_port_is_not_taken_for_the_engine` hand the server a port another socket holds. Its HTTP library sets `SO_REUSEADDR`, which on Windows can let it share the port instead of failing to bind. Both passed on 2026-12-08 on the RX 7900 GRE machine.
 
 These tests start `whisper-server` without the error mode the app sets (only the command line sets it, in the last test). So Windows may show a dialog saying `whisper-server.exe` stopped working, most likely during the AMD test, and the test then probably waits until it is closed (untested). Close it and note which test ran. Such a dialog says nothing about the app.
 
@@ -291,8 +290,8 @@ cmd /c "$LT devices 2>&1" | Tee-Object "$M0\out\core_devices.txt"   # cmd adds t
 cmd /c "$BIN\whisper-server.exe --help 2>&1" | Select-String 'ggml_vulkan: \d' | ForEach-Object Line | Tee-Object "$M0\out\core_vulkan_lines.txt"
 ```
 
-Expected: one `gpu:N` line per GPU, discrete first, such as `gpu:0  <name> (AMD proprietary driver), discrete, needs GGML_VK_DISABLE_COOPMAT=1` and `gpu:1  <name> (AMD proprietary driver), integrated: used only with --device gpu:1`. The second command prints the engine's own device lines, as in section 3. Compare the two by name, not by number: `gpu:N` counts in the core's order, `-dev N` in ggml's.
-- The core adds `needs GGML_VK_DISABLE_COOPMAT=1` only when the driver name in parentheses is exactly `AMD proprietary driver` and the `ggml_vulkan` line shows `matrix cores:` with a value other than `none`. Neither has been seen on Windows yet. A discrete AMD GPU without the suffix is a finding.
+Expected: one `gpu:N` line per GPU, discrete first, such as `gpu:0  <name> (AMD proprietary driver), discrete, tried with cooperative matrices on, then off if that fails` and `gpu:1  <name> (AMD proprietary driver), integrated: used only with --device gpu:1`. The second command prints the engine's own device lines, as in section 3. Compare the two by name, not by number: `gpu:N` counts in the core's order, `-dev N` in ggml's.
+- The core adds `tried with cooperative matrices on, then off if that fails` only when the driver name in parentheses is exactly `AMD proprietary driver` and the `ggml_vulkan` line shows `matrix cores:` with a value other than `none`. On 2026-12-08 the RX 7900 GRE showed `KHR_coopmat_m1` there, and the integrated Radeon `none`. A discrete AMD GPU without the suffix is a finding.
 - A `no GPU listed with DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1=1: ...` line means the core's second listing failed. Record it.
 - No `gpu:N` line and an empty `core_vulkan_lines.txt`: the engine printed no device under `--help`. No `gpu:N` line but device lines in the file: the core's pattern did not match them. Either way, step 7 then runs on the CPU (`starting whisper-server: CPU`).
 
@@ -303,18 +302,6 @@ $t = Get-Date
 & $LT transcribe "$M0\audio\sample12.wav" -o "$M0\out\core_sample12"
 "exit code $LASTEXITCODE, $([math]::Round(((Get-Date) - $t).TotalSeconds)) s in all" | Tee-Object "$M0\out\core_sample12_time.txt"
 Get-Content "$M0\out\core_sample12\project.json" -Encoding UTF8
-```
-
-As soon as it starts, open a second PowerShell window and paste this. Every 5 s for 5 minutes it prints and saves the time, how many `progress =` lines the server's log holds, and the last of them. Ctrl+C stops it once the run has ended; the lines so far stay saved.
-
-```powershell
-Remove-Item C:\m0\out\core_sample12_progress.txt -ErrorAction SilentlyContinue   # from an earlier run
-foreach ($n in 1..60) {
-    $p = @(Get-Content C:\m0\out\core_sample12\logs\attempt*\whisper-server.log -ErrorAction SilentlyContinue | Select-String 'progress =')
-    $s = '{0:HH:mm:ss} {1,3} {2}' -f (Get-Date), $p.Count, ($p | Select-Object -Last 1 | ForEach-Object Line)
-    $s; Add-Content C:\m0\out\core_sample12_progress.txt $s
-    Start-Sleep 5
-}
 ```
 
 Expected on the console:
@@ -330,9 +317,9 @@ transcribing: <P>%
 
 - `<P>` is the last percentage the server printed, close to 100.
 - The first run pauses after `extracting the audio` while the core checks the sha256 of `ggml-large-v3.bin`. It does so once, then writes `ggml-large-v3.bin.verified` beside the model.
-- On Linux, the CI build of the same whisper.cpp commit gave 1957 words in 90 s (8.2×). The pass bound is 147 s.
-- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT` if step 6 asked for it, and `engine.failures` and `warnings` are empty.
-- The open question of PLAN.md section 9 (M1, "Open in M1"): does `transcribing:` climb in steps of about 5% during the run, or stay at `transcribing: 0%` until the words line? In `core_sample12_progress.txt`, does the count climb during the run, jump only at the end, or not move at all? It can stay put: the core ends the server with TerminateProcess, and lines the server still buffers then are lost. The warm-up request before the run may add a line or two. Record both answers. If the first device failed, the log that ran is in `attempt1`.
+- On Linux, the CI build of the same whisper.cpp commit gave 1957 words in 90 s (8.2×). On Windows on 2026-12-08, with the shaders off: 1965 words in 80.2 s (9.2×); the server started by hand with them on took 70 to 74 s. The pass bound is 147 s.
+- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, and `warnings` is empty. With cooperative matrices on working, as on 2026-12-08 with the direct server (section 4), `engine.attempt` is `<name> (AMD proprietary driver)`, and `engine.env` and `engine.failures` are empty. If they failed, the console shows a `not usable:` line (or a `failed during` line, for a failure after the warm-up), then `starting whisper-server: <name> (AMD proprietary driver), cooperative matrices off`; `engine.attempt` then ends in `, cooperative matrices off`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT`, and `engine.failures` says why the first attempt failed.
+- Progress: on 2026-12-08 the `progress =` lines reached the server's log during the run, and `transcribing:` climbed in the windows check 8.1 opened, but not in the main window. The line is rewritten in place with a carriage return, which some programs show only at a line end. Note which program runs this window (the blue Windows PowerShell console, Windows Terminal, PowerShell ISE or VS Code's terminal) and whether `transcribing:` climbs in it. If the first device failed, the log that ran is in `attempt1`.
 - After the run, save the console lines: select them with the mouse, press Enter (classic console) or Ctrl+C (Windows Terminal), then run `Get-Clipboard | Set-Content C:\m0\out\core_sample12_console.txt`.
 
 **8. Windows-only checks.** Each check writes to its own folder. Checks 8.3 and 8.4 use the 11-second `tests\fixtures\jfk.mp3` with `--model large-v3-turbo-q8_0`. Check 8.3's folders hold only the two small models: with the default model, the core would download `large-v3` into them.
@@ -342,28 +329,29 @@ transcribing: <P>%
 ```powershell
 Start-Process powershell "-NoExit -Command & '$LT' transcribe '$M0\audio\sample12.wav' -o '$M0\out\core_close'"
 # once the new window shows "transcribing:", close it with its X button, then:
-Start-Sleep 5; Get-Process whisper-server -ErrorAction SilentlyContinue
+Start-Sleep 5; "whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_close_check.txt"
 ```
 
-Expected: no output. No `whisper-server.exe` is left. This passes whether the core's own shutdown or its job object stopped the server. To test the job object alone, kill the core's `python.exe` outright, so that none of its code runs. Python's launchers in front of it keep the server out of their own jobs.
+Expected: `whisper-server left: 0`. No `whisper-server.exe` is left. This passes whether the core's own shutdown or its job object stopped the server. To test the job object alone, kill the core's `python.exe` outright, so that none of its code runs. Python's launchers in front of it keep the server out of their own jobs.
 
 ```powershell
 Start-Process powershell "-NoExit -Command & '$LT' transcribe '$M0\audio\sample12.wav' -o '$M0\out\core_kill'"
 # once the new window shows "transcribing:", back in this window:
 $core = (Get-CimInstance Win32_Process -Filter "Name = 'whisper-server.exe'").ParentProcessId
-Stop-Process -Id $core -Force; Start-Sleep 2; Get-Process whisper-server -ErrorAction SilentlyContinue
+Stop-Process -Id $core -Force; Start-Sleep 2
+"whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_kill_check.txt"
 ```
 
-Expected: no output again; then close the new window. A `whisper-server.exe` listed means the job object did not hold it: record that, then run `Stop-Process -Name whisper-server`.
+Expected: `whisper-server left: 0` again; then close the new window. Any other number means the job object did not hold it: run `Stop-Process -Name whisper-server`.
 
 8.2. Ctrl+C. Run the first line alone, press Ctrl+C once `transcribing:` shows, then run the second line.
 
 ```powershell
 $global:LASTEXITCODE = -1; & $LT transcribe "$M0\audio\sample12.wav" -o "$M0\out\core_ctrlc"
-"exit code $LASTEXITCODE"; Get-Process whisper-server -ErrorAction SilentlyContinue
+"exit code $LASTEXITCODE, whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_ctrlc_check.txt"
 ```
 
-Expected: `cancelled` within a few seconds, then `exit code 130`, and no process listed. Untested: whether PowerShell records the exit code of a command stopped by Ctrl+C. `exit code -1` means it did not: note that.
+Expected: `cancelled` within a few seconds, then `exit code 130, whisper-server left: 0`. Untested: whether PowerShell records the exit code of a command stopped by Ctrl+C. `exit code -1` means it did not: note that.
 
 8.3. Models folders with an accented name. `whisper-server.exe` receives its arguments in the ANSI code page, and whisper.cpp reads a model path as UTF-8, so a full path with any non-ASCII letter stops it while it loads. The core therefore starts it in the models folder with bare file names. Both folders test this: `è`, as in a French user name under `%LOCALAPPDATA%`, and `Ω`. The first line records the ANSI code page. With 65001 (the option "Use Unicode UTF-8 for worldwide language support"), full paths work too, and this check proves less.
 
@@ -396,7 +384,7 @@ Expected: the same lines as 8.3. Requests sent through the proxy would end, afte
 8.5. The server named without `.exe`.
 
 ```powershell
-& $LT devices --whisper-server "$BIN\whisper-server"
+cmd /c "$LT devices --whisper-server $BIN\whisper-server 2>&1" | Tee-Object "$M0\out\core_noexe.txt"
 ```
 
 Expected: the same `gpu:N` lines as step 6.
@@ -408,16 +396,24 @@ $COPY = "$M0\server-copy"
 Remove-Item $COPY -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item $BIN $COPY -Recurse
 Rename-Item "$COPY\whisper.dll" whisper.dll.off
-& $LT devices --whisper-server "$COPY\whisper-server.exe"; "exit code $LASTEXITCODE"
+$t = Get-Date; $out = cmd /c "$LT devices --whisper-server $COPY\whisper-server.exe 2>&1"; $code = $LASTEXITCODE
+@($out) + "exit code $code after $([math]::Round(((Get-Date) - $t).TotalSeconds)) s" | Tee-Object "$M0\out\core_missing_dll.txt"
 Remove-Item $COPY -Recurse -Force
 ```
 
-Expected within seconds, with no dialog box: `error: C:\m0\server-copy\whisper-server.exe cannot start: exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)`, then `exit code 1`. If it lists GPUs instead, Windows found another `whisper.dll`, and `where.exe whisper.dll` names it.
+Expected within seconds, with no dialog box: `error: C:\m0\server-copy\whisper-server.exe cannot start: exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)`, then `exit code 1 after <N> s`. If it lists GPUs instead, Windows found another `whisper.dll`, and `where.exe whisper.dll` names it.
 
-**9. What to record.** `C:\m0\out` already holds `hashes.txt`, `core_commit.txt`, `core_unit.txt`, `core_engine.txt` and `core_engine_tmp\`, `core_devices.txt`, `core_vulkan_lines.txt`, `core_sample12\` (with `project.json` and `logs\`), `core_sample12_time.txt`, `core_sample12_progress.txt`, `core_sample12_console.txt`, `core_acp.txt`, and the folders of checks 8.1 to 8.4. Write into `C:\m0\out\core_notes.txt` (Notepad):
-- the Python and ffmpeg version lines of steps 2 and 3;
-- whether `transcribing:` climbed during the run, and whether the `progress =` lines reached the log during it;
-- for each check of step 8: what it printed, the exit code, whether a `whisper-server.exe` was left, and any dialog box.
+**9. What to record.** `C:\m0\out` already holds `hashes.txt`, `core_commit.txt`, `core_unit.txt`, `core_engine.txt` and `core_engine_tmp\`, `core_devices.txt`, `core_vulkan_lines.txt`, `core_sample12\` (with `project.json` and `logs\`), `core_sample12_time.txt`, `core_sample12_console.txt`, `core_acp.txt`, the folders of checks 8.1 to 8.4, and the files of checks 8.1, 8.2, 8.5 and 8.6. Save the driver and Windows versions:
+
+```powershell
+Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, DriverDate | Format-List | Out-File "$M0\out\versions.txt"
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR | Format-List | Out-File -Append "$M0\out\versions.txt"
+```
+
+Write into `C:\m0\out\core_notes.txt` (Notepad):
+- the Python and ffmpeg version lines of steps 2 and 3, and the version AMD Software (Adrenalin) shows on its System tab;
+- the program that ran step 7's window, and whether `transcribing:` climbed in it;
+- any dialog box, and whether 8.2 printed `cancelled`.
 
 Then copy everything to the shared folder:
 

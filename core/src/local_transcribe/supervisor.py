@@ -1,9 +1,10 @@
 """Starts whisper-server on a device that works, and stops it.
 
 Milestone 0 (PLAN.md 3.6) found three ways a GPU engine fails on a user's machine, and this module guards each:
-- with nothing set, AMD's packaged Vulkan driver aborts on the first request while compiling ggml's
-  cooperative-matrix shaders: the attempt on that driver, for a device that reports matrix cores, turns those shaders
-  off, and every GPU attempt sends a warm-up request before it is trusted;
+- with nothing set, AMD's packaged Vulkan driver aborts on Linux on the first request while compiling ggml's
+  cooperative-matrix shaders, which it runs on Windows: a device on that driver that reports matrix cores is tried on
+  Windows as it is, then with those shaders off, and elsewhere with them off only; every GPU attempt sends a warm-up
+  request before it is trusted;
 - a wrong device, or no usable Vulkan device, falls back to the CPU without any error: the server's log must show
   the model loaded on the chosen device;
 - the device order depends on the installed Vulkan layers: devices are picked by what the engine reports, not by a
@@ -15,6 +16,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 import wave
 from dataclasses import dataclass, field
@@ -73,21 +75,32 @@ def cpu_threads() -> int:
     return max(4, (os.cpu_count() or 8) // 2)
 
 
-def gpu_attempts(server: Path, report=None) -> list[Attempt]:
-    """An attempt for every GPU the engine can reach, integrated ones included, in the order `--device gpu:N` counts
-    them: the list `local-transcribe devices` prints. `report` hears of listings that failed."""
-    attempts = []
-    for d in vulkan.candidates(server, report):
-        env = dict(d.env)
-        if d.needs_coopmat_off:
-            env["GGML_VK_DISABLE_COOPMAT"] = "1"
-        attempts.append(Attempt(f"{d.name} ({d.driver})", env, ["-dev", str(d.index)], d))
-    return attempts
+# Outside Windows, AMD's packaged driver aborted with cooperative matrices on in every run since Milestone 0: trying
+# them would cost every run that reaches such a GPU a model load and a crash, and record a failure in a project that
+# worked
+TRY_COOPMAT_ON = sys.platform == "win32"
+
+
+def device_attempts(d: vulkan.Device) -> list[Attempt]:
+    """The attempts on one GPU, in the order they are tried."""
+    on = Attempt(f"{d.name} ({d.driver})", dict(d.env), ["-dev", str(d.index)], d)
+    if not d.coopmat_off_attempt:
+        return [on]
+    off = Attempt(f"{d.name} ({d.driver}), cooperative matrices off", {**d.env, "GGML_VK_DISABLE_COOPMAT": "1"},
+                  ["-dev", str(d.index)], d)
+    return [on, off] if TRY_COOPMAT_ON else [off]
+
+
+def gpu_attempts(server: Path, report=None) -> list[list[Attempt]]:
+    """For every GPU the engine can reach, integrated ones included, in the order `--device gpu:N` counts them (the
+    list `local-transcribe devices` prints): its attempts, in the order they are tried. `report` hears of listings
+    that failed."""
+    return [device_attempts(d) for d in vulkan.candidates(server, report)]
 
 
 def ladder(server: Path, device: str = "auto", report=None) -> list[Attempt]:
-    """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the N-th of
-    gpu_attempts(), and nothing else)."""
+    """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the attempts of the
+    N-th GPU of gpu_attempts(), and nothing else)."""
     if not re.fullmatch(r"auto|cpu|gpu:\d+", device):
         raise EngineError(f"unknown device {device!r}: use auto, cpu or gpu:N")
     cpu = Attempt("CPU", flags=["-ng", "-t", str(cpu_threads())])
@@ -98,10 +111,10 @@ def ladder(server: Path, device: str = "auto", report=None) -> list[Attempt]:
         n = int(device[4:])
         if n >= len(gpus):
             raise EngineError(f"no GPU number {n}: {len(gpus)} found")
-        return [gpus[n]]
+        return gpus[n]
     # A small integrated GPU is slower than the CPU (Milestone 0: 2.5x against 3.8x real time), and larger ones are
     # unmeasured: by default only discrete GPUs are tried
-    return [a for a in gpus if not a.device.integrated] + [cpu]
+    return [a for attempts in gpus if not attempts[0].device.integrated for a in attempts] + [cpu]
 
 
 def free_port() -> int:
@@ -129,8 +142,10 @@ def silence_wav(seconds: float = 1.0) -> bytes:
 def warm_up(url: str, timeout: float = 600) -> None:
     """One request with the transcription's own settings (beam search, one word per segment) but without VAD, so the
     encoder runs on the silence: the GPU compiles its pipelines and allocates what a real request needs. AMD's packaged
-    driver aborts on this request, and a card short of memory fails here rather than minutes into a video. Raises if
-    the server does not answer."""
+    driver on Linux aborts on this request, and a card short of memory fails here rather than minutes into a video.
+    ggml compiles each pipeline when a graph first uses it, so a real request can still compile some this one does not
+    use (the DTW pass over a segment's tokens, say): pipeline.Transcription moves on when a device fails then. Raises
+    if the server does not answer."""
     r = http.LOCAL.post(f"{url}/inference", files={"file": ("warmup.wav", silence_wav(), "audio/wav")},
                         data={**whisper.TRANSCRIBE, "language": "en", "vad": "false"}, timeout=timeout)
     r.raise_for_status()
@@ -222,8 +237,14 @@ def _check(srv: Server) -> str:
         try:
             warm_up(srv.url)
         except requests.RequestException as e:
+            try:
+                # A dying server drops the connection before it can be reaped: unwaited, it reads as still running
+                srv.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            state = f"exited ({proc.exit_reason(srv.process.returncode)})" if not srv.alive() else "still running"
             raise EngineError(f"{attempt.description}: the first request failed ({e.__class__.__name__}); "
-                              f"server {'exited' if not srv.alive() else 'still running'}") from e
+                              f"server {state}") from e
     if not srv.alive():
         if _NO_BIND in srv.log():
             return "the port was taken while the model loaded"

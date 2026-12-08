@@ -27,7 +27,7 @@ class Device:
     name: str
     driver: str  # "radv", "AMD proprietary driver", "NVIDIA", ...
     integrated: bool
-    matrix_cores: str  # "none", "KHR_coopmat", "NV_coopmat2", ...
+    matrix_cores: str  # "none", "KHR_coopmat", "KHR_coopmat_m1", "NV_coopmat2", ...
     env: dict = field(default_factory=dict, compare=False)  # what was set to see it this way (driver choice)
 
     @property
@@ -35,10 +35,11 @@ class Device:
         return self.driver == "AMD proprietary driver"
 
     @property
-    def needs_coopmat_off(self) -> bool:
-        # AMD's packaged driver aborts while compiling ggml's cooperative-matrix shaders on the first request
-        # (Milestone 0, PLAN.md 3.6: on Linux, with a card that reports matrix cores). A device that reports none never
-        # builds those shaders, and the setting's cost where they work is unmeasured.
+    def coopmat_off_attempt(self) -> bool:
+        """True when the device gets an attempt with ggml's cooperative-matrix shaders off: AMD's packaged driver
+        aborts while compiling them on the first request on Linux (Milestone 0, PLAN.md 3.6), and runs them on Windows,
+        faster (large-v3 on the RX 7900 GRE: 70-74 s against 80 s for 12 min of audio). supervisor.device_attempts
+        decides whether they are tried on first. A device that reports no matrix cores never builds them."""
         return self.amd_packaged_driver and self.matrix_cores != "none"
 
 
