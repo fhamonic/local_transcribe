@@ -138,30 +138,33 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
 
 
 def _remove_log(folder: Path) -> None:
-    (folder / "whisper-server.log").unlink(missing_ok=True)
-    try:
+    # A log a viewer holds open on Windows cannot be removed: it stays, and attempt folders are numbered around it
+    with contextlib.suppress(OSError):
+        (folder / "whisper-server.log").unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
         folder.rmdir()
-    except OSError:
-        pass
 
 
-def _clear_logs(logs: Path, keep: Path | None) -> None:
+def _clear_logs(logs: Path, keep: list[Path]) -> None:
     # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up. `keep`,
-    # the log whisper.json's record names, stays until a new record replaces that one
+    # the logs whisper.json and project.json name, stays until project.json names a new result
     for folder in logs.glob("attempt*"):
-        if folder != keep:
+        if folder not in keep:
             _remove_log(folder)
 
 
-def _result_log(data: dict, logs: Path) -> Path | None:
-    """The attempt folder of `logs` holding the log of the result in whisper.json's content `data`, if it is there."""
-    record = steps.stored(data, "transcribe")
-    device = record.get("device") if record else None
-    log = device.get("log") if isinstance(device, dict) else None
-    if not isinstance(log, str):
-        return None
-    folder = (logs.parent / log).parent
-    return folder if folder.parent == logs and folder.name.startswith("attempt") and folder.is_dir() else None
+_ITS_LOG = "; its log: "  # ends a failure during a request, before the log's path
+
+
+def _result_logs(device, logs: Path) -> list[Path]:
+    """The attempt folders of `logs` that hold the logs a result's device record names, and are there: the result's
+    own, and those of the attempts that failed during a request before it."""
+    if not isinstance(device, dict):
+        return []
+    failures = device.get("failures") if isinstance(device.get("failures"), list) else []
+    named = [device.get("log"), *(f.rpartition(_ITS_LOG)[2] for f in failures if isinstance(f, str) and _ITS_LOG in f)]
+    folders = [(logs.parent / log).parent for log in named if isinstance(log, str)]
+    return [f for f in folders if f.parent == logs and f.name.startswith("attempt") and f.is_dir()]
 
 
 def _unclear(language: str) -> str:
@@ -196,14 +199,15 @@ class Transcription:
     GPUs failed is reused once they have failed again, and redone when one works."""
 
     def __init__(self, server_bin: Path, attempts: list[supervisor.Attempt], model: str, fetch, logs: Path, report,
-                 key, stored, keep: Path | None = None, progress=None):
+                 key, stored, keep: list[Path], progress=None):
         """`key(model)` is the step key a result of `model` gets; `stored(key)` the (whisper.json content, record) that
-        has it, or None; `keep` the log folder _clear_logs() spares."""
+        has it, or None; `keep` the log folders _clear_logs() spares."""
         self.server_bin, self.attempts, self.model, self.fetch = server_bin, attempts, model, fetch
         self.logs, self.report, self.progress = logs, report, progress
         self.key, self.stored, self.keep = key, stored, keep
         self.failures: list[str] = []  # what failed on the way, for project.json
         self.detection: whisper.Detection | None = None
+        self.unclear: str | None = None  # the warning this run's detection gave
 
     def model_for(self, attempt: supervisor.Attempt) -> str:
         if self.model != "auto":
@@ -241,7 +245,7 @@ class Transcription:
                 reason = _device_failure(e, server)
                 if reason is None:
                     raise
-                failure = f"{server.attempt.description} failed during {step}: {reason}; its log: {server.log_path}"
+                failure = f"{server.attempt.description} failed during {step}: {reason}{_ITS_LOG}{server.log_path}"
                 self.failures.append(failure)
                 remaining = group[[a is server.attempt for a in group].index(True) + 1:] + remaining
                 if not remaining:
@@ -300,7 +304,8 @@ class Transcription:
             language = whisper.LANGUAGES[0]
         self.report(f"language: {language} (fr {detection.get('fr', 0):.2f}, en {detection.get('en', 0):.2f})")
         if not detection.clear:
-            warn(_unclear(language))
+            self.unclear = _unclear(language)
+            warn(self.unclear)
         return language
 
 
@@ -332,16 +337,32 @@ def _stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | N
     return result, record
 
 
-def _export(path: Path, text: str, recorded, warn) -> str:
-    """Writes `text` to `path` unless the file there was edited since the core wrote it, which project.json's
-    `exports` (`recorded`) tells; returns the sha256 to record. A file with no record is written over, as Milestone 1
-    did."""
-    recorded = recorded.get(path.name) if isinstance(recorded, dict) else None
+def _recorded(exports, path: Path):
+    """`path`'s entry in project.json's `exports`. A source typed in another case on a disk that ignores case names
+    the subtitles in that case too: the entry of the same file then counts."""
+    if not isinstance(exports, dict):
+        return None
+    if path.name in exports:
+        return exports[path.name]
+    return next((entry for name, entry in exports.items() if _same_file(path.parent / name, path)), None)
+
+
+def _export(path: Path, text: str, exports, warn, pending) -> str | list:
+    """Writes `text` to `path` unless the file there was edited since the core wrote it, which its entry in
+    project.json's `exports` tells; returns the entry to record. Before the file is replaced, `pending(hashes)` records
+    the hashes it may then hold, for a run that stops before project.json gets the new entry: an entry that is a list
+    holds such hashes, each of them the core's. A file with no entry is written over, as Milestone 1 did."""
+    recorded = _recorded(exports, path)
     new = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    if isinstance(recorded, str) and path.is_file() and models.sha256(path) not in (recorded, new):
+    there = models.sha256(path) if path.is_file() else None
+    if there == new:
+        return new  # not replaced: a player holding it open on Windows would fail the run for nothing
+    ours = [recorded] if isinstance(recorded, str) else recorded if isinstance(recorded, list) else None
+    if there is not None and ours is not None and there not in ours:
         warn(f"{path.name} was edited since it was written: kept as it is, without this run's changes; to have it "
              "written again, delete it and run again")
         return recorded
+    pending([h for h in (there, new) if h is not None])
     write_text(path, text)
     return new
 
@@ -379,8 +400,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     if not _is_project_of(before, source):
         before = {}
     project = {"app": f"local-transcribe-core {__version__}", "id": _project_id(before),
-               "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}}
-    # Until this run has a result, project.json goes on describing the one the folder holds
+               "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}, "media": asdict(info)}
+    # Until this run has a result, project.json goes on describing the one the folder holds, with this run's source
     earlier = {k: v for k, v in before.items() if k not in project}
     earlier_steps = earlier["steps"] if isinstance(earlier.get("steps"), dict) else {}
     # Claims the folder, even for a run that does not finish
@@ -390,11 +411,12 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     t = time.monotonic()
     audio, kept = _audio_step(source, project["source"], wav, None if redo else steps.stored(before, "audio"),
                               info.duration_s, report)
+    interim = {**project, **earlier, "steps": {**earlier_steps, "audio": audio}}
     if kept:
         reused.append("audio")
     else:
         seconds["audio"] = round(time.monotonic() - t, 1)
-        write_json(project_path, {**project, **earlier, "steps": {**earlier_steps, "audio": audio}})
+        write_json(project_path, interim)
 
     fetched = {}
 
@@ -416,23 +438,29 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     logs = folder / "logs"
     pcm, engine_key, asked = audio["output"]["pcm_sha256"], steps.engine(server_bin), language
     earlier_result = _read_json(json_path)
+    earlier_record = steps.stored(earlier_result, "transcribe") or {}
     engine = Transcription(
         server_bin, attempts, model, fetch, logs, report,
         key=lambda name: steps.transcribe(pcm, engine_key, name, VAD_MODEL, asked),
         stored=lambda expected: None if redo else _stored_transcription(earlier_result, expected),
-        keep=_result_log(earlier_result, logs), progress=progress)
+        # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
+        # without a record (Milestone 1, or whisper.json deleted), only project.json names one
+        keep=_result_logs(earlier_record.get("device"), logs) + _result_logs(earlier.get("engine"), logs),
+        progress=progress)
     result, record, made = engine.run(wav, language, warn)
     if made:
         seconds["transcription"] = record["seconds"]
         write_json(json_path, {"steps": {"transcribe": record}, **result})
-        if engine.keep is not None:
-            _remove_log(engine.keep)
     else:
         reused.append("transcribe")
         report(f"reusing whisper.json: same audio, whisper-server, model and settings ({record['model']['name']}, "
                f"language {record['language']}, made on {record['device'].get('attempt')}); --redo transcribes again")
-        if record.get("language_clear") is False:
-            warn(_unclear(record["language"]))
+        # A GPU that detected the language before it failed warned about its own detection, not the reused one's
+        unclear = _unclear(record["language"]) if record.get("language_clear") is False else None
+        if engine.unclear not in (None, unclear):
+            warnings.remove(engine.unclear)
+        if unclear is not None:
+            warn(unclear)
     language = record["language"]
     heard = result.get("detected_language")
     if heard and result.get("segments") and heard != FULL_NAMES[language]:
@@ -446,10 +474,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "words": [[w.start_ms, w.end_ms, w.text, w.prob] for w in words],
         "sentences": [[s.first, s.last, s.start_ms, s.end_ms, s.text] for s in sentences],
     })
-    exports = {subtitles.name: _export(subtitles, srt.render(srt.cues(words, sentences)), earlier.get("exports"), warn)}
+    exports = {subtitles.name: _export(
+        subtitles, srt.render(srt.cues(words, sentences)), earlier.get("exports"), warn,
+        pending=lambda hashes: write_json(project_path, {**interim, "exports": {subtitles.name: hashes}}))}
     write_json(project_path, {
         **project,
-        "media": asdict(info),
         "language": language,
         "language_probabilities": record.get("language_probabilities", {}),
         "language_clear": record.get("language_clear"),
@@ -462,6 +491,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "steps": {"audio": audio, "transcribe": record},
     })
     if made:
+        for log in engine.keep:  # only now: until project.json names this result, it names these logs
+            _remove_log(log)
         took = record["seconds"]
         report(f"{len(words)} words, {len(sentences)} sentences in {took:.0f} s "
                f"({info.duration_s / max(took, 1e-9):.1f}x real time); subtitles: {subtitles}")

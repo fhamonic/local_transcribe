@@ -1,11 +1,13 @@
 """The pipeline end to end against fake_whisper_server.py: the device ladder at start and during the requests, the
 language warnings, the project folder rules and the files it writes."""
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -541,12 +543,32 @@ def test_a_changed_model_language_parameter_or_engine_transcribes_again(run, mon
     assert whisper_json(folder)["steps"]["transcribe"] == p["steps"]["transcribe"] != first["steps"]["transcribe"]
 
 
+def replace_with_a_tone(path: Path) -> None:
+    subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                    str(path)], check=True)
+
+
 def test_a_changed_source_is_extracted_and_transcribed_again(run):
     folder = run()
-    subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
-                    str(run.source)], check=True)
+    replace_with_a_tone(run.source)
     run()
     assert run.work()[:2] == (2, 2) and project(folder)["reused"] == []
+
+
+@pytest.mark.parametrize("end", ["failed", "stopped at the subtitles"])
+def test_a_run_on_a_changed_source_that_fails_or_stops_records_the_new_sources_probe_and_audio(run, monkeypatch, end):
+    folder = run()
+    replace_with_a_tone(run.source)
+    if end == "failed":
+        with pytest.raises(supervisor.EngineError):
+            run("gpu0=die,gpu1=die,cpu=die")
+    else:
+        monkeypatch.setenv("FAKE_WHISPER_TEXT", "Something else entirely")
+        with stopped_at("talk.srt", written=True), pytest.raises(Stopped):
+            run()
+    assert project(folder)["media"] == asdict(media.probe(run.source))
+    run()
+    assert run.work()[0] == 2 and "audio" in project(folder)["reused"]
 
 
 def test_a_touched_source_is_extracted_again_and_keeps_its_transcription(run):
@@ -582,15 +604,26 @@ def test_a_wav_that_differs_only_in_its_list_chunk_keeps_the_transcription(run, 
     assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe"]
 
 
-def test_an_m1_project_is_done_again_and_gets_an_id(run):
-    folder = run()
-    m1 = {k: v for k, v in project(folder).items() if k not in ("id", "steps", "reused")}
+def as_m1(folder: Path) -> dict:
+    """Makes the project in `folder` one of Milestone 1, without an id or any record; returns its project.json."""
+    m1 = {k: v for k, v in project(folder).items() if k not in ("id", "steps", "reused", "exports")}
     (folder / "project.json").write_text(json.dumps(m1))
     (folder / "whisper.json").write_text(json.dumps({k: v for k, v in whisper_json(folder).items() if k != "steps"}))
+    return m1
+
+
+def test_an_m1_project_is_done_again_gets_an_id_and_has_its_subtitles_written_over(run):
+    folder = run()
+    as_m1(folder)
+    srt = folder / "talk.srt"
+    written = srt.read_text(encoding="utf-8")
+    srt.write_text(written.replace("Americans", "Americans (sic)"), encoding="utf-8")
     run()
     assert run.work()[:2] == (2, 2)
     p = project(folder)
     assert p["reused"] == [] and re.fullmatch(r"[0-9a-f]{32}", p["id"]) and sorted(p["steps"]) == ["audio", "transcribe"]
+    assert srt.read_text(encoding="utf-8") == written and p["warnings"] == []
+    assert p["exports"] == {"talk.srt": models.sha256(srt)}
 
 
 def test_a_whisper_json_that_cannot_be_read_is_made_again(run):
@@ -600,11 +633,20 @@ def test_a_whisper_json_that_cannot_be_read_is_made_again(run):
     assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio"]
 
 
-def test_the_device_is_recorded_and_not_part_of_the_key(run):
+def failure_logs(record: dict) -> list[Path]:
+    """The logs named by a transcription record's failures: those of attempts that failed during a request."""
+    return [Path(f.rpartition("; its log: ")[2]) for f in record["device"]["failures"] if "; its log: " in f]
+
+
+def test_the_device_is_recorded_and_not_part_of_the_key_and_a_reuse_leaves_the_logs(run):
+    # A failure at the warm-up names no log for `keep` to spare: only a reuse that clears no log leaves it
     folder = run("gpu0=crash")
+    made = {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")}
     run()
     assert run.work()[1] == 2 and project(folder)["reused"] == ["audio", "transcribe"]
     assert project(folder)["engine"]["attempt"] == B
+    assert logs(folder) == [("attempt0", A), ("attempt1", B)]
+    assert {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")} == made
 
 
 def test_a_result_of_the_cpu_model_is_reused_on_the_cpu_and_redone_when_a_gpu_works(run):
@@ -659,19 +701,26 @@ def test_a_failed_transcription_keeps_the_audio_and_the_earlier_result(run):
 def test_a_cpu_result_is_reused_when_the_gpus_fail_again_and_redone_once_one_works(run, fault):
     faults = f"gpu0={fault},gpu1={fault}"
     folder = run(faults)
+    assert run.fetched == ["silero-v6.2.0", "large-v3", "large-v3-turbo-q8_0"]
     made = whisper_json(folder)
     record = made["steps"]["transcribe"]
     assert record["model"]["name"] == "large-v3-turbo-q8_0"
-    log = (folder / record["device"]["log"]).read_bytes()
+    # Only a failure during a request has a log to name
+    named = [folder / record["device"]["log"], *failure_logs(record)]
+    assert len(named) == (3 if fault == "die" else 1)
+    contents = [log.read_bytes() for log in named]
     run(faults)
     assert run.started()[3:] == [("gpu0", "ggml-large-v3.bin"), ("gpu1", "ggml-large-v3.bin")]
+    assert run.fetched[3:] == ["silero-v6.2.0", "large-v3"]
     p = project(folder)
     assert p["reused"] == ["audio", "transcribe"] and p["engine"] == record["device"] and whisper_json(folder) == made
-    assert (folder / record["device"]["log"]).read_bytes() == log
+    assert [log.read_bytes() for log in named] == contents
     assert any(m.startswith("reusing whisper.json") and "made on CPU" in m for m in run.messages)
     run()
     assert run.started()[5:] == [("gpu0", "ggml-large-v3.bin")]
-    assert project(folder)["model"] == "large-v3" and logs(folder) == [("attempt0", A)]
+    # Numbered around the logs the reused result named (attempt0 to 2 after "die"), which stayed until now
+    assert project(folder)["model"] == "large-v3"
+    assert logs(folder) == [("attempt3" if fault == "die" else "attempt0", A)]
 
 
 def test_a_failed_redo_leaves_the_earlier_result_described_with_its_log(run):
@@ -684,6 +733,89 @@ def test_a_failed_redo_leaves_the_earlier_result_described_with_its_log(run):
     assert whisper_json(folder)["steps"]["transcribe"]["device"]["log"] == first["engine"]["log"]
     assert log.read_bytes() == made
     assert project(folder) == first
+
+
+@pytest.mark.parametrize("without", ["records", "whisper.json"])
+def test_a_failed_run_keeps_the_log_project_json_names_when_whisper_json_has_no_record(run, without):
+    """A project of Milestone 1, or one whose whisper.json was deleted."""
+    folder = run()
+    if without == "records":
+        first = as_m1(folder)
+    else:
+        first = project(folder)
+        (folder / "whisper.json").unlink()
+    log = folder / first["engine"]["log"]
+    made = log.read_bytes()
+    with pytest.raises(supervisor.EngineError):
+        run("gpu0=die,gpu1=die,cpu=die")
+    assert project(folder)["engine"] == first["engine"] and log.read_bytes() == made
+
+
+class Stopped(Exception):
+    """Ctrl+C, a crash or a power cut."""
+
+
+@contextlib.contextmanager
+def stopped_at(name: str, written: bool, after: str | None = None):
+    """The run stops just before, or just after, it replaces the file `name` of the project folder; with `after`, the
+    first time it does once it has replaced the file `after`."""
+    real = pipeline.write_text
+    armed = [after is None]
+
+    def write_text(path, text):
+        if path.name == name and armed[0] and not written:
+            raise Stopped
+        real(path, text)
+        if path.name == name and armed[0]:
+            raise Stopped
+        armed[0] = armed[0] or path.name == after
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(pipeline, "write_text", write_text)
+        yield
+
+
+@pytest.mark.parametrize("name, after", [("transcript.json", None), ("project.json", "talk.srt")],
+                         ids=["before the transcript", "at the last write of project.json"])
+def test_a_run_stopped_after_writing_its_result_then_a_failed_run_leave_the_logs_both_files_name(
+        run, monkeypatch, name, after):
+    folder = run()
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", "Something else entirely")  # subtitles to replace before that last write
+    with stopped_at(name, written=False, after=after), pytest.raises(Stopped):
+        run(redo=True)
+    named = [folder / project(folder)["engine"]["log"],
+             folder / whisper_json(folder)["steps"]["transcribe"]["device"]["log"]]
+    assert named[0] != named[1]
+    made = [log.read_bytes() for log in named]
+    with pytest.raises(supervisor.EngineError):
+        run("gpu0=die,gpu1=die,cpu=die", redo=True)
+    assert folder / project(folder)["engine"]["log"] == named[0]
+    assert [log.read_bytes() for log in named] == made
+
+
+def test_an_earlier_log_that_cannot_be_removed_is_left_without_failing_this_run_or_the_next(run, monkeypatch):
+    folder = run()
+    held = folder / project(folder)["engine"]["log"]
+    unlink = Path.unlink
+
+    def held_open(self, missing_ok=False):
+        if self == held:
+            raise PermissionError(13, "in use by another program", str(self))
+        unlink(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", held_open)
+    run(redo=True)
+    p = project(folder)
+    assert p["reused"] == [] and p["engine"]["log"] == "logs/attempt1/whisper-server.log" and held.is_file()
+    run(redo=True)
+    p = project(folder)
+    assert p["reused"] == [] and p["engine"]["log"] == "logs/attempt2/whisper-server.log" and held.is_file()
+
+
+def test_a_new_result_after_the_logs_were_deleted_keeps_its_log(run):
+    folder = run()
+    shutil.rmtree(folder / "logs")
+    run(language="fr")
+    p = project(folder)
+    assert p["reused"] == ["audio"] and (folder / p["engine"]["log"]).is_file()
 
 
 def test_subtitles_edited_by_hand_are_kept_until_deleted(run):
@@ -711,6 +843,40 @@ def test_subtitles_not_edited_follow_a_new_transcription(run, monkeypatch):
     run(redo=True)
     assert "Something else" in (folder / "talk.srt").read_text(encoding="utf-8")
     assert project(folder)["warnings"] == []
+
+
+@pytest.mark.parametrize("stops", [[True], [False], [True, False]],
+                         ids=["after the subtitles", "before the subtitles", "after, then before"])
+def test_subtitles_a_stopped_run_wrote_or_was_replacing_are_still_the_cores(run, monkeypatch, stops):
+    folder = run()
+
+    def described() -> dict:
+        return {k: v for k, v in project(folder).items() if k != "exports"}
+    for n, written in enumerate(stops):
+        monkeypatch.setenv("FAKE_WHISPER_TEXT", f"Stopped run number {n}")
+        before = described()
+        with stopped_at("talk.srt", written), pytest.raises(Stopped):
+            run(redo=True)
+        assert described() == before
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", "The run that ends")
+    run(model="large-v3-turbo")
+    srt = folder / "talk.srt"
+    assert "The run that" in srt.read_text(encoding="utf-8") and project(folder)["warnings"] == []
+    assert project(folder)["exports"] == {"talk.srt": models.sha256(srt)}
+
+
+def test_subtitles_edited_after_a_stopped_run_are_kept(run, monkeypatch):
+    folder = run()
+    srt = folder / "talk.srt"
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", "Something else entirely")
+    with stopped_at("talk.srt", written=True), pytest.raises(Stopped):
+        run(redo=True)
+    edited = srt.read_text(encoding="utf-8").replace("else", "else (sic)")
+    srt.write_text(edited, encoding="utf-8")
+    run(model="large-v3-turbo")
+    assert srt.read_text(encoding="utf-8") == edited
+    (warning,) = project(folder)["warnings"]
+    assert warning.startswith("talk.srt was edited since it was written: kept as it is")
 
 
 def test_a_changed_engine_library_transcribes_again(run):
@@ -774,7 +940,7 @@ def test_a_whisper_json_without_what_project_json_takes_is_made_again(run, damag
 
 
 @pytest.mark.parametrize("kept, stays", [("../x", False), ("AB" * 16, False), ("ab" * 7 + "a", False), (42, False),
-                                         ("ab" * 32, True)])
+                                         ("ab" * 8 + "/../../x", False), ("ab" * 33, False), ("ab" * 32, True)])
 def test_only_a_lower_case_hex_id_of_16_to_64_characters_is_kept(run, kept, stays):
     folder = run()
     p = project(folder)
@@ -790,8 +956,30 @@ def test_an_unclear_language_is_warned_once_again_on_a_reuse(run, monkeypatch, f
     folder = run(faults)
     (warning,) = project(folder)["warnings"]
     assert warning.startswith("no clear French or English speech")
+    told = len(run.messages)
     run(faults)
     assert project(folder)["reused"] == ["audio", "transcribe"] and project(folder)["warnings"] == [warning]
+    # Printed once, also when the GPUs detected the same language before they failed
+    assert [m for m in run.messages[told:] if m.startswith("warning:")] == [f"warning: {warning}"]
+
+
+@pytest.mark.parametrize("stored", ['{"fr": 0.30, "en": 0.20}', '{"fr": 0.90, "en": 0.05}'],
+                         ids=["unclear french", "clear french"])
+def test_a_reused_result_keeps_its_own_language_warning_not_the_one_of_a_gpu_that_failed_after_detecting(
+        run, monkeypatch, stored):
+    monkeypatch.setenv("FAKE_WHISPER_LANGUAGES", stored)
+    folder = run(device="cpu")
+    first = project(folder)
+    monkeypatch.setenv("FAKE_WHISPER_LANGUAGES", '{"en": 0.30, "fr": 0.20}')
+    run("gpu0=die,gpu1=die")
+    p = project(folder)
+    assert p["reused"] == ["audio", "transcribe"] and (p["language"], p["language_clear"]) == (
+        "fr", first["language_clear"])
+    assert p["warnings"] == first["warnings"]
+    # Told while it was this run's language
+    assert any(m.startswith("warning: no clear French or English speech") and m.endswith(
+        "transcribing in english; if that is wrong, run again with --language fr or --language en")
+               for m in run.messages)
 
 
 def test_a_project_moved_with_its_video_or_reached_through_a_link_keeps_its_audio(run):
@@ -819,12 +1007,14 @@ def test_the_libraries_of_a_linked_engine_are_those_beside_the_file_it_names(run
         "libwhisper.so.1.9.5"]
 
 
-@pytest.mark.parametrize("log", ["x/whisper-server.log", "logs/../x/whisper-server.log", "logs/x/whisper-server.log"])
+@pytest.mark.parametrize("log", ["x/whisper-server.log", "logs/../x/whisper-server.log", "logs/x/whisper-server.log",
+                                 "attempt0/whisper-server.log", "../attempt0/whisper-server.log"])
 def test_only_an_attempt_folder_of_logs_is_kept_and_removed_as_the_results_log(run, log):
     folder = run()
-    data = whisper_json(folder)
-    data["steps"]["transcribe"]["device"]["log"] = log
+    data, p = whisper_json(folder), project(folder)
+    data["steps"]["transcribe"]["device"]["log"] = p["engine"]["log"] = log
     (folder / "whisper.json").write_text(json.dumps(data))
+    (folder / "project.json").write_text(json.dumps(p))
     named = folder / "logs/../x/whisper-server.log" if log.startswith("x/") else folder / log
     named.parent.mkdir(parents=True, exist_ok=True)
     named.write_text("not the core's")
