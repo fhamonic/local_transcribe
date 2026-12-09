@@ -1,6 +1,6 @@
 # Testing on Windows: whisper-server with Vulkan, and NeMo diarization
 
-The Windows cells of Milestone 0 ([PLAN.md](../../PLAN.md), sections 9 and 10): Windows + AMD on the RX 7900 GRE machine's Windows partition, and Windows + NVIDIA on a card of 8 GB or more. On a smaller card, use large-v3-turbo q8_0 (`-Model ggml-large-v3-turbo-q8_0.bin -Dtw large.v3.turbo`, about 1.4 GiB on the AMD card) instead of large-v3 (about 4.7 GiB). Section 6, NeMo diarization, needs no build and can run first. Section 7, optional, runs the app's own core after the others. Sections 2 to 4 use the same server flags as [bench_whisper.sh](bench_whisper.sh) and the same request as [post_whisper.sh](../2026-12-08_backend_probe/post_whisper.sh), so the results compare with the Linux runs. The pass criteria are those of section 9: the run completes, every word has a DTW time, the speed is at least 5× real time (at most 147 s for the 736 s sample), and the word difference against the HIP reference is at most 15%.
+The Windows cells of Milestone 0 ([PLAN.md](../../PLAN.md), sections 9 and 10): Windows + AMD on the RX 7900 GRE machine's Windows partition, and Windows + NVIDIA on a card of 8 GB or more. On a smaller card, use large-v3-turbo q8_0 (`-Model ggml-large-v3-turbo-q8_0.bin -Dtw large.v3.turbo`, about 1.4 GiB on the AMD card) instead of large-v3 (about 4.7 GiB). Section 6, NeMo diarization, needs no build and can run first. Section 7, optional, runs the app's own core after the others, and section 8 its speakers step. Sections 2 to 4 use the same server flags as [bench_whisper.sh](bench_whisper.sh) and the same request as [post_whisper.sh](../2026-12-08_backend_probe/post_whisper.sh), so the results compare with the Linux runs. The pass criteria are those of section 9: the run completes, every word has a DTW time, the speed is at least 5× real time (at most 147 s for the 736 s sample), and the word difference against the HIP reference is at most 15%.
 
 Everything below runs in Windows PowerShell (5.1 or 7). Use `curl.exe`, never `curl`: in Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
 
@@ -251,6 +251,8 @@ $BIN = "$M0\whisper-vulkan-win-x64-140136e"
 $PY = "$M0\venv\Scripts\python.exe"
 $LT = "$M0\venv\Scripts\local-transcribe.exe"
 $env:LT_WHISPER_SERVER = "$BIN\whisper-server.exe"   # with .exe: the engine tests check this exact file
+$env:LT_NEMO_SPEECH = (Get-ChildItem "$M0\nemo" -Recurse -Filter nemo-speech.exe | Select-Object -First 1).FullName   # section 6's unpack; an m1 core ignores it
+$env:LT_NEMO_SPEECH
 $env:LT_MODELS_DIR = "$M0\models"
 $env:LT_DATA_DIR = "$M0\data"   # instead of %LOCALAPPDATA%\local-transcribe
 $env:LT_FFMPEG_DIR = (Get-ChildItem "$M0\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
@@ -258,7 +260,7 @@ $env:LT_FFMPEG_DIR = (Get-ChildItem "$M0\ffmpeg" -Recurse -Filter ffmpeg.exe | S
 Set-Location "$M0\core"   # pytest reads pyproject.toml here: the test folder and the engine marker
 ```
 
-Expected: a line starting `ffmpeg version`. How the settings combine: `--whisper-server` wins over `LT_WHISPER_SERVER`, and `--models-dir` over `LT_MODELS_DIR`. With neither the option nor the variable, the core looks in `LT_DATA_DIR`, under `engines\whisper\` and `models\`. A server path given by the option or the variable that is not a file is an error; the core does not look elsewhere. A models folder that does not exist is created, and the model downloaded into it. `LT_FFMPEG_DIR` is the folder holding `ffmpeg.exe` and `ffprobe.exe` (the build's `bin`); without it, or without them in it, the core takes them from the PATH.
+Expected: the path of `nemo-speech.exe` under `C:\m0\nemo`, then a line starting `ffmpeg version`. An empty first line means section 6's unpack is missing: run its first six lines. How the settings combine: `--whisper-server` wins over `LT_WHISPER_SERVER`, `--nemo-speech` over `LT_NEMO_SPEECH`, and `--models-dir` over `LT_MODELS_DIR`. Without `nemo-speech` given or installed under `LT_DATA_DIR\engines\nemo\bin\`, an m2 core still transcribes, and ends with a `no speakers:` warning. With neither the option nor the variable, the core looks in `LT_DATA_DIR`, under `engines\whisper\` and `models\`. A server path given by the option or the variable that is not a file is an error; the core does not look elsewhere. A models folder that does not exist is created, and the model downloaded into it. `LT_FFMPEG_DIR` is the folder holding `ffmpeg.exe` and `ffprobe.exe` (the build's `bin`); without it, or without them in it, the core takes them from the PATH.
 
 **4. Unit tests.**
 
@@ -267,9 +269,9 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection: with the core of branch `m2`, `164 passed, 130 skipped, 7 deselected` (on Linux all 295 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in server through its `#!` line, send POSIX signals or need a disk that tells case apart, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection: with the core of branch `m2`, `277 passed, 219 skipped, 11 deselected` (on Linux all 497 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
-**5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin` and `ggml-silero-v6.2.0.bin` from `LT_MODELS_DIR` and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
+**5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin`, `ggml-silero-v6.2.0.bin` and, with an m2 core, `Nemotron-3-Diarization.q8_0.gguf` from `LT_MODELS_DIR`, and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
 ```powershell
 Set-Location "$M0\core"
@@ -278,7 +280,12 @@ $env:LT_REQUIRE_ENGINE = '1'   # a missing server, model or ffmpeg fails instead
 Remove-Item Env:LT_REQUIRE_ENGINE
 ```
 
-Expected: `7 passed` and the other tests deselected, as on Linux. `test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off` runs the RX 7900 GRE's two attempts, cooperative matrices on, then off, and transcribes the JFK clip with the first one the warm-up accepts; it skips if the card reports no matrix cores. Its folder in `core_engine_tmp` shows which ran: `attempt0` alone means they worked on; an `attempt1` folder means they failed on and the card ran with them off. On 2026-12-08 the earlier version of this test sent only the warm-up, which passed with them on; a transcription with them on and this model (`large-v3-turbo-q8_0`) has not run on Windows yet. A failure in that transcription (a `ConnectionError`, say) would mean the warm-up let through an attempt that crashed later: a finding. On Linux, AMD's packaged driver aborts with them on during the warm-up, so outside Windows the core tries them off only. Two tests may fail here for a reason that is a result, not a broken core:
+Expected: with an m2 core, `11 passed` and the other tests deselected, as on Linux: whisper's 7, and NeMo's 4 in `test_engine_nemo.py`, which need step 3's `LT_NEMO_SPEECH`; with an m1 core, `7 passed`. `LT_REQUIRE_ENGINE = 'whisper'` instead of `'1'` requires whisper's only, should nemo-speech be missing. NeMo's tests are part of section 8:
+- `test_two_voices_on_each_attempt_of_the_ladder` diarizes `tests\fixtures\two_voices.mp3` on every attempt of the default ladder: on the RX 7900 GRE with AMD's driver, the cooperative-matrix shaders on, then off, then the CPU. Each must find the two voices where they change (check W4).
+- `test_a_models_folder_and_a_project_folder_named_with_accents_and_kanji` runs the Windows branch for a model in a folder named `modèles é 日本`: its settings file, `logs\diarize\attempt0\diarize.nemo.yaml` in that test's folder of `core_engine_tmp`, names the model's short path, or a link `logs/diarize/attempt0/nemotron.<pid>.gguf` that is removed after the run (check W1).
+- `test_a_device_index_past_the_end_fails_that_attempt_and_the_ladder_goes_on` expects nemo-speech's own error text for device 99, as on Linux: different text there is a finding, not a broken core.
+
+`test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off` runs the RX 7900 GRE's two attempts, cooperative matrices on, then off, and transcribes the JFK clip with the first one the warm-up accepts; it skips if the card reports no matrix cores. Its folder in `core_engine_tmp` shows which ran: `attempt0` alone means they worked on; an `attempt1` folder means they failed on and the card ran with them off. On 2026-12-08 the earlier version of this test sent only the warm-up, which passed with them on; a transcription with them on and this model (`large-v3-turbo-q8_0`) has not run on Windows yet. A failure in that transcription (a `ConnectionError`, say) would mean the warm-up let through an attempt that crashed later: a finding. On Linux, AMD's packaged driver aborts with them on during the warm-up, so outside Windows the core tries them off only. Two tests may fail here for a reason that is a result, not a broken core:
 - `test_a_port_taken_while_the_model_loads_is_not_blamed_on_the_device` and `test_another_program_answering_on_the_port_is_not_taken_for_the_engine` hand the server a port another socket holds. Its HTTP library sets `SO_REUSEADDR`, which on Windows can let it share the port instead of failing to bind. Both passed on 2026-12-08 on the RX 7900 GRE machine.
 
 These tests start `whisper-server` without the error mode the app sets (only the command line sets it, in the last test). So Windows may show a dialog saying `whisper-server.exe` stopped working, most likely during the AMD test, and the test then probably waits until it is closed (untested). Close it and note which test ran. Such a dialog says nothing about the app.
@@ -290,7 +297,7 @@ cmd /c "$LT devices 2>&1" | Tee-Object "$M0\out\core_devices.txt"   # cmd adds t
 cmd /c "$BIN\whisper-server.exe --help 2>&1" | Select-String 'ggml_vulkan: \d' | ForEach-Object Line | Tee-Object "$M0\out\core_vulkan_lines.txt"
 ```
 
-Expected: one `gpu:N` line per GPU, discrete first, such as `gpu:0  <name> (AMD proprietary driver), discrete, tried with cooperative matrices on, then off if that fails` and `gpu:1  <name> (AMD proprietary driver), integrated: used only with --device gpu:1`. The second command prints the engine's own device lines, as in section 3. Compare the two by name, not by number: `gpu:N` counts in the core's order, `-dev N` in ggml's.
+Expected: one `gpu:N` line per GPU, discrete first, such as `gpu:0  <name> (AMD proprietary driver), discrete, tried with cooperative matrices on, then off if that fails` and `gpu:1  <name> (AMD proprietary driver), integrated: used only with --device gpu:1`. The second command prints the engine's own device lines, as in section 3. Compare the two by name, not by number: `gpu:N` counts in the core's order, `-dev N` in ggml's. With an m2 core, `speakers with gpu:N:` lines follow, which section 8.1 checks.
 - The core adds `tried with cooperative matrices on, then off if that fails` only when the driver name in parentheses is exactly `AMD proprietary driver` and the `ggml_vulkan` line shows `matrix cores:` with a value other than `none`. On 2026-12-08 the RX 7900 GRE showed `KHR_coopmat_m1` there, and the integrated Radeon `none`. A discrete AMD GPU without the suffix is a finding.
 - A `no GPU listed with DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1=1: ...` line means the core's second listing failed. Record it.
 - No `gpu:N` line and an empty `core_vulkan_lines.txt`: the engine printed no device under `--help`. No `gpu:N` line but device lines in the file: the core's pattern did not match them. Either way, step 7 then runs on the CPU (`starting whisper-server: CPU`).
@@ -313,13 +320,19 @@ starting whisper-server: <name> (AMD proprietary driver)
 whisper-server ready: <name> (AMD proprietary driver), model large-v3 on Vulkan<N>
 language: fr (fr <p>, en <p>)
 transcribing: <P>%
+finding the speakers
+diarizing with nemo-speech: <name> (AMD proprietary driver)
+<N> speakers in <t> s (<x>x real time) on <name> (AMD proprietary driver)
 <W> words, <S> sentences in <T> s (<X>x real time); subtitles: C:\m0\out\core_sample12\sample12.srt
 ```
+
+With an m1 core, the three speakers lines are absent.
 
 - `<P>` is the last percentage the server printed, close to 100.
 - The first run pauses after `extracting the audio` while the core checks the sha256 of `ggml-large-v3.bin`. It does so once, then writes `ggml-large-v3.bin.verified` beside the model.
 - On Linux, the CI build of the same whisper.cpp commit gave 1957 words in 90 s (8.2×). On Windows on 2026-12-08, with the shaders off: 1965 words in 80.2 s (9.2×); the server started by hand with them on took 70 to 74 s. The pass bound is 147 s.
-- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, and `warnings` is empty. With cooperative matrices on working, as on 2026-12-08 with the direct server (section 4), `engine.attempt` is `<name> (AMD proprietary driver)`, and `engine.env` and `engine.failures` are empty. If they failed, the console shows a `not usable:` line (or a `failed during` line, for a failure after the warm-up), then `starting whisper-server: <name> (AMD proprietary driver), cooperative matrices off`; `engine.attempt` then ends in `, cooperative matrices off`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT`, and `engine.failures` says why the first attempt failed.
+- The speakers: Milestone 0 found 3 speakers in this sample on both systems, in 1.8 s on this GPU under Windows (409×). The first run downloads nothing for them: `Nemotron-3-Diarization.q8_0.gguf` is in `C:\m0\models` (section 1), and the core checks its sha256 once, then writes `.verified` beside it. `diarization.json` holds their turns. A `warning: no speakers: ...` line instead means the step failed, and the transcript and subtitles are still written: keep the console lines and `logs\diarize\`.
+- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, and `warnings` is empty. With an m2 core, `diarization.attempt` names the GPU, `diarization.device` is `vulkan:<K>` in nemo-speech's numbering, `diarization.labels` is the count above and `diarization.failures` is empty. With cooperative matrices on working, as on 2026-12-08 with the direct server (section 4), `engine.attempt` is `<name> (AMD proprietary driver)`, and `engine.env` and `engine.failures` are empty. If they failed, the console shows a `not usable:` line (or a `failed during` line, for a failure after the warm-up), then `starting whisper-server: <name> (AMD proprietary driver), cooperative matrices off`; `engine.attempt` then ends in `, cooperative matrices off`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT`, and `engine.failures` says why the first attempt failed.
 - Progress: on 2026-12-08 the `progress =` lines reached the server's log during the run, and `transcribing:` climbed in the windows check 8.1 opened, but not in the main window. The line is rewritten in place with a carriage return, which some programs show only at a line end. Note which program runs this window (the blue Windows PowerShell console, Windows Terminal, PowerShell ISE or VS Code's terminal) and whether `transcribing:` climbs in it. If the first device failed, the log that ran is in `attempt1`.
 - After the run, save the console lines: select them with the mouse, press Enter (classic console) or Ctrl+C (Windows Terminal), then run `Get-Clipboard | Set-Content C:\m0\out\core_sample12_console.txt`.
 
@@ -337,14 +350,15 @@ Expected: a few seconds in all, and no `starting whisper-server` line. The conso
 ```
 reusing audio.wav: same source, ffmpeg and options
 reusing whisper.json: same audio, whisper-server, model and settings (large-v3, language fr, made on <name> (AMD proprietary driver)); --redo transcribes again
+reusing diarization.json: same audio, nemo-speech, model and preset (<N> speakers, made on <name> (AMD proprietary driver)); --redo diarizes again
 <W> words, <S> sentences; subtitles: C:\m0\out\core_sample12\sample12.srt
 ```
 
-- In the new `project.json`: `"reused": ["audio", "transcribe"]`, and `seconds` holds only `total`. `id`, `engine`, `model` and `steps` are the same as in `core_sample12_project_first.json`. `steps.transcribe.engine.libraries` lists `whisper.dll` and the `ggml*.dll` files of the engine folder with their sha256; an empty list means the core did not find them beside `whisper-server.exe`.
+- In the new `project.json`: `"reused": ["audio", "transcribe", "diarize"]` (without `"diarize"` for a core older than the speakers), and `seconds` holds only `total`. `id`, `engine`, `model` and `steps` are the same as in `core_sample12_project_first.json`. `steps.transcribe.engine.libraries` lists `whisper.dll` and the `ggml*.dll` files of the engine folder with their sha256; an empty list means the core did not find them beside `whisper-server.exe`. `steps.diarize.engine.libraries` lists every DLL beside `nemo-speech.exe`, the runtime DLLs included.
 - If the first run fell back to the CPU, it used the CPU model. The second run tries the GPUs again: if one works, it transcribes again on it, as designed; if they fail again, it reuses the CPU's result and starts no CPU server.
 - To time a transcription again in a folder that holds one, pass `--redo`. Its logs then skip the folder that holds the earlier result's log (usually `attempt0`, so they start at `attempt1`); that folder is removed once the new result is written.
 
-**8. Windows-only checks.** Each check writes to its own folder. Checks 8.3 and 8.4 empty theirs first: with an m2 core, a finished result left there would be reused, start no server and test nothing. They use the 11-second `tests\fixtures\jfk.mp3` with `--model large-v3-turbo-q8_0`. Check 8.3's folders hold only the two small models: with the default model, the core would download `large-v3` into them.
+**8. Windows-only checks.** Each check writes to its own folder. Checks 8.3 and 8.4 empty theirs first: with an m2 core, a finished result left there would be reused, start no server and test nothing. They use the 11-second `tests\fixtures\jfk.mp3` with `--model large-v3-turbo-q8_0`. Check 8.3's folders hold only the two small models and Nemotron: with the default model, the core would download `large-v3` into them, and without Nemotron an m2 core would download it.
 
 8.1. Closing the window, or killing the core, ends the server. Run the lines one at a time. The new window inherits this window's `LT_*` variables; `$LT` and `$M0` are filled in before it starts.
 
@@ -383,7 +397,7 @@ $i = 0
 foreach ($d in 'C:\m0\modèles', 'C:\m0\modèles-Ω') {
     $i++
     New-Item -ItemType Directory -Force $d | Out-Null
-    Copy-Item "$M0\models\ggml-large-v3-turbo-q8_0.bin", "$M0\models\ggml-silero-v6.2.0.bin" $d
+    Copy-Item "$M0\models\ggml-large-v3-turbo-q8_0.bin", "$M0\models\ggml-silero-v6.2.0.bin", "$M0\models\Nemotron-3-Diarization.q8_0.gguf" $d
     Remove-Item "$M0\out\core_accents$i" -Recurse -Force -ErrorAction SilentlyContinue
     & $LT transcribe "$M0\core\tests\fixtures\jfk.mp3" -o "$M0\out\core_accents$i" --model large-v3-turbo-q8_0 --models-dir $d
     "exit code $LASTEXITCODE for $d"
@@ -391,7 +405,7 @@ foreach ($d in 'C:\m0\modèles', 'C:\m0\modèles-Ω') {
 }
 ```
 
-Expected: `1252` first, on a French or English Windows. Then, twice: `whisper-server ready: ..., model large-v3-turbo-q8_0 on Vulkan<N>`, the words line, `exit code 0`, and the log's first two lines. The first passes `--model ggml-large-v3-turbo-q8_0.bin` and `--vad-model ggml-silero-v6.2.0.bin` without a folder; the second is `# in C:\m0\modèles` (then `modèles-Ω`). `jfk.srt` is then in `C:\m0\out\core_accents1` and `core_accents2`. If `New-Item` fails on the second name, the console did not pass `Ω` on: note it.
+Expected: `1252` first, on a French or English Windows. Then, twice: `whisper-server ready: ..., model large-v3-turbo-q8_0 on Vulkan<N>`, with an m2 core `1 speaker in <t> s ...`, the words line, `exit code 0`, and the log's first two lines. Section 8 checks the speakers' side of these folder names. The first passes `--model ggml-large-v3-turbo-q8_0.bin` and `--vad-model ggml-silero-v6.2.0.bin` without a folder; the second is `# in C:\m0\modèles` (then `modèles-Ω`). `jfk.srt` is then in `C:\m0\out\core_accents1` and `core_accents2`. If `New-Item` fails on the second name, the console did not pass `Ω` on: note it.
 
 8.4. A dead proxy. The core sends its requests to `whisper-server` without any proxy. Nothing is downloaded: both models are already in `C:\m0\models`.
 
@@ -449,3 +463,146 @@ Get-ChildItem "$SHARE\results\out" -Name
 ```
 
 Expected: `results\out` holds the outputs of sections 4, 6 and 7.
+
+## 8. Speakers in the core on Windows (branch `m2`)
+
+After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); and its device lines and the cooperative-matrix shaders (W4). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
+
+**8.1. Devices (W4).** nemo-speech's own device lines, then the core's listing for both engines.
+
+```powershell
+cmd /c "$env:LT_NEMO_SPEECH --verbose doctor --json 1>$M0\out\nemo_doctor_verbose.json 2>$M0\out\nemo_doctor_verbose_stderr.txt"
+"exit code $LASTEXITCODE" | Tee-Object "$M0\out\nemo_doctor_verbose_exit.txt"
+Select-String 'ggml_vulkan: \d' "$M0\out\nemo_doctor_verbose_stderr.txt" | ForEach-Object Line
+cmd /c "$LT devices 2>&1" | Tee-Object "$M0\out\core_devices_speakers.txt"
+```
+
+Expected:
+- `exit code 0`, and the same `ggml_vulkan: N = ...` lines as `core_vulkan_lines.txt` (section 7, step 6), with one more field, `fp4:`. Section 6 saved doctor's stdout only, so whether nemo-speech.exe prints these lines on Windows is first seen here.
+- Then step 6's `gpu:N` lines, followed by one `speakers with gpu:N:` line per GPU. On the RX 7900 GRE: `speakers with gpu:0: the same GPU, nemo-speech's vulkan:0, tried with cooperative matrices on, then off if that fails`. The integrated GPU gets `the same GPU, nemo-speech's vulkan:1`.
+- No `warning: nemo-speech's device lines and its JSON list different GPUs` line. That line means the core read nemo-speech's GPUs from its JSON, without their drivers: record it.
+- `speakers with gpu:N: on the CPU: nemo-speech does not list it` means the two engines named the same GPU differently: compare the two device lists.
+
+The other half of W4 is in step 7's `project.json`. `diarization.attempt` is `<name> (AMD proprietary driver)` without `, cooperative matrices off`, and `diarization.failures` is empty: the attempt with the shaders on was kept.
+
+**8.2. Folder names (W1).** Nine runs, one for each pair of project folder name and models folder name: plain ASCII, `é` (inside code page 1252), and `日本` (outside it). The models folders hold hard links to the models in `C:\m0\models`, so nothing is copied or downloaded. The names are built from their code points, because a console may not pass on what is pasted.
+
+```powershell
+fsutil 8dot3name query C: | Tee-Object "$M0\out\w1_8dot3.txt"   # whether C: gives new folders a short name; it may want an administrator's window, and model_path below shows it anyway
+$e = [string][char]0xE9; $jp = [string][char]0x65E5 + [char]0x672C
+$names = @('plain', "accent-$e", "kanji-$jp")
+foreach ($m in $names) {
+    $d = "$M0\w1\models-$m"
+    New-Item -ItemType Directory -Force $d | Out-Null
+    foreach ($f in 'ggml-large-v3-turbo-q8_0.bin', 'ggml-silero-v6.2.0.bin', 'Nemotron-3-Diarization.q8_0.gguf') {
+        if (-not (Test-Path "$d\$f")) { New-Item -ItemType HardLink -Path "$d\$f" -Target "$M0\models\$f" | Out-Null }
+    }
+}
+$rows = foreach ($p in $names) { foreach ($m in $names) {
+    $out = "$M0\w1\project-$p\run-$($names.IndexOf($m))"
+    Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
+    & $LT transcribe "$M0\core\tests\fixtures\two_voices.mp3" -o $out --model large-v3-turbo-q8_0 --models-dir "$M0\w1\models-$m"
+    $code = $LASTEXITCODE
+    $d = (Get-Content "$out\project.json" -Raw -Encoding UTF8 | ConvertFrom-Json).diarization
+    $yaml = Get-Content "$out\logs\diarize\attempt0\diarize.nemo.yaml" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    [pscustomobject]@{ project = $p; models = $m; exit = $code; labels = $d.labels; error = $d.error
+                       model_path = ($yaml -replace '(?s)^.*model_path: ', '').Trim()
+                       left = (Get-ChildItem "$out\logs\diarize" -Recurse -Filter 'nemotron.*.gguf' -Name) -join ' ' }
+} }
+$rows | Format-List | Out-File "$M0\out\w1_matrix.txt" -Width 400
+$rows | Format-Table project, models, exit, labels -AutoSize
+```
+
+Expected: nine rows with `exit` 0 and `labels` 2, and in `w1_matrix.txt` no `error` and nothing `left`. `model_path` shows what nemo-speech was given:
+- for `models-plain`, the model's own path, `"C:/m0/w1/models-plain/Nemotron-3-Diarization.q8_0.gguf"`;
+- for the two others, the model's short name (such as `"C:/m0/w1/MODELS~1/NEMOTR~1.GGU"`), when `w1_8dot3.txt` says C: makes them, or else `"logs/diarize/attempt0/nemotron.<pid>.gguf"`, a link the core removes after the run.
+
+A row with no labels and an `error` is a finding: keep that run's `logs\diarize`. The project folders hold the other half of W1: nemo-speech runs in them, and is given only the bare names `audio.wav`, `logs/diarize/...`.
+
+Then record what nemo-speech.exe does by itself with the model's path as it is, in UTF-8, in its settings file. The core does not depend on this: the record tells whether the short name or the link is needed at all.
+
+```powershell
+$plain = "$M0\w1\project-plain\run-0"   # it holds audio.wav from the first run above
+Push-Location $plain
+foreach ($m in $names) {
+    $model = "$M0\w1\models-$m\Nemotron-3-Diarization.q8_0.gguf" -replace '\\', '/'
+    [IO.File]::WriteAllText("$plain\direct.yaml", "diar:`n  model_path: `"$model`"`n", (New-Object Text.UTF8Encoding $false))
+    cmd /c "$env:LT_NEMO_SPEECH --json diarize audio.wav --config direct.yaml --preset v3-offline --device cpu --format json -o direct.json --force 2>direct_err.txt"
+    "$m exit code $LASTEXITCODE" | Tee-Object -Append "$M0\out\w1_direct.txt"
+    Get-Content direct_err.txt -Tail 1 | Tee-Object -Append "$M0\out\w1_direct.txt"
+}
+Remove-Item direct.yaml, direct.json, direct_err.txt -ErrorAction SilentlyContinue
+Pop-Location
+```
+
+Recorded, not asserted: `plain exit code 0`. For the two others, exit code 0 means nemo-speech.exe reads a UTF-8 path in its settings file; another exit code, most likely 3 with a `missing_model` line, means it does not.
+
+**8.3. No nemo-speech.exe left behind (W2).** The speakers of a 60-minute file take about 80 s on the CPU (45× real time), long enough to close, kill and interrupt. The first run transcribes it on the GPU without speakers, a few minutes with `large-v3-turbo-q8_0`. The runs after it reuse that transcription, since the device is not part of its record, and only diarize, on the CPU.
+
+```powershell
+$long = "$M0\audio\sample60.wav"   # the sample five times over
+if (-not (Test-Path $long)) { & "$env:LT_FFMPEG_DIR\ffmpeg.exe" -v error -stream_loop 4 -i "$M0\audio\sample12.wav" -c copy $long }
+Remove-Item "$M0\out\w2" -Recurse -Force -ErrorAction SilentlyContinue
+& $LT transcribe $long -o "$M0\out\w2" --model large-v3-turbo-q8_0 --no-speakers
+```
+
+Expected: the words line, and no speakers line. Then three checks, as in section 7's 8.1 and 8.2. Run the lines one at a time, and act once a window shows `diarizing with nemo-speech: CPU`.
+
+```powershell
+Start-Process powershell "-NoExit -Command & '$LT' transcribe '$long' -o '$M0\out\w2' --model large-v3-turbo-q8_0 --device cpu"
+# once the new window shows "diarizing with nemo-speech: CPU", close it with its X button, then:
+Start-Sleep 5; "nemo-speech left: $(@(Get-Process nemo-speech -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\w2_close.txt"
+```
+
+```powershell
+Start-Process powershell "-NoExit -Command & '$LT' transcribe '$long' -o '$M0\out\w2' --model large-v3-turbo-q8_0 --device cpu"
+# once the new window shows "diarizing with nemo-speech: CPU", back in this window:
+$core = (Get-CimInstance Win32_Process -Filter "Name = 'nemo-speech.exe'").ParentProcessId
+Stop-Process -Id $core -Force; Start-Sleep 2
+"nemo-speech left: $(@(Get-Process nemo-speech -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\w2_kill.txt"
+```
+
+Then close the new window. For Ctrl+C, run the first line alone, press Ctrl+C once `diarizing with nemo-speech: CPU` shows, then run the second line.
+
+```powershell
+$global:LASTEXITCODE = -1; & $LT transcribe $long -o "$M0\out\w2" --model large-v3-turbo-q8_0 --device cpu
+"exit code $LASTEXITCODE, nemo-speech left: $(@(Get-Process nemo-speech -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\w2_ctrlc.txt"
+```
+
+Expected: `nemo-speech left: 0` in all three files, and `cancelled` then `exit code 130` for Ctrl+C. Any other number means the job object did not hold it: run `Stop-Process -Name nemo-speech`. Last, let one run finish, and keep its console lines as in step 7:
+
+```powershell
+& $LT transcribe $long -o "$M0\out\w2" --model large-v3-turbo-q8_0 --device cpu
+Get-ChildItem "$M0\out\w2\logs\diarize" -Recurse -Name | Tee-Object "$M0\out\w2_logs.txt"
+```
+
+Expected: `reusing whisper.json: ...`, then `diarizing with nemo-speech: CPU` and `<N> speakers in <t> s (<x>x real time) on CPU`, about 80 s at 45×. `w2_logs.txt` lists the finished run's `attemptN` folder, with `nemo-speech.log`, `diarize.nemo.yaml` and `diarization.nemo.json`, and no `.tmp` file. The interrupted runs' folders are gone: nothing names them, so each diarization removes them before its first attempt. On Linux the same sequence on 10 minutes of audio gave exactly this, in 14 s on the CPU.
+
+**8.4. A missing DLL (W3).** Work on a copy of nemo-speech's folder: never rename anything in `C:\m0\nemo`.
+
+```powershell
+$NCOPY = "$M0\nemo-copy"
+Remove-Item $NCOPY -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Split-Path $env:LT_NEMO_SPEECH) $NCOPY -Recurse
+Rename-Item "$NCOPY\ggml-base.dll" ggml-base.dll.off
+Remove-Item "$M0\out\w3" -Recurse -Force -ErrorAction SilentlyContinue
+$t = Get-Date
+& $LT transcribe "$M0\core\tests\fixtures\jfk.mp3" -o "$M0\out\w3" --model large-v3-turbo-q8_0 --nemo-speech "$NCOPY\nemo-speech.exe"
+"exit code $LASTEXITCODE after $([math]::Round(((Get-Date) - $t).TotalSeconds)) s" | Tee-Object "$M0\out\w3_missing_dll.txt"
+(Get-Content "$M0\out\w3\project.json" -Raw -Encoding UTF8 | ConvertFrom-Json).diarization | Format-List | Out-File -Append "$M0\out\w3_missing_dll.txt" -Width 400
+cmd /c "$LT devices --nemo-speech $NCOPY\nemo-speech.exe 2>&1" | Tee-Object -Append "$M0\out\w3_missing_dll.txt"
+Remove-Item $NCOPY -Recurse -Force
+```
+
+Expected, with no dialog box:
+- The transcription goes through, then `warning: no speakers: C:\m0\nemo-copy\nemo-speech.exe --version printed no version (exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?))`, then the words line and `exit code 0`. `jfk.srt` is written.
+- `project.json`'s `diarization` holds that reason as its `error`.
+- `devices` prints the `gpu:N` lines, then `speakers: nemo-speech cannot list its GPUs: C:\m0\nemo-copy\nemo-speech.exe cannot start: exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)`.
+
+If `Rename-Item` finds no `ggml-base.dll`, list the folder with `Get-ChildItem $NCOPY -Name`, and rename another `ggml*.dll` instead. If the speakers are found anyway, Windows found another copy of the DLL, and `where.exe ggml-base.dll` names it.
+
+**8.5. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt` and `w3_missing_dll.txt`, as well as `w3\`. `C:\m0\w1` holds the nine projects: copy it too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
+
+```powershell
+Copy-Item "$M0\w1" "$SHARE\results" -Recurse -Force
+```

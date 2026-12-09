@@ -181,8 +181,8 @@ In order of expected value for the effort:
 
 45 more stretches, picked as before where the engines disagree, so the counts describe those places, not error
 rates. This time the owner said whose words each holds, not only whose voice. NeMo's raw turns overlap; to give each
-word one speaker, this project gives an overlapped instant to the turn that started last, and "NeMo" below is the
-result.
+word one speaker, this listening gave an overlapped instant to the turn that started last, as Milestone 0's scores
+did, and "NeMo" below is the result. The project has since changed that rule (end of this section).
 
 **The recordings with person 1, both directions** (17 stretches):
 
@@ -212,6 +212,11 @@ exclusive output kept. Giving them to the voice that started last was right once
 where pyannote's exclusive output and NeMo's latest-start choice disagree; overlaps where they agree were not heard,
 so this does not show which rule is better overall. M0's "person 1 talking over the guest" described the voice
 heard, not whose words.
+
+**The rule, decided later on 2026-12-09.** A second sheet asked whose words 26 overlaps hold, drawn both where
+pyannote's exclusive output sides with the latest start and where it does not. Of the 20 that held one person's
+words, the turn already running had them in 17, the turn that started last in 2. The core now gives an overlapped
+instant to the turn already running (PLAN.md, section 3.6).
 
 **The voice check against the ear.** Of 38 verdicts with a gap of 0.1 or more, none named a voice the owner did not
 hear: 24 named the only or main voice, 13 one of two voices, and 1 a voice in the background. The smallest gap heard
