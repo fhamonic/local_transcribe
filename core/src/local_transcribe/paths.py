@@ -22,18 +22,37 @@ def models_dir() -> Path:
 def whisper_server(explicit: str | None = None) -> Path:
     """The whisper-server binary, as an absolute path: `explicit`, else LT_WHISPER_SERVER, else the one installed in the
     data folder. A path that is given and not found is an error, not a reason to run another engine."""
-    for given, source in ((explicit, "--whisper-server"), (os.environ.get("LT_WHISPER_SERVER"), "LT_WHISPER_SERVER")):
-        if given:
-            found = _file(Path(given))
-            if not found:
-                raise FileNotFoundError(f"whisper-server not found: {given} (from {source}) is not a file")
-            return found
+    found = _given("whisper-server", explicit, "LT_WHISPER_SERVER")
+    if found:
+        return found
     folder = data_dir() / "engines/whisper"
     found = _file(folder / "whisper-server")
     if not found:
         raise FileNotFoundError(f"whisper-server not found: pass --whisper-server, set LT_WHISPER_SERVER, or put the "
                                 f"build in {folder}")
     return found
+
+
+def nemo_dir() -> Path:
+    """Where nemo-speech is installed: its archive's bin/ and lib/ (on Windows, the exe and its DLLs in bin/)."""
+    return data_dir() / "engines/nemo"
+
+
+def nemo_speech(explicit: str | None = None) -> Path | None:
+    """The nemo-speech binary, as an absolute path: `explicit`, else LT_NEMO_SPEECH, else the one installed in
+    nemo_dir(); None when none is installed there, since speakers are optional. As for whisper_server(), a path that is
+    given and not found is an error."""
+    return _given("nemo-speech", explicit, "LT_NEMO_SPEECH") or _file(nemo_dir() / "bin/nemo-speech")
+
+
+def _given(name: str, explicit: str | None, variable: str) -> Path | None:
+    for given, source in ((explicit, f"--{name}"), (os.environ.get(variable), variable)):
+        if given:
+            found = _file(Path(given))
+            if not found:
+                raise FileNotFoundError(f"{name} not found: {given} (from {source}) is not a file")
+            return found
+    return None
 
 
 def _file(path: Path) -> Path | None:

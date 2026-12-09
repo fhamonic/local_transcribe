@@ -1,7 +1,8 @@
-"""The parts of step reuse that the pipeline tests cannot reach on Windows: the engine key, the subtitles' record and
-the removal of earlier logs."""
+"""Step reuse below the pipeline: the engine and step keys, and the parts the pipeline tests cannot reach on Windows,
+the subtitles' record and the removal of earlier logs."""
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,67 @@ def test_the_engine_key_holds_the_binary_and_the_whisper_and_ggml_libraries_besi
                                                                 "sha256": models.sha256(binary)}
     assert key["libraries"] == [{"file": name, "bytes": (tmp_path / name).stat().st_size,
                                  "sha256": models.sha256(tmp_path / name)} for name in libraries]
+
+
+def write_files(folder: Path, names: list[str]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_bytes(name.encode())
+
+
+def library_entry(path: Path) -> dict:
+    return {"file": path.name, "bytes": path.stat().st_size, "sha256": models.sha256(path)}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux archive's links")
+def test_the_nemo_engine_key_holds_the_binary_and_every_library_in_its_lib_folder(tmp_path):
+    """As NeMo-Speech.cpp's Linux archive lays it out: bin/nemo-speech, and lib/ with real files and links to them."""
+    root = tmp_path / "nemo-speech-0.3.1-linux-x86_64-vulkan"
+    write_files(root / "bin", ["nemo-speech"])
+    write_files(root / "lib", ["libggml-base.so.0.25.1", "libllama.so.0.5.0", "libnemo_speech_asr.so", "libgomp.so.1",
+                               "libatomic.so.1"])
+    write_files(root / "share/doc", ["README.md"])
+    (root / "lib/cmake").mkdir()
+    for link, target in (("libggml-base.so.0", "libggml-base.so.0.25.1"), ("libggml-base.so", "libggml-base.so.0")):
+        (root / "lib" / link).symlink_to(target)
+    # Reached through a link, as an install script may leave it: the libraries are found from the real file
+    (tmp_path / "nemo-speech").symlink_to(root / "bin/nemo-speech")
+    key = steps.nemo_engine(tmp_path / "nemo-speech")
+    assert {k: key[k] for k in ("bytes", "sha256")} == {k: library_entry(root / "bin/nemo-speech")[k]
+                                                         for k in ("bytes", "sha256")}
+    assert key["libraries"] == [library_entry(root / "lib" / name) for name in (
+        "libatomic.so.1", "libggml-base.so.0.25.1", "libgomp.so.1", "libllama.so.0.5.0", "libnemo_speech_asr.so")]
+
+
+def test_the_nemo_engine_key_on_windows_holds_the_dlls_beside_the_exe(tmp_path):
+    write_files(tmp_path / "bin", ["nemo-speech.exe", "ggml.dll", "llama.dll", "nemo_speech_asr.dll", "msvcp140.dll",
+                                   "LICENSE.txt"])
+    key = steps.nemo_engine(tmp_path / "bin/nemo-speech.exe")
+    assert key["file"] == "nemo-speech.exe"
+    assert [entry["file"] for entry in key["libraries"]] == ["ggml.dll", "llama.dll", "msvcp140.dll",
+                                                            "nemo_speech_asr.dll"]
+
+
+def test_the_diarize_key_changes_with_the_audio_engine_model_and_preset_only(tmp_path, monkeypatch):
+    write_files(tmp_path / "bin", ["nemo-speech", "libnemo_speech_asr.so"])
+    engine = steps.nemo_engine(tmp_path / "bin/nemo-speech")
+    key = steps.diarize("ab" * 32, engine, "nemotron-3-diarization-q8_0", "v3-offline")
+    assert key == {"input": {"pcm_sha256": "ab" * 32}, "engine": engine,
+                   "model": {"name": "nemotron-3-diarization-q8_0",
+                             "sha256": models.manifest()["nemotron-3-diarization-q8_0"]["sha256"]},
+                   "parameters": {"preset": "v3-offline"}}
+    # What the record holds beyond the key, the device included, is not compared
+    record = {**key, "device": {"attempt": "CPU", "flags": ["--device", "cpu"]}, "labels": 2}
+    assert steps.same(record, steps.diarize("ab" * 32, engine, "nemotron-3-diarization-q8_0", "v3-offline"))
+    assert not steps.same(record, steps.diarize("cd" * 32, engine, "nemotron-3-diarization-q8_0", "v3-offline"))
+    assert not steps.same(record, steps.diarize("ab" * 32, engine, "nemotron-3-diarization-q8_0", "v3-streaming"))
+    (tmp_path / "bin/libnemo_speech_asr.so").write_bytes(b"an update")
+    assert not steps.same(record, steps.diarize("ab" * 32, steps.nemo_engine(tmp_path / "bin/nemo-speech"),
+                                                "nemotron-3-diarization-q8_0", "v3-offline"))
+    manifest = models.manifest()
+    manifest["nemotron-3-diarization-q8_0"]["sha256"] = "0" * 64
+    monkeypatch.setattr(models, "manifest", lambda: manifest)
+    assert not steps.same(record, steps.diarize("ab" * 32, engine, "nemotron-3-diarization-q8_0", "v3-offline"))
 
 
 TEXT = "1\n00:00:00,000 --> 00:00:01,500\nÉté, 日本\n\n2\n00:00:01,500 --> 00:00:02,000\nfin\n"
@@ -130,3 +192,17 @@ def test_a_log_that_cannot_be_removed_is_left_in_its_folder(tmp_path, monkeypatc
     monkeypatch.setattr(Path, "unlink", held_open)
     pipeline._clear_logs(logs, [])
     assert held.is_file() and [p.name for p in logs.iterdir()] == ["attempt0"]
+
+
+def test_clearing_a_steps_logs_removes_what_its_attempt_folders_can_hold_and_nothing_else(tmp_path):
+    logs = tmp_path / "logs/diarize"
+    # A killed core can leave the output's .tmp and, on Windows, the model's link
+    write_files(logs / "attempt0", ["nemo-speech.log", "diarize.nemo.yaml", "diarization.nemo.json",
+                                    "diarization.nemo.json.tmp", "nemotron.4242.gguf"])
+    write_files(logs / "attempt1", ["nemo-speech.log", "notes.txt"])
+    write_files(tmp_path / "logs/attempt0", ["whisper-server.log"])
+    pipeline._clear_logs(logs, [])
+    assert [p.name for p in logs.iterdir()] == ["attempt1"] and [p.name for p in (logs / "attempt1").iterdir()] == [
+        "notes.txt"]
+    # Another step's attempt folders are not this step's to clear
+    assert (tmp_path / "logs/attempt0/whisper-server.log").is_file()

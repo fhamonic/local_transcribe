@@ -38,8 +38,9 @@ def test_parse_devices():
 
 
 def test_clean_env_drops_device_and_library_overrides(monkeypatch):
+    # GGML_DISABLE_VULKAN: nemo-speech's ggml would run on the CPU, as if no GPU were there
     dropped = ("LD_LIBRARY_PATH", "GGML_VK_VISIBLE_DEVICES", "GGML_BACKEND_PATH", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES",
-               "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_INSTANCE_LAYERS")
+               "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_INSTANCE_LAYERS", "GGML_DISABLE_VULKAN")
     for var in dropped:
         monkeypatch.setenv(var, "leftover")
     monkeypatch.setenv("HOME_TEST_KEEP", "1")
@@ -175,6 +176,20 @@ def test_gpu_n_takes_every_attempt_on_the_nth_gpu_that_devices_lists(monkeypatch
     assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1", lister=lister)] == [AMD_ON, AMD_OFF]
     with pytest.raises(supervisor.EngineError, match="no GPU number 4: 4 found"):
         supervisor.ladder(Path("x"), "gpu:4", lister=lister)
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_a_device_whose_driver_is_unknown_is_treated_as_on_amds_driver(monkeypatch, windows):
+    """nemo.list_devices builds devices from doctor's JSON, which drops the driver's name, when its lines cannot be
+    trusted: such a GPU may be on AMD's packaged driver, which aborts with cooperative matrices on outside Windows."""
+    unknown = vulkan.Device(0, "Radeon RX 7900 GRE", vulkan.UNKNOWN_DRIVER, False, "unknown")
+    assert unknown.coopmat_off_attempt and not unknown.amd_packaged_driver
+    assert not vulkan.Device(0, "Radeon RX 7900 GRE", vulkan.UNKNOWN_DRIVER, False, "none").coopmat_off_attempt
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", windows)
+    assert [a.env for a in supervisor.device_attempts(unknown)] == (
+        [{}, {"GGML_VK_DISABLE_COOPMAT": "1"}] if windows else [{"GGML_VK_DISABLE_COOPMAT": "1"}])
+    off = supervisor.device_attempts(unknown)[-1]
+    assert off.description == "Radeon RX 7900 GRE (unknown), cooperative matrices off"
 
 
 @pytest.mark.parametrize("device", ["gpu0", "cuda", "GPU:0", "gpu:", "gpu:x", "gpu:-1", ""])

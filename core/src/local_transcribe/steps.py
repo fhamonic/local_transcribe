@@ -47,6 +47,21 @@ def engine(binary: Path) -> dict:
     return {**_file(binary), "libraries": [_file(p) for p in libraries]}
 
 
+# Every shared library, not only ggml's: nemo-speech's code is also in libllama*, libnemo_speech_* and the OpenMP
+# runtime it ships
+_SHARED = re.compile(r".+\.(dll|dylib|so(\.\d+)*)", re.IGNORECASE)
+
+
+def nemo_engine(binary: Path) -> dict:
+    """nemo-speech's engine key: the binary, and every shared library beside the file it is (Windows) and in ../lib
+    from it (Linux, as its RPATH $ORIGIN/../lib finds them). A link to a library is not counted: the file it names
+    is."""
+    real = binary.resolve()
+    libraries = [p for folder in (real.parent, real.parent.parent / "lib") if folder.is_dir()
+                 for p in sorted(folder.iterdir()) if _SHARED.fullmatch(p.name) and not p.is_symlink() and p.is_file()]
+    return {**_file(binary), "libraries": [_file(p) for p in libraries]}
+
+
 def transcribe(pcm_sha256: str, engine: dict, model: str, vad_model: str, language: str) -> dict:
     """The transcription's key. `model` is a manifest name, never "auto": with "auto" the device decides it.
     `language` is the one asked, "auto" included."""
@@ -56,3 +71,12 @@ def transcribe(pcm_sha256: str, engine: dict, model: str, vad_model: str, langua
             "model": {"name": model, "sha256": manifest[model]["sha256"], "dtw": manifest[model]["dtw"],
                       "vad": {"name": vad_model, "sha256": manifest[vad_model]["sha256"]}},
             "parameters": {"language": language, "request": whisper.TRANSCRIBE}}
+
+
+def diarize(pcm_sha256: str, engine: dict, model: str, preset: str) -> dict:
+    """The diarization's key: `engine` from nemo_engine(), `model` a manifest name. Not the device: results differ
+    little from one device to another, and one is not redone because another device happens to work this time."""
+    return {"input": {"pcm_sha256": pcm_sha256},
+            "engine": engine,
+            "model": {"name": model, "sha256": models.manifest()[model]["sha256"]},
+            "parameters": {"preset": preset}}

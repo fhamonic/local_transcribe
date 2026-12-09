@@ -29,5 +29,15 @@
     "bytes": 885098,
     "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
     "licence": "MIT (Silero VAD, ggml conversion by whisper.cpp)"
+  },
+  "nemotron-3-diarization-q8_0": {
+    "file": "Nemotron-3-Diarization.q8_0.gguf",
+    "url": "https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/f667ed73aee57d40cc39428eb768b4fd87a0a29e/Nemotron-3-Diarization.q8_0.gguf",
+    "bytes": 107012128,
+    "sha256": "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1",
+    "licence": "OpenMDW-1.1 (NVIDIA Nemotron 3 Diarization)",
+    "licence_url": "https://openmdw.ai/license/1-1/",
+    "licence_file": "licences/OpenMDW-1.1.txt",
+    "attribution": "Nemotron 3 Diarization by NVIDIA, under the OpenMDW License 1.1; q8_0 GGUF conversion published in the same repository"
   }
 }

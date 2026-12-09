@@ -1,9 +1,12 @@
+import fnmatch
 import hashlib
 import multiprocessing
 import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -255,9 +258,37 @@ def test_a_second_process_waits_for_the_first_ones_download(server, tmp_path):
                 p.kill()
 
 
+WHISPER = {"large-v3", "large-v3-turbo", "large-v3-turbo-q8_0"}
+
+
 def test_the_manifest_lists_each_model_with_its_checksum():
     m = models.manifest()
-    assert {"large-v3", "large-v3-turbo", "large-v3-turbo-q8_0", "silero-v6.2.0"} <= set(m)
+    assert WHISPER | {"silero-v6.2.0", "nemotron-3-diarization-q8_0"} <= set(m)
     for name, entry in m.items():
         assert len(entry["sha256"]) == 64 and entry["bytes"] > 0 and entry["url"].startswith("https://")
-        assert name == "silero-v6.2.0" or entry["dtw"].startswith("large.v3")
+        assert entry["licence"]
+        # pipeline.whisper_models() takes every entry with DTW heads for a Whisper model
+        assert ("dtw" in entry) == (name in WHISPER)
+    assert all(m[name]["dtw"].startswith("large.v3") for name in WHISPER)
+
+
+def test_the_diarization_model_is_pinned_to_a_revision_and_credited():
+    entry = models.manifest()["nemotron-3-diarization-q8_0"]
+    # The repository's main has moved on since: only this revision has the hash above
+    assert re.search(r"/resolve/[0-9a-f]{40}/", entry["url"]) and entry["url"].endswith("/" + entry["file"])
+    assert entry["licence_url"].startswith("https://") and "NVIDIA" in entry["attribution"]
+
+
+def test_every_licence_file_named_ships_with_the_package():
+    try:
+        import tomllib
+    except ImportError:  # Python 3.10
+        tomllib = pytest.importorskip("tomli")
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    shipped = pyproject["tool"]["setuptools"]["package-data"]["local_transcribe"]
+    named = [entry["licence_file"] for entry in models.manifest().values() if "licence_file" in entry]
+    assert named
+    for name in named:
+        assert resources.files("local_transcribe").joinpath(name).is_file()
+        # The tests run from the source tree: only package-data puts the file in a wheel
+        assert any(fnmatch.fnmatch(name, pattern) for pattern in shipped)

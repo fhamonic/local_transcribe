@@ -9,7 +9,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import paths, pipeline, proc, supervisor, vulkan, whisper
+from local_transcribe import diarize, nemo, paths, pipeline, proc, supervisor, vulkan, whisper
+from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices")
 
@@ -52,15 +53,23 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--model", default="auto", choices=["auto", *pipeline.whisper_models()])
     t.add_argument("--device", default="auto", type=device,
                    help="auto, cpu, or gpu:N as `local-transcribe devices` lists them")
+    # Not default=True: the action then adds "(default: True)" to the help, on Python 3.10 at least
+    t.add_argument("--speakers", action=argparse.BooleanOptionalAction,
+                   help="find who speaks when, with nemo-speech (default: on)")
+    t.set_defaults(speakers=True)
     t.add_argument("--whisper-server", help="path of the whisper-server binary")
+    t.add_argument("--nemo-speech", help="path of the nemo-speech binary, which finds the speakers")
     t.add_argument("--models-dir", type=Path, help="where models are kept (default: the app's data folder)")
-    t.add_argument("--redo", action="store_true", help="extract and transcribe again, even when the project folder "
-                                                       "holds a result of the same audio, engine, model and settings "
-                                                       "(on the CPU with --model auto, also one of the GPU model, then "
-                                                       "replaced by the CPU model's); needed after replacing the video "
-                                                       "with another file of the same name, size and modification time")
-    d = sub.add_parser("devices", help="the GPUs whisper-server can use, in the order --device gpu:N counts them")
+    t.add_argument("--redo", action="store_true", help="extract, transcribe and find the speakers again, even when "
+                                                       "the project folder holds a result of the same audio, engine, "
+                                                       "model and settings (on the CPU with --model auto, also one of "
+                                                       "the GPU model, then replaced by the CPU model's); needed after "
+                                                       "replacing the video with another file of the same name, size "
+                                                       "and modification time")
+    d = sub.add_parser("devices", help="the GPUs whisper-server can use, in the order --device gpu:N counts them, and "
+                                       "where speakers are found for each")
     d.add_argument("--whisper-server", help="path of the whisper-server binary")
+    d.add_argument("--nemo-speech", help="path of the nemo-speech binary")
     return p
 
 
@@ -126,20 +135,53 @@ def main(argv=None) -> int:
                 pass
 
 
+def _coopmat(attempts: list[supervisor.Attempt]) -> str:
+    return (", tried with cooperative matrices on, then off if that fails" if len(attempts) > 1
+            else ", cooperative matrices off" if "GGML_VK_DISABLE_COOPMAT" in attempts[0].env else "")
+
+
+def speaker_devices(binary: Path | None, whisper_gpus: list[vulkan.Device], console: Console) -> None:
+    """Where speakers are found: for each of whisper-server's gpu:N, the same GPU as nemo-speech lists it, or the CPU;
+    then the GPUs only nemo-speech lists, which it uses by default when they are discrete."""
+    if binary is None:
+        print(f"speakers: {diarize.not_installed()}")
+        return
+    try:
+        listed = vulkan.candidates(binary, console.report, lister=nemo.lister(
+            lambda message: console.report(f"warning: {message}")))
+    except EngineError as e:  # speakers are optional: the transcription's GPUs above still hold
+        print(f"speakers: nemo-speech cannot list its GPUs: {e}")
+        return
+    for n in range(len(whisper_gpus)):
+        attempts = supervisor.same_gpu(n, whisper_gpus, listed)
+        where = (f"the same GPU, nemo-speech's vulkan:{attempts[0].device.index}{_coopmat(attempts)}" if attempts
+                 else "on the CPU: nemo-speech does not list it")
+        print(f"speakers with gpu:{n}: {where}")
+    known = set(supervisor.gpu_keys(whisper_gpus))
+    for d, key in zip(listed, supervisor.gpu_keys(listed)):
+        if key not in known:
+            use = "integrated: not used" if d.integrated else "discrete: used by default"
+            print(f"speakers only: {d.name} ({d.driver}), nemo-speech's vulkan:{d.index}, {use}"
+                  f"{_coopmat(supervisor.device_attempts(d))}")
+    if all(d.integrated for d in listed):
+        print("no discrete GPU for nemo-speech: by default speakers are found on the CPU")
+
+
 def run(args, console: Console) -> int:
     server = paths.whisper_server(args.whisper_server)
+    # Before anything is written or listed: a path given and not found is an error, not a run without speakers
+    nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", True) else None
     if args.command == "devices":
         gpus = supervisor.gpu_attempts(server, console.report, lister=vulkan.list_devices)
         for n, attempts in enumerate(gpus):
             d = attempts[0].device
             kind = f"integrated: used only with --device gpu:{n}" if d.integrated else "discrete"
-            coopmat = (", tried with cooperative matrices on, then off if that fails" if len(attempts) > 1
-                       else ", cooperative matrices off" if "GGML_VK_DISABLE_COOPMAT" in attempts[0].env else "")
-            print(f"gpu:{n}  {d.name} ({d.driver}), {kind}{coopmat}")
+            print(f"gpu:{n}  {d.name} ({d.driver}), {kind}{_coopmat(attempts)}")
         if not any(not attempts[0].device.integrated for attempts in gpus):
             print("no discrete GPU: by default transcription runs on the CPU")
+        speaker_devices(nemo_bin, [attempts[0].device for attempts in gpus], console)
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
                               args.language, args.device, report=console.report, progress=console.progress,
-                              redo=args.redo)
+                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers)
     return 0

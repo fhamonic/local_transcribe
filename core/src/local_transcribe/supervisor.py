@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import wave
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from local_transcribe.proc import EngineError
 
 HEALTH_TIMEOUT_S = 300  # loading large-v3 from a slow disk
 PORT_TRIES = 3
+ITS_LOG = "; its log: "  # in a recorded failure, before the path of the attempt's log, which is kept while it is named
 
 
 @dataclass
@@ -57,17 +59,9 @@ class Server:
         return self.process.poll() is None
 
     def stop(self) -> None:
-        # On SIGTERM whisper-server first finishes the request in flight, tens of seconds, for a result nobody reads
-        try:
-            self.process.terminate()
-            self.process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            pass
-        finally:
-            # Also reached when a second Ctrl+C lands in the wait: a hung server must not keep the GPU
-            if self.process.poll() is None:
-                self.process.kill()
-                self.process.wait()
+        # Not a longer wait: on SIGTERM whisper-server first finishes the request in flight, tens of seconds, for a
+        # result nobody reads
+        proc.stop(self.process)
 
 
 # Outside Windows, AMD's packaged driver aborted with cooperative matrices on in every run since Milestone 0: trying
@@ -92,12 +86,12 @@ def gpu_attempts(binary: Path, report=None, *, lister) -> list[list[Attempt]]:
     return [device_attempts(d) for d in vulkan.candidates(binary, report, lister=lister)]
 
 
-def ladder(binary: Path, device: str = "auto", report=None, *, lister) -> list[Attempt]:
+def ladder(binary: Path, device: str = "auto", report=None, *, lister, cpu_env: dict | None = None) -> list[Attempt]:
     """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the attempts of the
-    N-th GPU of gpu_attempts(), and nothing else)."""
+    N-th GPU of gpu_attempts(), and nothing else). `cpu_env` is what the CPU attempt sets (nemo.cpu_env())."""
     if not re.fullmatch(r"auto|cpu|gpu:\d+", device):
         raise EngineError(f"unknown device {device!r}: use auto, cpu or gpu:N")
-    cpu = Attempt("CPU")
+    cpu = Attempt("CPU", dict(cpu_env or {}))
     if device == "cpu":
         return [cpu]
     gpus = gpu_attempts(binary, report, lister=lister)
@@ -109,6 +103,25 @@ def ladder(binary: Path, device: str = "auto", report=None, *, lister) -> list[A
     # A small integrated GPU is slower than the CPU (Milestone 0: 2.5x against 3.8x real time), and larger ones are
     # unmeasured: by default only discrete GPUs are tried
     return [a for attempts in gpus if not attempts[0].device.integrated for a in attempts] + [cpu]
+
+
+def gpu_keys(devices: list[vulkan.Device]) -> list[tuple[str, str, int]]:
+    """(name, driver, nth) of each device of a vulkan.candidates() list, nth counting the devices of that name and
+    driver before it: what tells one GPU from another across engines, whose own numbers differ."""
+    nth, keys = Counter(), []
+    for d in devices:
+        keys.append((d.name, d.driver, nth[d.name, d.driver]))
+        nth[d.name, d.driver] += 1
+    return keys
+
+
+def same_gpu(n: int, listed: list[vulkan.Device], other: list[vulkan.Device]) -> list[Attempt] | None:
+    """The attempts on the GPU that is `listed[n]`, as the engine that listed `other` reaches it: whisper-server's
+    `gpu:N` for nemo-speech, both lists from vulkan.candidates(). None when `other` does not list that GPU."""
+    if n >= len(listed):
+        raise EngineError(f"no GPU number {n}: {len(listed)} found")
+    key, keys = gpu_keys(listed)[n], gpu_keys(other)
+    return device_attempts(other[keys.index(key)]) if key in keys else None
 
 
 def free_port() -> int:

@@ -1,4 +1,5 @@
-"""A video in, a project folder out: audio, raw Whisper result, transcript and subtitles (PLAN.md 5.5, milestone 1)."""
+"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript and subtitles (PLAN.md 5.5,
+milestones 1 and 2)."""
 import contextlib
 import errno
 import hashlib
@@ -15,8 +16,8 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import (__version__, media, models, paths, proc, srt, steps, supervisor, transcript, vulkan,
-                              whisper)
+from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, srt, steps, supervisor,
+                              transcript, vulkan, whisper)
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -46,8 +47,8 @@ def write_json(path: Path, data) -> None:
 
 
 def outputs(source: Path, folder: Path) -> list[Path]:
-    return [folder / name for name in ("audio.wav", "whisper.json", "transcript.json", "project.json",
-                                       f"{source.stem}.srt")]
+    return [folder / name for name in ("audio.wav", "whisper.json", "diarization.json", "transcript.json",
+                                       "project.json", f"{source.stem}.srt")]
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -137,33 +138,40 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
+# What an attempt folder can hold: whisper-server's log, or nemo-speech's log, settings file and output, the .tmp a
+# run that ended early leaves, and on Windows the model's link that a killed core could not remove
+_ATTEMPT_FILES = ("whisper-server.log", nemo.LOG, nemo.CONFIG, nemo.OUTPUT, nemo.OUTPUT + ".tmp")
+
+
 def _remove_log(folder: Path) -> None:
     # A log a viewer holds open on Windows cannot be removed: it stays, and attempt folders are numbered around it
-    with contextlib.suppress(OSError):
-        (folder / "whisper-server.log").unlink(missing_ok=True)
+    for path in [*(folder / name for name in _ATTEMPT_FILES), *folder.glob("nemotron.*.gguf")]:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         folder.rmdir()
 
 
 def _clear_logs(logs: Path, keep: list[Path]) -> None:
     # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up. `keep`,
-    # the logs whisper.json and project.json name, stays until project.json names a new result
+    # the logs the step's output file and project.json name, stays until project.json names a new result. `logs` is
+    # one step's: whisper's logs/attempt*, or the speakers' logs/diarize/attempt*
     for folder in logs.glob("attempt*"):
         if folder not in keep:
             _remove_log(folder)
 
 
-_ITS_LOG = "; its log: "  # ends a failure during a request, before the log's path
+_ITS_LOG = supervisor.ITS_LOG  # ends a failure that has a log, before the log's path
 
 
-def _result_logs(device, logs: Path) -> list[Path]:
-    """The attempt folders of `logs` that hold the logs a result's device record names, and are there: the result's
-    own, and those of the attempts that failed during a request before it."""
+def _result_logs(device, logs: Path, folder: Path) -> list[Path]:
+    """The attempt folders of `logs` that hold the logs a device record names, and are there: a result's own, and
+    those of the attempts that failed with a log before it. Paths in a record are relative to the project `folder`."""
     if not isinstance(device, dict):
         return []
     failures = device.get("failures") if isinstance(device.get("failures"), list) else []
     named = [device.get("log"), *(f.rpartition(_ITS_LOG)[2] for f in failures if isinstance(f, str) and _ITS_LOG in f)]
-    folders = [(logs.parent / log).parent for log in named if isinstance(log, str)]
+    folders = [(folder / log).parent for log in named if isinstance(log, str)]
     return [f for f in folders if f.parent == logs and f.name.startswith("attempt") and f.is_dir()]
 
 
@@ -342,6 +350,50 @@ def _stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | N
     return result, record
 
 
+def _listed_once(lister):
+    """`lister(binary, env)` asking the engine once per driver environment: `--device gpu:N` needs whisper-server's
+    GPUs again to find the same GPU for nemo-speech, after its ladder has listed them."""
+    listings = {}
+
+    def listing(binary: Path, env: dict | None) -> list[vulkan.Device]:
+        key = (str(binary), json.dumps(env, sort_keys=True))
+        if key not in listings:
+            try:
+                listings[key] = lister(binary, env)
+            except vulkan.ListingFailed as e:
+                listings[key] = e
+        if isinstance(listings[key], vulkan.ListingFailed):
+            raise listings[key]
+        return listings[key]
+    return listing
+
+
+def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, redo: bool, earlier_block, fetch,
+              report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path]]:
+    """The speakers step: (project.json's `diarization` block, the step's record or None when it failed, whether this
+    run made the result, the log folders to remove once project.json names it). An engine that is missing or fails
+    leaves the run without speakers and with a warning; diarization.json is written when the run made a result."""
+    if binary is None:
+        reason = diarize.not_installed()
+        warn(f"no speakers: {reason}")
+        return {"failures": [], "error": reason}, None, False, []
+    path, logs = folder / "diarization.json", folder / "logs/diarize"
+    earlier = _read_json(path)
+    # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
+    keep = (_result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
+            + _result_logs(earlier_block, logs, folder))
+    step = diarize.Diarization(binary, folder, pcm_sha256, device, None if redo else earlier, fetch, report, warn,
+                               clear_logs=lambda: _clear_logs(logs, keep), whisper_gpus=whisper_gpus)
+    try:
+        data, record, made = step.run()
+    except EngineError as e:
+        warn(f"no speakers: {e}")
+        return {"failures": step.failures, "error": str(e)}, None, False, []
+    if made:
+        write_json(path, data)
+    return diarize.summary(record, reused=not made), record, made, keep
+
+
 def _recorded(exports, path: Path):
     """`path`'s entry in project.json's `exports`. A source typed in another case on a disk that ignores case names
     the subtitles in that case too: the entry of the same file then counts."""
@@ -374,11 +426,13 @@ def _export(path: Path, text: str, exports, warn, pending) -> str | list:
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
                      language: str = "auto", device: str = "auto", report=print, progress=None,
-                     redo: bool = False) -> Path:
-    """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default); returns the path of
-    the subtitles. `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and
-    of the transcription. Everything that can be refused is checked before anything is written. The audio and the
-    transcription already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`."""
+                     redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True) -> Path:
+    """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default), and with `speakers`
+    finds who speaks when with nemo-speech `nemo_bin` (None: not installed); returns the path of the subtitles.
+    `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
+    transcription. Everything that can be refused is checked before anything is written. The audio, the transcription
+    and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
+    the speakers cannot be found, the run ends normally without them, with a warning."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in whisper_models():
@@ -396,10 +450,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    attempts = supervisor.ladder(server_bin, device, report, lister=vulkan.list_devices)
+    whisper_lister = _listed_once(vulkan.list_devices)
+    attempts = supervisor.ladder(server_bin, device, report, lister=whisper_lister)
 
     folder.mkdir(parents=True, exist_ok=True)
-    wav, json_path, transcript_path, project_path, subtitles = outputs(source, folder)
+    wav, json_path, _, transcript_path, project_path, subtitles = outputs(source, folder)
     # A folder given with -o may hold another source's project: its id and records are not this one's
     before = _read_json(project_path)
     if not _is_project_of(before, source):
@@ -450,7 +505,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         stored=lambda expected: None if redo else _stored_transcription(earlier_result, expected),
         # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
         # without a record (Milestone 1, or whisper.json deleted), only project.json names one
-        keep=_result_logs(earlier_record.get("device"), logs) + _result_logs(earlier.get("engine"), logs),
+        keep=(_result_logs(earlier_record.get("device"), logs, folder)
+              + _result_logs(earlier.get("engine"), logs, folder)),
         progress=progress)
     result, record, made = engine.run(wav, language, warn)
     if made:
@@ -478,6 +534,15 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         warn(f"Whisper hears {heard} ({result.get('detected_language_probability', 0):.2f}) in the audio it "
              f"transcribed in {FULL_NAMES[language]}; if the subtitles are in the wrong language, run again with "
              "--language fr or --language en")
+    diarization, diarize_record, diarized, diarize_keep = None, None, False, []
+    if speakers:
+        diarization, diarize_record, diarized, diarize_keep = _speakers(
+            nemo_bin, folder, pcm, device, redo, earlier.get("diarization"), fetch, report, warn,
+            whisper_gpus=lambda: vulkan.candidates(server_bin, lister=whisper_lister))
+        if diarized:
+            seconds["diarization"] = diarize_record["seconds"]
+        elif diarize_record is not None:
+            reused.append("diarize")
     words = transcript.whisper_words(result)
     sentences = transcript.sentences(words)
     write_json(transcript_path, {
@@ -495,15 +560,18 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "language_clear": record.get("language_clear"),
         "model": record["model"]["name"],
         "engine": record["device"],
+        "diarization": diarization,
         "warnings": warnings,
         "reused": reused,
         "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
         "exports": exports,
-        "steps": {"audio": audio, "transcribe": record},
+        # A diarization.json that failed this run's key, of other audio say, is never described as this run's
+        "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {})},
     })
+    # Only now: until project.json names the new results, it names these logs
+    for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
+        _remove_log(log)
     if made:
-        for log in engine.keep:  # only now: until project.json names this result, it names these logs
-            _remove_log(log)
         took = record["seconds"]
         report(f"{len(words)} words, {len(sentences)} sentences in {took:.0f} s "
                f"({info.duration_s / max(took, 1e-9):.1f}x real time); subtitles: {subtitles}")

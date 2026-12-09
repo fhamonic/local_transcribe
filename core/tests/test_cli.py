@@ -12,8 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
+import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import cli, pipeline, proc, supervisor
+from local_transcribe import cli, diarize, nemo, pipeline, proc, supervisor
 from test_pipeline import run  # noqa: F401  the fixture
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -21,15 +22,19 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture
 def stub(monkeypatch, tmp_path):
-    """cli.main with transcribe_video replaced by `stub.body(progress)`; records its arguments."""
+    """cli.main with transcribe_video replaced by `stub.body(progress)`; records its arguments. nemo-speech is not
+    installed."""
     server = tmp_path / "whisper-server"
     server.touch()
     monkeypatch.setenv("LT_WHISPER_SERVER", str(server))
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("LT_NEMO_SPEECH", raising=False)
     s = SimpleNamespace(calls=[], body=lambda progress: None)
 
-    def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, redo):
+    def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, redo,
+                         nemo_bin, speakers):
         s.calls.append(SimpleNamespace(source=source, out=out, model=model, language=language, device=device,
-                                       redo=redo))
+                                       redo=redo, nemo_bin=nemo_bin, speakers=speakers))
         s.body(progress)
         return Path("x.srt")
     monkeypatch.setattr(pipeline, "transcribe_video", transcribe_video)
@@ -67,8 +72,32 @@ def test_redo_is_off_unless_asked_and_its_help_says_what_it_replaces_on_the_cpu(
     monkeypatch.setenv("COLUMNS", "1000")  # argparse wraps the help at the terminal's width, across the phrase
     with pytest.raises(SystemExit):
         cli.main(["transcribe", "--help"])
-    assert ("(on the CPU with --model auto, also one of the GPU model, then replaced by the CPU model's)"
-            in capsys.readouterr().out)
+    help_text = capsys.readouterr().out
+    assert "extract, transcribe and find the speakers again" in help_text
+    assert "(on the CPU with --model auto, also one of the GPU model, then replaced by the CPU model's)" in help_text
+
+
+def test_speakers_are_on_unless_turned_off_and_nemo_speech_is_found_before_anything_runs(stub, tmp_path, monkeypatch,
+                                                                                         capsys):
+    cli.main(["transcribe", "talk.mp3"])
+    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (True, None)  # not installed: the run warns
+    nemo = tmp_path / "nemo-speech"
+    nemo.touch()
+    cli.main(["transcribe", "talk.mp3", "--nemo-speech", str(nemo)])
+    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (True, nemo)
+    monkeypatch.setenv("LT_NEMO_SPEECH", str(nemo))
+    cli.main(["transcribe", "talk.mp3"])
+    assert stub.calls[-1].nemo_bin == nemo
+    capsys.readouterr()
+    # A path given and not found ends the run before it starts
+    assert cli.main(["transcribe", "talk.mp3", "--nemo-speech", str(tmp_path / "nowhere")]) == 1
+    assert len(stub.calls) == 3
+    assert capsys.readouterr().err == (f"error: nemo-speech not found: {tmp_path / 'nowhere'} (from --nemo-speech) is "
+                                       "not a file\n")
+    # Without speakers it is not looked for
+    monkeypatch.setenv("LT_NEMO_SPEECH", str(tmp_path / "nowhere"))
+    assert cli.main(["transcribe", "talk.mp3", "--no-speakers"]) == 0
+    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (False, None)
 
 
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied", "/media/dvd/talk.mp3.transcript"),
@@ -158,13 +187,23 @@ def test_a_signal_ignored_by_the_caller_stays_ignored(stub):
         signal.signal(signal.SIGHUP, saved)
 
 
-def test_devices_lists_every_gpu_as_gpu_n_counts_them(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def engines(tmp_path, monkeypatch):
+    """The fake whisper-server and the fake nemo-speech, with nothing else installed and one driver environment."""
     if sys.platform == "win32":
-        pytest.skip("the fake server is started through its shebang")
-    server = fake_whisper_server.executable(tmp_path)
+        pytest.skip("the fake engines are started through their shebang")
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
+    for var in ("LT_NEMO_SPEECH", "FAKE_NEMO_GPUS", "FAKE_NEMO_FAULTS", "FAKE_NEMO_DRIVER_GPUS", "FAKE_NEMO_RECORD",
+                "FAKE_WHISPER_DRIVER_GPUS"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("local_transcribe.vulkan.other_driver_envs", lambda: [])
+    return fake_whisper_server.executable(tmp_path / "whisper"), fake_nemo_speech.executable(tmp_path / "nemo/bin")
+
+
+def test_devices_lists_every_gpu_as_gpu_n_counts_them(engines, monkeypatch, capsys):
+    server, _ = engines
     monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake iGPU,radv,integrated;Fake GPU B,AMD proprietary driver,coopmat;"
                                             "Fake GPU C,AMD proprietary driver")
-    monkeypatch.setattr("local_transcribe.vulkan.other_driver_envs", lambda: [])
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
     assert cli.main(["devices", "--whisper-server", str(server)]) == 0
     # Without matrix cores, AMD's driver never builds the shaders that crash it on Linux
@@ -172,23 +211,80 @@ def test_devices_lists_every_gpu_as_gpu_n_counts_them(tmp_path, monkeypatch, cap
         "gpu:0  Fake GPU B (AMD proprietary driver), discrete, tried with cooperative matrices on, then off if that "
         "fails",
         "gpu:1  Fake GPU C (AMD proprietary driver), discrete",
-        "gpu:2  Fake iGPU (radv), integrated: used only with --device gpu:2"]
+        "gpu:2  Fake iGPU (radv), integrated: used only with --device gpu:2",
+        f"speakers: {diarize.not_installed()}"]
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
     cli.main(["devices", "--whisper-server", str(server)])
     assert capsys.readouterr().out.splitlines()[0] == (
         "gpu:0  Fake GPU B (AMD proprietary driver), discrete, cooperative matrices off")
     monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake iGPU,radv,integrated")
     cli.main(["devices", "--whisper-server", str(server)])
-    assert capsys.readouterr().out.splitlines()[-1] == "no discrete GPU: by default transcription runs on the CPU"
+    assert capsys.readouterr().out.splitlines()[1:] == ["no discrete GPU: by default transcription runs on the CPU",
+                                                        f"speakers: {diarize.not_installed()}"]
+
+
+def test_devices_says_where_speakers_are_found_for_each_gpu_n(engines, monkeypatch, capsys):
+    server, nemo_speech = engines
+    # Twin cards, of which nemo-speech lists one; a GPU each engine alone lists; integrated ones
+    monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake GPU A,radv;Fake GPU A,radv;Fake GPU M,AMD proprietary driver,coopmat;"
+                                            "Fake iGPU,radv,integrated")
+    monkeypatch.setenv("FAKE_NEMO_GPUS", "Fake GPU M,AMD proprietary driver,coopmat;Fake GPU A,radv;Fake GPU N,radv;"
+                                         "Fake iGPU 2,radv,integrated")
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    assert cli.main(["devices", "--whisper-server", str(server), "--nemo-speech", str(nemo_speech)]) == 0
+    assert capsys.readouterr().out.splitlines()[4:] == [
+        "speakers with gpu:0: the same GPU, nemo-speech's vulkan:1",
+        "speakers with gpu:1: on the CPU: nemo-speech does not list it",
+        "speakers with gpu:2: the same GPU, nemo-speech's vulkan:0, cooperative matrices off",
+        "speakers with gpu:3: on the CPU: nemo-speech does not list it",
+        "speakers only: Fake GPU N (radv), nemo-speech's vulkan:2, discrete: used by default",
+        "speakers only: Fake iGPU 2 (radv), nemo-speech's vulkan:3, integrated: not used"]
+    monkeypatch.setenv("FAKE_NEMO_GPUS", "Fake iGPU 2,radv,integrated")
+    monkeypatch.setenv("LT_NEMO_SPEECH", str(nemo_speech))
+    cli.main(["devices", "--whisper-server", str(server)])
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "no discrete GPU for nemo-speech: by default speakers are found on the CPU")
+
+
+def test_devices_warns_when_nemo_speechs_device_lines_and_json_disagree(engines, monkeypatch, capsys):
+    """The command run to find out why speakers use a GPU's unknown driver must say why."""
+    server, nemo_speech = engines
+    monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake GPU A,radv")
+    monkeypatch.setenv("FAKE_NEMO_GPUS", "Fake GPU A,radv")
+    list_devices = nemo.list_devices
+
+    def disagree(binary, env=None, timeout=60, warn=None):
+        if warn:
+            warn(nemo.MISMATCH)  # as a nemo-speech of a version the core does not know would make it
+        return list_devices(binary, env, timeout)
+    monkeypatch.setattr(nemo, "list_devices", disagree)
+    assert cli.main(["devices", "--whisper-server", str(server), "--nemo-speech", str(nemo_speech)]) == 0
+    assert capsys.readouterr().err.splitlines().count(f"warning: {nemo.MISMATCH}") == 1
+
+
+def test_devices_with_a_nemo_speech_that_cannot_be_used(engines, tmp_path, monkeypatch, capsys):
+    server, nemo_speech = engines
+    monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake GPU A,radv")
+    nemo_speech.chmod(0o644)
+    # Speakers are optional: the transcription's GPUs are listed all the same
+    assert cli.main(["devices", "--whisper-server", str(server), "--nemo-speech", str(nemo_speech)]) == 0
+    first, speakers = capsys.readouterr().out.splitlines()
+    assert first == "gpu:0  Fake GPU A (radv), discrete"
+    assert speakers.startswith(f"speakers: nemo-speech cannot list its GPUs: cannot run {nemo_speech}: ")
+    # A path given and not found is an error, as for whisper-server
+    assert cli.main(["devices", "--whisper-server", str(server), "--nemo-speech", str(tmp_path / "nowhere")]) == 1
+    assert "nemo-speech not found" in capsys.readouterr().err
 
 
 def test_transcribe_end_to_end(run, capsys):
-    code = cli.main(["transcribe", str(run.source), "--whisper-server", str(run.server), "--models-dir",
-                     str(run.tmp / "models")])
+    code = cli.main(["transcribe", str(run.source), "--whisper-server", str(run.server), "--nemo-speech", str(run.nemo),
+                     "--models-dir", str(run.tmp / "models")])
     err = capsys.readouterr().err
     assert code == 0, err
     assert "\rtranscribing: 100%\n" in err and "\rdownloading large-v3: 100%\n" in err
-    assert (run.source.parent / "talk.mp3.transcript/talk.srt").is_file()
+    assert "\rdownloading nemotron-3-diarization-q8_0: 100%\n" in err and "warning" not in err
+    folder = run.source.parent / "talk.mp3.transcript"
+    assert (folder / "talk.srt").is_file() and (folder / "diarization.json").is_file()
 
 
 CHILD = """

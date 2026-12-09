@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import test_vulkan
 from local_transcribe import http, proc, supervisor, vulkan, whisper
 
 FAKE = r'''
@@ -381,3 +382,54 @@ def test_a_server_outside_the_cores_job_is_reported(monkeypatch, tmp_path, tied,
     supervisor.start_first_working(Path("s"), Path("m"), Path("v"), "large.v3", [supervisor.Attempt("CPU")],
                                    tmp_path, report=told.append)
     assert any("would outlive a killed local-transcribe" in m for m in told) == warned
+
+
+def test_the_cpu_attempt_gets_the_engines_own_environment(monkeypatch):
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])
+    hidden = {"VK_ICD_FILENAMES": "none.json", "VK_DRIVER_FILES": "none.json"}
+
+    def lister(binary, env):
+        return vulkan.parse_devices(test_vulkan.RADV, env)
+    for device in ("auto", "cpu"):
+        cpu = supervisor.ladder(Path("x"), device, lister=lister, cpu_env=hidden)[-1]
+        assert cpu == supervisor.Attempt("CPU", hidden)
+        # whisper-server's, by default
+        assert supervisor.ladder(Path("x"), device, lister=lister)[-1] == supervisor.Attempt("CPU")
+    # A copy: an attempt that changes its environment must not change the next ladder's
+    assert supervisor.ladder(Path("x"), "cpu", lister=lister, cpu_env=hidden)[0].env is not hidden
+
+
+def devices(*entries: tuple[str, str]) -> list[vulkan.Device]:
+    return [vulkan.Device(n, name, driver, False, "none") for n, (name, driver) in enumerate(entries)]
+
+
+GRE, RTX = "Radeon RX 7900 GRE", "NVIDIA GeForce RTX 3090"
+
+
+def test_another_engine_reaches_whisper_servers_gpu_n_by_name_driver_and_rank():
+    """nemo-speech counts its GPUs in its own order: gpu:N, as `devices` lists whisper-server's, is matched by name,
+    driver and how many of that name and driver come before it."""
+    whisper = devices((GRE, "radv"), (GRE, "AMD proprietary driver"), (RTX, "NVIDIA"), (RTX, "NVIDIA"))
+    nemo = devices((RTX, "NVIDIA"), (GRE, "AMD proprietary driver"), (RTX, "NVIDIA"))
+    assert supervisor.gpu_keys(whisper) == [(GRE, "radv", 0), (GRE, "AMD proprietary driver", 0), (RTX, "NVIDIA", 0),
+                                            (RTX, "NVIDIA", 1)]
+    assert [a.device for a in supervisor.same_gpu(1, whisper, nemo)] == [nemo[1]]
+    # Twin cards: the first is the other engine's first, the second its second
+    assert [a.device.index for a in supervisor.same_gpu(2, whisper, nemo)] == [0]
+    assert [a.device.index for a in supervisor.same_gpu(3, whisper, nemo)] == [2]
+    # Not listed by the other engine: no attempt, and the caller says so
+    assert supervisor.same_gpu(0, whisper, nemo) is None
+    assert supervisor.same_gpu(3, whisper, nemo[:2]) is None
+    with pytest.raises(supervisor.EngineError, match="no GPU number 4: 4 found"):
+        supervisor.same_gpu(4, whisper, nemo)
+
+
+def test_the_same_gpu_gets_the_other_engines_own_attempts(monkeypatch):
+    whisper = devices((GRE, "AMD proprietary driver"))
+    nemo = [vulkan.Device(3, GRE, "AMD proprietary driver", False, "KHR_coopmat", {"VK_ICD_FILENAMES": "amd.json"})]
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    (off,) = supervisor.same_gpu(0, whisper, nemo)
+    assert off.device.index == 3 and off.env == {"VK_ICD_FILENAMES": "amd.json", "GGML_VK_DISABLE_COOPMAT": "1"}
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)
+    assert [a.env for a in supervisor.same_gpu(0, whisper, nemo)] == [
+        {"VK_ICD_FILENAMES": "amd.json"}, {"VK_ICD_FILENAMES": "amd.json", "GGML_VK_DISABLE_COOPMAT": "1"}]

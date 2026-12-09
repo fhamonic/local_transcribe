@@ -117,14 +117,17 @@ def test_another_program_answering_on_the_port_is_not_taken_for_the_engine(engin
         impostor.server_close()
 
 
-def test_command_line_end_to_end(engine, tmp_path):
+def test_command_line_end_to_end(engine, tmp_path, monkeypatch):
     ffmpeg_or_skip()
     server, folder = engine
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     out = tmp_path / "project"
+    # Speakers off: test_engine_nemo.py runs both engines end to end
     code = cli.main(["transcribe", str(FIXTURES / "jfk.mp3"), "-o", str(out), "--model", "large-v3-turbo-q8_0",
-                     "--whisper-server", str(server), "--models-dir", str(folder)])
+                     "--whisper-server", str(server), "--models-dir", str(folder), "--no-speakers"])
     assert code == 0
     srt_text = (out / "jfk.srt").read_text(encoding="utf-8")
     assert "country" in srt_text and srt_text.startswith("1\n00:00:")
     for name in ("audio.wav", "whisper.json", "transcript.json", "project.json"):
         assert (out / name).is_file()
+    assert not (out / "diarization.json").exists()

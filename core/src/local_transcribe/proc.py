@@ -37,6 +37,20 @@ def popen(cmd: list[str], **kwargs) -> subprocess.Popen:
     return process
 
 
+def stop(process: subprocess.Popen) -> None:
+    """Asks `process` to end, and kills it if it has not within 2 s. Does nothing to a process that has ended."""
+    try:
+        process.terminate()
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # Also reached when a second Ctrl+C lands in the wait: a hung engine must not keep the GPU
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
 def exit_reason(code: int) -> str:
     if code == STATUS_DLL_NOT_FOUND:
         return "exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)"

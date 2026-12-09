@@ -19,10 +19,10 @@ local-transcribe = "local_transcribe.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-local_transcribe = ["models.json"]
+local_transcribe = ["models.json", "licences/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "engine: runs a real whisper-server (set LT_WHISPER_SERVER and LT_MODELS_DIR; LT_REQUIRE_ENGINE=1 turns a skip into a failure)",
+    "engine: runs a real engine: whisper-server (set LT_WHISPER_SERVER and LT_MODELS_DIR) or nemo-speech (set LT_NEMO_SPEECH and LT_MODELS_DIR); LT_REQUIRE_ENGINE=1, or a list such as whisper,nemo, turns a skip into a failure",
 ]

@@ -19,6 +19,8 @@ from local_transcribe import proc
 from local_transcribe.proc import EngineError
 
 _DEVICE = re.compile(r"^ggml_vulkan: (\d+) = (.*) \(([^()]*)\) \| uma: (\d) \|.*\| matrix cores: (\S+)")
+# The driver of a device known only from an engine's JSON listing (nemo.list_devices), which may not name it
+UNKNOWN_DRIVER = "unknown"
 
 
 @dataclass(frozen=True)
@@ -39,8 +41,9 @@ class Device:
         """True when the device gets an attempt with ggml's cooperative-matrix shaders off: AMD's packaged driver
         aborts while compiling them on the first request on Linux (Milestone 0, PLAN.md 3.6), and runs them on Windows,
         faster (large-v3 on the RX 7900 GRE: 70-74 s against 80 s for 12 min of audio). supervisor.device_attempts
-        decides whether they are tried on first. A device that reports no matrix cores never builds them."""
-        return self.amd_packaged_driver and self.matrix_cores != "none"
+        decides whether they are tried on first. A device that reports no matrix cores never builds them; one whose
+        driver is unknown may be on AMD's."""
+        return (self.amd_packaged_driver or self.driver == UNKNOWN_DRIVER) and self.matrix_cores != "none"
 
 
 def parse_devices(log: str, env: dict | None = None) -> list[Device]:
@@ -88,7 +91,7 @@ def clean_env(extra: dict | None = None) -> dict:
     backend, and a leftover device or driver setting would silently override the choice made here."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "GGML_BACKEND_PATH", "GGML_VK_VISIBLE_DEVICES",
-                        "GGML_VK_DISABLE_COOPMAT", "MESA_VK_DEVICE_SELECT",
+                        "GGML_VK_DISABLE_COOPMAT", "GGML_DISABLE_VULKAN", "MESA_VK_DEVICE_SELECT",
                         "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE", "VK_ICD_FILENAMES", "VK_DRIVER_FILES",
                         "VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",
                         "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE")}
