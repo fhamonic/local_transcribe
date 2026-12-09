@@ -1,9 +1,12 @@
 """A video in, a project folder out: audio, raw Whisper result, transcript and subtitles (PLAN.md 5.5, milestone 1)."""
 import contextlib
 import errno
+import hashlib
 import itertools
 import json
 import os
+import re
+import secrets
 import subprocess
 import tempfile
 import time
@@ -12,7 +15,7 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import __version__, media, models, paths, proc, srt, supervisor, transcript, whisper
+from local_transcribe import __version__, media, models, paths, proc, srt, steps, supervisor, transcript, whisper
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -51,6 +54,15 @@ def _same_file(a: Path, b: Path) -> bool:
     return a.exists() and b.exists() and os.path.samefile(a, b)
 
 
+def _read_json(path: Path) -> dict:
+    """The JSON object in `path`; {} when there is none or it cannot be read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _project_source(folder: Path) -> dict | None:
     """The source recorded by the project.json in `folder` (path, bytes, mtime); {} when there is none."""
     try:
@@ -70,6 +82,21 @@ def _is_source(recorded: dict, source: Path) -> bool:
     # gone, and the name and size still match
     return (not owner.exists() and owner.name == source.name
             and recorded.get("bytes") == source.stat().st_size)
+
+
+def _is_project_of(project: dict, source: Path) -> bool:
+    recorded = project.get("source")
+    return isinstance(recorded, dict) and isinstance(recorded.get("path"), str) and _is_source(recorded, source)
+
+
+_ID = re.compile(r"[0-9a-f]{16,64}")
+
+
+def _project_id(project: dict) -> str:
+    """The id `project` has, or a new one. Random: two folders of the same video are two projects."""
+    kept = project.get("id")
+    # Only hex is kept: the id is meant to name a folder of the data folder
+    return kept if isinstance(kept, str) and _ID.fullmatch(kept) else secrets.token_hex(16)
 
 
 def _writable(folder: Path) -> bool:
@@ -109,14 +136,36 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
-def _clear_logs(logs: Path) -> None:
-    # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up
+def _remove_log(folder: Path) -> None:
+    (folder / "whisper-server.log").unlink(missing_ok=True)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+
+
+def _clear_logs(logs: Path, keep: Path | None) -> None:
+    # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up. `keep`,
+    # the log whisper.json's record names, stays until a new record replaces that one
     for folder in logs.glob("attempt*"):
-        (folder / "whisper-server.log").unlink(missing_ok=True)
-        try:
-            folder.rmdir()
-        except OSError:
-            pass
+        if folder != keep:
+            _remove_log(folder)
+
+
+def _result_log(data: dict, logs: Path) -> Path | None:
+    """The attempt folder of `logs` holding the log of the result in whisper.json's content `data`, if it is there."""
+    record = steps.stored(data, "transcribe")
+    device = record.get("device") if record else None
+    log = device.get("log") if isinstance(device, dict) else None
+    if not isinstance(log, str):
+        return None
+    folder = (logs.parent / log).parent
+    return folder if folder.parent == logs and folder.name.startswith("attempt") and folder.is_dir() else None
+
+
+def _unclear(language: str) -> str:
+    return (f"no clear French or English speech in the first {whisper.DETECT_S / 60:.0f} min: transcribing in "
+            f"{FULL_NAMES[language]}; if that is wrong, run again with --language fr or --language en")
 
 
 def _device_failure(e: Exception, server: supervisor.Server) -> str | None:
@@ -141,12 +190,17 @@ def _device_failure(e: Exception, server: supervisor.Server) -> str | None:
 class Transcription:
     """The engine part of a run: the device ladder walked until a server has detected the language (if asked) and
     transcribed. A GPU that fails at start, during detection or during transcription gives way to the next attempt;
-    with model "auto", the CPU attempt gets the CPU model."""
+    with model "auto", the CPU attempt gets the CPU model. Before the attempts of each model, a result whose record has
+    the key that model would give is taken instead (PLAN.md 5.5): with "auto", a result the CPU model made after the
+    GPUs failed is reused once they have failed again, and redone when one works."""
 
     def __init__(self, server_bin: Path, attempts: list[supervisor.Attempt], model: str, fetch, logs: Path, report,
-                 progress=None):
+                 key, stored, keep: Path | None = None, progress=None):
+        """`key(model)` is the step key a result of `model` gets; `stored(key)` the (whisper.json content, record) that
+        has it, or None; `keep` the log folder _clear_logs() spares."""
         self.server_bin, self.attempts, self.model, self.fetch = server_bin, attempts, model, fetch
         self.logs, self.report, self.progress = logs, report, progress
+        self.key, self.stored, self.keep = key, stored, keep
         self.failures: list[str] = []  # what failed on the way, for project.json
         self.detection: whisper.Detection | None = None
 
@@ -155,12 +209,19 @@ class Transcription:
             return self.model
         return GPU_MODEL if attempt.device is not None else CPU_MODEL
 
-    def run(self, wav: Path, language: str, warn) -> tuple[dict, str, supervisor.Server, str, float]:
-        """(verbose_json result, language, the server that made it, its model, seconds it took)."""
-        vad = self.fetch(VAD_MODEL)
+    def run(self, wav: Path, language: str, warn) -> tuple[dict, dict, bool]:
+        """(verbose_json result, its transcribe record, whether this run made it)."""
         remaining = list(self.attempts)
+        cleared = False
         while remaining:
             model = self.model_for(remaining[0])
+            stored = self.stored(self.key(model))
+            if stored is not None:
+                return (*stored, False)
+            if not cleared:
+                _clear_logs(self.logs, self.keep)
+                cleared = True
+            vad = self.fetch(VAD_MODEL)
             group = list(itertools.takewhile(lambda a: self.model_for(a) == model, remaining))
             remaining = remaining[len(group):]
             server = self.start(group, model, vad, last=not remaining)
@@ -174,7 +235,7 @@ class Transcription:
                 on_progress = self.progress and (lambda p: self.progress("transcribing", p))
                 t = time.monotonic()
                 result = whisper.transcribe(server.url, wav, language, server.log_path, on_progress=on_progress)
-                return result, language, server, model, time.monotonic() - t
+                return result, self.record(model, server, language, time.monotonic() - t), True
             except Exception as e:
                 reason = _device_failure(e, server)
                 if reason is None:
@@ -188,6 +249,20 @@ class Transcription:
             finally:
                 server.stop()
         raise EngineError("no device to try")
+
+    def record(self, model: str, server: supervisor.Server, language: str, took: float) -> dict:
+        detection = self.detection
+        return {
+            **self.key(model),
+            "device": {"attempt": server.attempt.description, "backend": server.backend, "env": server.attempt.env,
+                       "flags": server.attempt.flags, "log": server.log_path.relative_to(self.logs.parent).as_posix(),
+                       "failures": self.failures},
+            "language": language,
+            "language_probabilities": ({k: detection[k] for k in whisper.LANGUAGES if k in detection}
+                                       if detection else {}),
+            "language_clear": detection.clear if detection is not None else None,  # None: chosen by the user
+            "seconds": round(took, 1),
+        }
 
     @staticmethod
     def hint(group: list[supervisor.Attempt]) -> str:
@@ -224,16 +299,59 @@ class Transcription:
             language = whisper.LANGUAGES[0]
         self.report(f"language: {language} (fr {detection.get('fr', 0):.2f}, en {detection.get('en', 0):.2f})")
         if not detection.clear:
-            warn(f"no clear French or English speech in the first {whisper.DETECT_S / 60:.0f} min: transcribing in "
-                 f"{FULL_NAMES[language]}; if that is wrong, run again with --language fr or --language en")
+            warn(_unclear(language))
         return language
 
 
+def _audio_step(source: Path, recorded_source: dict, wav: Path, stored: dict | None, duration_s: float,
+                report) -> tuple[dict, bool]:
+    """The audio step's record, and whether the audio.wav already there was kept."""
+    expected = steps.audio(recorded_source)
+    if steps.same(stored, expected):
+        try:
+            # The record matching is not enough: audio.wav may have been replaced since
+            kept = media.pcm_sha256(wav) == stored["output"]["pcm_sha256"]
+        except (OSError, ValueError, KeyError, TypeError):
+            kept = False
+        if kept:
+            report("reusing audio.wav: same source, ffmpeg and options")
+            return {**expected, "output": stored["output"]}, True
+    report(f"extracting the audio ({duration_s / 60:.1f} min)")
+    media.extract_wav(source, wav)
+    return {**expected, "output": {"pcm_sha256": media.pcm_sha256(wav)}}, False
+
+
+def _stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | None:
+    """(whisper.json's content `result`, its transcription record) when its record has the expected key and holds what
+    project.json takes from it."""
+    record = steps.stored(result, "transcribe")
+    if (not steps.same(record, expected) or not isinstance(result.get("segments"), list)
+            or not isinstance(record.get("device"), dict) or record.get("language") not in whisper.LANGUAGES):
+        return None
+    return result, record
+
+
+def _export(path: Path, text: str, recorded, warn) -> str:
+    """Writes `text` to `path` unless the file there was edited since the core wrote it, which project.json's
+    `exports` (`recorded`) tells; returns the sha256 to record. A file with no record is written over, as Milestone 1
+    did."""
+    recorded = recorded.get(path.name) if isinstance(recorded, dict) else None
+    new = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if isinstance(recorded, str) and path.is_file() and models.sha256(path) not in (recorded, new):
+        warn(f"{path.name} was edited since it was written: kept as it is, without this run's changes; to have it "
+             "written again, delete it and run again")
+        return recorded
+    write_text(path, text)
+    return new
+
+
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
-                     language: str = "auto", device: str = "auto", report=print, progress=None) -> Path:
+                     language: str = "auto", device: str = "auto", report=print, progress=None,
+                     redo: bool = False) -> Path:
     """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default); returns the path of
     the subtitles. `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and
-    of the transcription. Everything that can be refused is checked before anything is written."""
+    of the transcription. Everything that can be refused is checked before anything is written. The audio and the
+    transcription already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in whisper_models():
@@ -255,13 +373,27 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
 
     folder.mkdir(parents=True, exist_ok=True)
     wav, json_path, transcript_path, project_path, subtitles = outputs(source, folder)
-    project = {"app": f"local-transcribe-core {__version__}",
+    # A folder given with -o may hold another source's project: its id and records are not this one's
+    before = _read_json(project_path)
+    if not _is_project_of(before, source):
+        before = {}
+    project = {"app": f"local-transcribe-core {__version__}", "id": _project_id(before),
                "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}}
-    write_json(project_path, project)  # claims the folder, even for a run that does not finish
-    logs = folder / "logs"
-    _clear_logs(logs)
-    report(f"extracting the audio ({info.duration_s / 60:.1f} min)")
-    media.extract_wav(source, wav)
+    # Until this run has a result, project.json goes on describing the one the folder holds
+    earlier = {k: v for k, v in before.items() if k not in project}
+    earlier_steps = earlier["steps"] if isinstance(earlier.get("steps"), dict) else {}
+    # Claims the folder, even for a run that does not finish
+    write_json(project_path, {**project, **earlier})
+    seconds, reused = {}, []
+
+    t = time.monotonic()
+    audio, kept = _audio_step(source, project["source"], wav, None if redo else steps.stored(before, "audio"),
+                              info.duration_s, report)
+    if kept:
+        reused.append("audio")
+    else:
+        seconds["audio"] = round(time.monotonic() - t, 1)
+        write_json(project_path, {**project, **earlier, "steps": {**earlier_steps, "audio": audio}})
 
     fetched = {}
 
@@ -275,12 +407,32 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     warnings = []
 
     def warn(message: str) -> None:
-        warnings.append(message)
-        report(f"warning: {message}")
+        # A GPU's language detection, then the result reused after it failed, can give the same warning
+        if message not in warnings:
+            warnings.append(message)
+            report(f"warning: {message}")
 
-    engine = Transcription(server_bin, attempts, model, fetch, logs, report, progress)
-    result, language, server, used_model, seconds = engine.run(wav, language, warn)
-    write_json(json_path, result)
+    logs = folder / "logs"
+    pcm, engine_key, asked = audio["output"]["pcm_sha256"], steps.engine(server_bin), language
+    earlier_result = _read_json(json_path)
+    engine = Transcription(
+        server_bin, attempts, model, fetch, logs, report,
+        key=lambda name: steps.transcribe(pcm, engine_key, name, VAD_MODEL, asked),
+        stored=lambda expected: None if redo else _stored_transcription(earlier_result, expected),
+        keep=_result_log(earlier_result, logs), progress=progress)
+    result, record, made = engine.run(wav, language, warn)
+    if made:
+        seconds["transcription"] = record["seconds"]
+        write_json(json_path, {"steps": {"transcribe": record}, **result})
+        if engine.keep is not None:
+            _remove_log(engine.keep)
+    else:
+        reused.append("transcribe")
+        report(f"reusing whisper.json: same audio, whisper-server, model and settings ({record['model']['name']}, "
+               f"language {record['language']}, made on {record['device'].get('attempt')}); --redo transcribes again")
+        if record.get("language_clear") is False:
+            warn(_unclear(record["language"]))
+    language = record["language"]
     heard = result.get("detected_language")
     if heard and result.get("segments") and heard != FULL_NAMES[language]:
         warn(f"Whisper hears {heard} ({result.get('detected_language_probability', 0):.2f}) in the audio it "
@@ -293,21 +445,25 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "words": [[w.start_ms, w.end_ms, w.text, w.prob] for w in words],
         "sentences": [[s.first, s.last, s.start_ms, s.end_ms, s.text] for s in sentences],
     })
-    write_text(subtitles, srt.render(srt.cues(words, sentences)))
-    detection = engine.detection
+    exports = {subtitles.name: _export(subtitles, srt.render(srt.cues(words, sentences)), earlier.get("exports"), warn)}
     write_json(project_path, {
         **project,
         "media": asdict(info),
         "language": language,
-        "language_probabilities": {k: detection[k] for k in whisper.LANGUAGES if k in detection} if detection else {},
-        "language_clear": detection.clear if detection is not None else None,  # None: chosen by the user
-        "model": used_model,
-        "engine": {"attempt": server.attempt.description, "backend": server.backend, "env": server.attempt.env,
-                   "flags": server.attempt.flags, "log": server.log_path.relative_to(folder).as_posix(),
-                   "failures": engine.failures},
+        "language_probabilities": record.get("language_probabilities", {}),
+        "language_clear": record.get("language_clear"),
+        "model": record["model"]["name"],
+        "engine": record["device"],
         "warnings": warnings,
-        "seconds": {"transcription": round(seconds, 1), "total": round(time.monotonic() - t0, 1)},
+        "reused": reused,
+        "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
+        "exports": exports,
+        "steps": {"audio": audio, "transcribe": record},
     })
-    report(f"{len(words)} words, {len(sentences)} sentences in {seconds:.0f} s "
-           f"({info.duration_s / max(seconds, 1e-9):.1f}x real time); subtitles: {subtitles}")
+    if made:
+        took = record["seconds"]
+        report(f"{len(words)} words, {len(sentences)} sentences in {took:.0f} s "
+               f"({info.duration_s / max(took, 1e-9):.1f}x real time); subtitles: {subtitles}")
+    else:
+        report(f"{len(words)} words, {len(sentences)} sentences; subtitles: {subtitles}")
     return subtitles

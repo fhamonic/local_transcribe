@@ -27,8 +27,9 @@ def stub(monkeypatch, tmp_path):
     monkeypatch.setenv("LT_WHISPER_SERVER", str(server))
     s = SimpleNamespace(calls=[], body=lambda progress: None)
 
-    def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress):
-        s.calls.append(SimpleNamespace(source=source, out=out, model=model, language=language, device=device))
+    def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, redo):
+        s.calls.append(SimpleNamespace(source=source, out=out, model=model, language=language, device=device,
+                                       redo=redo))
         s.body(progress)
         return Path("x.srt")
     monkeypatch.setattr(pipeline, "transcribe_video", transcribe_video)
@@ -57,6 +58,12 @@ def test_every_whisper_model_and_device_form_is_accepted(stub):
 def test_without_o_the_pipeline_picks_the_folder(stub):
     cli.main(["transcribe", "talk.mp3"])
     assert stub.calls[-1].out is None
+
+
+def test_redo_is_off_unless_asked(stub):
+    cli.main(["transcribe", "talk.mp3"])
+    cli.main(["transcribe", "talk.mp3", "--redo"])
+    assert [c.redo for c in stub.calls] == [False, True]
 
 
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied", "/media/dvd/talk.mp3.transcript"),

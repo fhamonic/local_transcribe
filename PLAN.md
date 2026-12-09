@@ -319,13 +319,20 @@ A small integrated GPU is not a GPU preset: the 2-unit Radeon here ran turbo q8_
 
 One folder per video in the app's library:
 
-- `project.json`: source path and hash, duration, frame rate, whether the frame rate is variable, language.
+- `project.json`: a random hex id, source path, size and modification time, duration, frame rate, whether the frame rate is variable, language.
 - `audio.wav`: 16 kHz mono.
-- `whisper.json`, `diarization.json`: the raw engine answers, kept so everything derived can be computed again.
+- `whisper.json`, `diarization.json`: the engine answers, each with its step record under `steps`, kept so everything derived can be computed again.
 - `transcript.json`: words, sentences, paragraphs, speaker labels.
 - `edits.json`: speaker names, chapters, cut decisions. The only file a user's work lives in.
 
-A step is done when its output exists for the same input hash, engine, model and parameters. All times are milliseconds; frames appear only at export.
+Each step records what its output was made from: input, engine, model and parameters. The output file holds the record under `steps`, and `project.json` holds all of them; the audio step's is only there, since a WAV cannot hold it. A step is reused when the record it would write equals the stored one; `--redo` does every step again. The device is recorded and is never part of the key. Projects without records (M1) have their steps redone. Built on branch `m2` for two steps:
+- Audio: the source's file name, size and modification time, ffmpeg's `-version` line and the extraction options. Not its folder: a project moved with its video keeps its audio. It is reused only while `audio.wav` still holds the samples it recorded. A video replaced by another file with the same name, size and modification time goes unnoticed: `--redo` is then needed.
+- Transcription: the sha256 of the WAV's `data` chunk, not of the file, because ffmpeg writes its version into a `LIST` chunk; the file name, size and sha256 of whisper-server and of the whisper and ggml libraries beside it, which hold the model code; the names and sha256 of the Whisper and VAD models, and the Whisper model's DTW preset, from the manifest; the language asked (`auto` included) and the request's settings. With `--model auto` the key is checked before each model's attempts, with that model: a result the CPU model made after the GPUs failed is reused when they fail again and redone once one works, and a GPU model's result is redone by a run on the CPU alone.
+- A run that fails leaves `project.json` describing the result still in the folder, and that result's engine log in place: a later run numbers its attempt folders around that log's, which it removes once its own result is written.
+
+`project.json` records the sha256 of the subtitles the core wrote. Subtitles edited since are kept, with a warning, and written again only once deleted; a project without that record (M1) has them written over.
+
+All times are milliseconds; frames appear only at export.
 
 The voice library is global: named speakers and their vectors. Voiceprints are biometric data: they stay on the machine, are never uploaded, and one action deletes a speaker and everything derived from the voice.
 
@@ -449,7 +456,7 @@ Status on 2026-12-08: the first slice is in [core/](core/) (branch `m1`), run on
   - On Windows, a GPU that fails with the shaders on after the warm-up starts the transcription again with them off, from the beginning. The warm-up runs the encoder and the decoder on silence, and ggml compiles some pipelines only when a real request first needs them.
   - On Linux the attempt with the shaders on runs only in the engine test: if AMD fixes its Linux driver, the core keeps the slower setting until `supervisor.TRY_COOPMAT_ON` changes. That test aborts the engine on purpose there, which writes a core dump of about 0.7 GB where core dumps are enabled (Ubuntu's default limit of 0 writes none).
   - What `project.json` does not record: whether Windows put the server in the core's job (only printed), the time of each step (only transcription and total), and the log of an attempt that failed at start. A failure during a run records its log's absolute path.
-  - Reusing the finished steps of a project run again (section 5.5).
+  - Reusing the finished steps of a project run again (section 5.5): done on branch `m2` for the audio and the transcription. A second run of the same video starts no server: 0.4 s for 60 min of audio, with the stand-in server and this machine's ffmpeg. On Linux, 257 tests without an engine pass.
   - Choosing the model from the GPU's memory (section 5.4). Today large-v3 goes to every discrete GPU, and a card that runs out of memory gives way to the next device.
   - Downloading the GPU model only once a GPU has worked.
   - Removing the `audio.<pid>.part.wav` a hard kill leaves behind.

@@ -54,6 +54,10 @@ def parser() -> argparse.ArgumentParser:
                    help="auto, cpu, or gpu:N as `local-transcribe devices` lists them")
     t.add_argument("--whisper-server", help="path of the whisper-server binary")
     t.add_argument("--models-dir", type=Path, help="where models are kept (default: the app's data folder)")
+    t.add_argument("--redo", action="store_true", help="extract and transcribe again, even when the project folder "
+                                                       "holds a result of the same audio, engine, model and settings; "
+                                                       "needed after replacing the video with another file of the same "
+                                                       "name, size and modification time")
     d = sub.add_parser("devices", help="the GPUs whisper-server can use, in the order --device gpu:N counts them")
     d.add_argument("--whisper-server", help="path of the whisper-server binary")
     return p
@@ -135,5 +139,6 @@ def run(args, console: Console) -> int:
             print("no discrete GPU: by default transcription runs on the CPU")
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
-                              args.language, args.device, report=console.report, progress=console.progress)
+                              args.language, args.device, report=console.report, progress=console.progress,
+                              redo=args.redo)
     return 0

@@ -267,7 +267,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection: `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in server through its `#!` line or send POSIX signals, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection: with the core of branch `m2`, `156 passed, 100 skipped, 7 deselected` (on Linux all 257 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in server through its `#!` line or send POSIX signals, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin` and `ggml-silero-v6.2.0.bin` from `LT_MODELS_DIR` and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -298,6 +298,7 @@ Expected: one `gpu:N` line per GPU, discrete first, such as `gpu:0  <name> (AMD 
 **7. Transcribe the sample.** Run it bare, not through a pipe: the progress line has no line end until the next message, so a pipe would hide it.
 
 ```powershell
+Remove-Item "$M0\out\core_sample12" -Recurse -Force -ErrorAction SilentlyContinue   # an m2 core would reuse a result left there
 $t = Get-Date
 & $LT transcribe "$M0\audio\sample12.wav" -o "$M0\out\core_sample12"
 "exit code $LASTEXITCODE, $([math]::Round(((Get-Date) - $t).TotalSeconds)) s in all" | Tee-Object "$M0\out\core_sample12_time.txt"
@@ -322,7 +323,28 @@ transcribing: <P>%
 - Progress: on 2026-12-08 the `progress =` lines reached the server's log during the run, and `transcribing:` climbed in the windows check 8.1 opened, but not in the main window. The line is rewritten in place with a carriage return, which some programs show only at a line end. Note which program runs this window (the blue Windows PowerShell console, Windows Terminal, PowerShell ISE or VS Code's terminal) and whether `transcribing:` climbs in it. If the first device failed, the log that ran is in `attempt1`.
 - After the run, save the console lines: select them with the mouse, press Enter (classic console) or Ctrl+C (Windows Terminal), then run `Get-Clipboard | Set-Content C:\m0\out\core_sample12_console.txt`.
 
-**8. Windows-only checks.** Each check writes to its own folder. Checks 8.3 and 8.4 use the 11-second `tests\fixtures\jfk.mp3` with `--model large-v3-turbo-q8_0`. Check 8.3's folders hold only the two small models: with the default model, the core would download `large-v3` into them.
+Then run it a second time (a core of branch `m2` or later; that of `m1` transcribes again):
+
+```powershell
+Copy-Item "$M0\out\core_sample12\project.json" "$M0\out\core_sample12_project_first.json"
+$t = Get-Date
+& $LT transcribe "$M0\audio\sample12.wav" -o "$M0\out\core_sample12"
+"exit code $LASTEXITCODE, $([math]::Round(((Get-Date) - $t).TotalSeconds)) s in all" | Tee-Object "$M0\out\core_sample12_again_time.txt"
+```
+
+Expected: a few seconds in all, and no `starting whisper-server` line. The console shows:
+
+```
+reusing audio.wav: same source, ffmpeg and options
+reusing whisper.json: same audio, whisper-server, model and settings (large-v3, language fr, made on <name> (AMD proprietary driver)); --redo transcribes again
+<W> words, <S> sentences; subtitles: C:\m0\out\core_sample12\sample12.srt
+```
+
+- In the new `project.json`: `"reused": ["audio", "transcribe"]`, and `seconds` holds only `total`. `id`, `engine`, `model` and `steps` are the same as in `core_sample12_project_first.json`. `steps.transcribe.engine.libraries` lists `whisper.dll` and the `ggml*.dll` files of the engine folder with their sha256; an empty list means the core did not find them beside `whisper-server.exe`.
+- If the first run fell back to the CPU, it used the CPU model. The second run tries the GPUs again: if one works, it transcribes again on it, as designed; if they fail again, it reuses the CPU's result and starts no CPU server.
+- To time a transcription again in a folder that holds one, pass `--redo`. Its logs then skip the folder that holds the earlier result's log (usually `attempt0`, so they start at `attempt1`); that folder is removed once the new result is written.
+
+**8. Windows-only checks.** Each check writes to its own folder. Checks 8.3 and 8.4 empty theirs first: with an m2 core, a finished result left there would be reused, start no server and test nothing. They use the 11-second `tests\fixtures\jfk.mp3` with `--model large-v3-turbo-q8_0`. Check 8.3's folders hold only the two small models: with the default model, the core would download `large-v3` into them.
 
 8.1. Closing the window, or killing the core, ends the server. Run the lines one at a time. The new window inherits this window's `LT_*` variables; `$LT` and `$M0` are filled in before it starts.
 
@@ -362,6 +384,7 @@ foreach ($d in 'C:\m0\modèles', 'C:\m0\modèles-Ω') {
     $i++
     New-Item -ItemType Directory -Force $d | Out-Null
     Copy-Item "$M0\models\ggml-large-v3-turbo-q8_0.bin", "$M0\models\ggml-silero-v6.2.0.bin" $d
+    Remove-Item "$M0\out\core_accents$i" -Recurse -Force -ErrorAction SilentlyContinue
     & $LT transcribe "$M0\core\tests\fixtures\jfk.mp3" -o "$M0\out\core_accents$i" --model large-v3-turbo-q8_0 --models-dir $d
     "exit code $LASTEXITCODE for $d"
     Get-Content "$M0\out\core_accents$i\logs\attempt0\whisper-server.log" -Encoding UTF8 -TotalCount 2
@@ -375,6 +398,7 @@ Expected: `1252` first, on a French or English Windows. Then, twice: `whisper-se
 ```powershell
 Remove-Item Env:NO_PROXY -ErrorAction SilentlyContinue   # one that lists 127.0.0.1 would pass this check for the wrong reason
 $env:HTTP_PROXY = 'http://127.0.0.1:9'; $env:HTTPS_PROXY = 'http://127.0.0.1:9'
+Remove-Item "$M0\out\core_proxy" -Recurse -Force -ErrorAction SilentlyContinue
 & $LT transcribe "$M0\core\tests\fixtures\jfk.mp3" -o "$M0\out\core_proxy" --model large-v3-turbo-q8_0
 Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY
 ```
@@ -403,7 +427,7 @@ Remove-Item $COPY -Recurse -Force
 
 Expected within seconds, with no dialog box: `error: C:\m0\server-copy\whisper-server.exe cannot start: exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)`, then `exit code 1 after <N> s`. If it lists GPUs instead, Windows found another `whisper.dll`, and `where.exe whisper.dll` names it.
 
-**9. What to record.** `C:\m0\out` already holds `hashes.txt`, `core_commit.txt`, `core_unit.txt`, `core_engine.txt` and `core_engine_tmp\`, `core_devices.txt`, `core_vulkan_lines.txt`, `core_sample12\` (with `project.json` and `logs\`), `core_sample12_time.txt`, `core_sample12_console.txt`, `core_acp.txt`, the folders of checks 8.1 to 8.4, and the files of checks 8.1, 8.2, 8.5 and 8.6. Save the driver and Windows versions:
+**9. What to record.** `C:\m0\out` already holds `hashes.txt`, `core_commit.txt`, `core_unit.txt`, `core_engine.txt` and `core_engine_tmp\`, `core_devices.txt`, `core_vulkan_lines.txt`, `core_sample12\` (with `project.json` and `logs\`), `core_sample12_time.txt`, `core_sample12_console.txt`, `core_sample12_project_first.json`, `core_sample12_again_time.txt`, `core_acp.txt`, the folders of checks 8.1 to 8.4, and the files of checks 8.1, 8.2, 8.5 and 8.6. Save the driver and Windows versions:
 
 ```powershell
 Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, DriverDate | Format-List | Out-File "$M0\out\versions.txt"

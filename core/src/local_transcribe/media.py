@@ -1,6 +1,7 @@
 """ffmpeg: what a video holds, and its audio as 16 kHz mono WAV.
 
 extract_wav() is ported from sniff_machine (helpers/ffmpeg.py: convert_to_16k_mono_wav)."""
+import hashlib
 import json
 import os
 import shutil
@@ -60,6 +61,47 @@ def _rate(text: str | None) -> Fraction | None:
     return value if value > 0 else None
 
 
+# The options that decide the samples extract_wav() writes, before and after its input: the audio step's record holds
+# them, so a change here extracts every project's audio again
+INPUT_OPTIONS = ["-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err"]
+WAV_OPTIONS = ["-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:resampler=soxr", "-ac", "1", "-ar",
+               "16000", "-c:a", "pcm_s16le"]
+
+
+def version() -> str:
+    """ffmpeg's first `-version` line, such as "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) ..."."""
+    out = proc.run([tool("ffmpeg"), "-version"])
+    if out.returncode != 0 or not out.stdout.strip():
+        raise RuntimeError(f"ffmpeg -version failed with {proc.exit_reason(out.returncode)}: "
+                           f"{out.stderr.strip()[-300:]}")
+    return out.stdout.strip().splitlines()[0]
+
+
+def pcm_sha256(path: Path) -> str:
+    """The sha256 of a WAV file's samples: its RIFF 'data' chunk, without the other chunks. The file's own hash would
+    change with ffmpeg's version, which it writes into a LIST chunk, even when the samples are the same. A data chunk
+    that claims more bytes than the file holds (a header ffmpeg could not go back to) is read to the end of the file."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:] != b"WAVE":
+            raise ValueError(f"{path.name} is not a RIFF WAVE file")
+        while True:
+            header = f.read(8)
+            if len(header) < 8:
+                raise ValueError(f"{path.name} has no data chunk")
+            size = int.from_bytes(header[4:], "little")
+            if header[:4] == b"data":
+                h = hashlib.sha256()
+                while size:
+                    block = f.read(min(size, 1 << 20))
+                    if not block:
+                        break
+                    h.update(block)
+                    size -= len(block)
+                return h.hexdigest()
+            f.seek(size + size % 2, os.SEEK_CUR)  # chunks are padded to an even size; the pad is not counted
+
+
 def extract_wav(source: Path, target: Path, on_line=None) -> None:
     """The first audio stream of `source` as 16 kHz mono 16-bit WAV at `target`."""
     if target.exists() and source.exists() and os.path.samefile(source, target):
@@ -67,9 +109,8 @@ def extract_wav(source: Path, target: Path, on_line=None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     # Written under a temporary name, then renamed: nothing ever reads a half-written wav under the final name
     partial = target.with_name(f"{target.stem}.{os.getpid()}.part{target.suffix}")
-    cmd = [tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-fflags", "+discardcorrupt+genpts", "-err_detect",
-           "ignore_err", "-i", str(source), "-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:resampler=soxr",
-           "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(partial)]
+    cmd = [tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", *INPUT_OPTIONS, "-i", str(source), *WAV_OPTIONS,
+           str(partial)]
     ffmpeg = proc.popen(cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
                         bufsize=1)
     last = deque(maxlen=10)
