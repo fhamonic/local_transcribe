@@ -60,10 +60,15 @@ def test_without_o_the_pipeline_picks_the_folder(stub):
     assert stub.calls[-1].out is None
 
 
-def test_redo_is_off_unless_asked(stub):
+def test_redo_is_off_unless_asked_and_its_help_says_what_it_replaces_on_the_cpu(stub, capsys, monkeypatch):
     cli.main(["transcribe", "talk.mp3"])
     cli.main(["transcribe", "talk.mp3", "--redo"])
     assert [c.redo for c in stub.calls] == [False, True]
+    monkeypatch.setenv("COLUMNS", "1000")  # argparse wraps the help at the terminal's width, across the phrase
+    with pytest.raises(SystemExit):
+        cli.main(["transcribe", "--help"])
+    assert ("(on the CPU with --model auto, also one of the GPU model, then replaced by the CPU model's)"
+            in capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied", "/media/dvd/talk.mp3.transcript"),

@@ -195,8 +195,9 @@ class Transcription:
     """The engine part of a run: the device ladder walked until a server has detected the language (if asked) and
     transcribed. A GPU that fails at start, during detection or during transcription gives way to the next attempt;
     with model "auto", the CPU attempt gets the CPU model. Before the attempts of each model, a result whose record has
-    the key that model would give is taken instead (PLAN.md 5.5): with "auto", a result the CPU model made after the
-    GPUs failed is reused once they have failed again, and redone when one works."""
+    the key that model would give is taken instead (PLAN.md 5.5). With "auto", a result of the GPU model is taken before
+    any attempt, also by a run without a GPU; one the CPU model made is reused by a run without a GPU, or once the GPUs
+    have failed again, and redone when one works."""
 
     def __init__(self, server_bin: Path, attempts: list[supervisor.Attempt], model: str, fetch, logs: Path, report,
                  key, stored, keep: list[Path], progress=None):
@@ -216,6 +217,10 @@ class Transcription:
 
     def run(self, wav: Path, language: str, warn) -> tuple[dict, dict, bool]:
         """(verbose_json result, its transcribe record, whether this run made it)."""
+        # Not redundant with the first group's check: a ladder without a GPU has no group of the GPU model, and would
+        # replace its result with the CPU model's
+        if self.model == "auto" and (stored := self.stored(self.key(GPU_MODEL))) is not None:
+            return (*stored, False)
         remaining = list(self.attempts)
         cleared = False
         while remaining:
@@ -453,8 +458,14 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         write_json(json_path, {"steps": {"transcribe": record}, **result})
     else:
         reused.append("transcribe")
-        report(f"reusing whisper.json: same audio, whisper-server, model and settings ({record['model']['name']}, "
-               f"language {record['language']}, made on {record['device'].get('attempt')}); --redo transcribes again")
+        details = (f"{record['model']['name']}, language {record['language']}, made on "
+                   f"{record['device'].get('attempt')}")
+        if model == "auto" and record["model"]["name"] != CPU_MODEL and all(a.device is None for a in attempts):
+            report(f"reusing whisper.json: same audio, whisper-server and settings ({details}), kept over {CPU_MODEL} "
+                   f"on the CPU; --redo transcribes again with {CPU_MODEL}")
+        else:
+            report(f"reusing whisper.json: same audio, whisper-server, model and settings ({details}); --redo "
+                   "transcribes again")
         # A GPU that detected the language before it failed warned about its own detection, not the reused one's
         unclear = _unclear(record["language"]) if record.get("language_clear") is False else None
         if engine.unclear not in (None, unclear):

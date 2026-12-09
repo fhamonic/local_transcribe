@@ -167,6 +167,10 @@ def test_a_model_chosen_by_hand_is_used_on_every_device(run):
     folder = run("gpu0=crash,gpu1=crash", model="large-v3-turbo")
     assert [m for _, m in run.started()] == ["ggml-large-v3-turbo.bin"] * 3
     assert project(folder)["model"] == "large-v3-turbo"
+    run(device="cpu", model="large-v3-turbo")
+    assert run.work()[1] == 3
+    assert ("reusing whisper.json: same audio, whisper-server, model and settings (large-v3-turbo, language en, made "
+            "on CPU); --redo transcribes again") in run.messages
 
 
 M = "Fake GPU M (AMD proprietary driver)"
@@ -655,16 +659,43 @@ def test_a_result_of_the_cpu_model_is_reused_on_the_cpu_and_redone_when_a_gpu_wo
     assert whisper_json(folder)["steps"]["transcribe"]["model"]["name"] == "large-v3-turbo-q8_0"
     run(device="cpu")
     assert run.work()[1] == 3 and project(folder)["reused"] == ["audio", "transcribe"]
+    assert ("reusing whisper.json: same audio, whisper-server, model and settings (large-v3-turbo-q8_0, language en, "
+            "made on CPU); --redo transcribes again") in run.messages
     run()
     assert run.started()[3:] == [("gpu0", "ggml-large-v3.bin")]
     assert project(folder)["model"] == "large-v3" and project(folder)["reused"] == ["audio"]
 
 
-def test_a_result_of_the_gpu_model_is_not_reused_by_a_run_on_the_cpu(run):
-    folder = run()
-    run(device="cpu")
-    assert run.started() == [("gpu0", "ggml-large-v3.bin"), ("cpu", "ggml-large-v3-turbo-q8_0.bin")]
-    assert project(folder)["model"] == "large-v3-turbo-q8_0"
+@pytest.mark.parametrize("without", ["--device cpu", "only an integrated GPU"])
+def test_a_run_without_a_gpu_keeps_the_gpu_models_result_and_redo_makes_the_cpu_models(run, monkeypatch, without):
+    # A failure at the warm-up names no log for `keep` to spare: only a reuse that clears no log leaves it
+    folder = run("gpu0=crash")
+    made, contents = whisper_json(folder), {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")}
+    options = {"device": "cpu"} if without == "--device cpu" else {}
+    if without == "only an integrated GPU":
+        monkeypatch.setenv("FAKE_WHISPER_GPUS", "Fake iGPU,radv,integrated")
+    before, told = run.work(), len(run.messages)
+    run(**options)
+    assert run.work() == before
+    p = project(folder)
+    assert (p["reused"], p["model"], p["engine"]["attempt"]) == (["audio", "transcribe"], "large-v3", B)
+    assert whisper_json(folder) == made and logs(folder) == [("attempt0", A), ("attempt1", B)]
+    assert {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")} == contents
+    assert (f"reusing whisper.json: same audio, whisper-server and settings (large-v3, language en, made on {B}), kept "
+            "over large-v3-turbo-q8_0 on the CPU; --redo transcribes again with large-v3-turbo-q8_0"
+            ) in run.messages[told:]
+    run(redo=True, **options)
+    assert run.started()[2:] == [("cpu", "ggml-large-v3-turbo-q8_0.bin")]
+    assert (project(folder)["model"], project(folder)["reused"]) == ("large-v3-turbo-q8_0", [])
+
+
+@pytest.mark.parametrize("first, then", [({}, {"model": "large-v3-turbo-q8_0"}), ({"model": "large-v3-turbo"}, {})],
+                         ids=["a model chosen by hand", "a result of another model"])
+def test_a_run_on_the_cpu_keeps_no_other_result_than_the_gpu_models_with_auto(run, first, then):
+    folder = run(**first)
+    run(device="cpu", **then)
+    assert run.started()[1:] == [("cpu", "ggml-large-v3-turbo-q8_0.bin")]
+    assert project(folder)["reused"] == ["audio"]
 
 
 def test_redo_extracts_and_transcribes_again_and_keeps_the_id(run):
