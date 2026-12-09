@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import cli, http, media, supervisor, transcript, whisper
+from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
 from conftest import ffmpeg_or_skip
 from test_supervisor import Impostor, taken_first
@@ -34,7 +34,7 @@ def start(engine, attempts, tmp_path, messages=None):
 def test_with_nothing_set_a_gpu_transcribes(engine, tmp_path, jfk_wav, monkeypatch):
     for var in ("VK_ICD_FILENAMES", "GGML_VK_VISIBLE_DEVICES", "GGML_VK_DISABLE_COOPMAT", "MESA_VK_DEVICE_SELECT"):
         monkeypatch.delenv(var, raising=False)
-    attempts = [a for a in supervisor.ladder(engine[0]) if a.device is not None]
+    attempts = [a for a in supervisor.ladder(engine[0], lister=vulkan.list_devices) if a.device is not None]
     if not attempts:
         pytest.skip("no discrete GPU here")
     srv = start(engine, attempts, tmp_path)
@@ -50,12 +50,11 @@ def test_with_nothing_set_a_gpu_transcribes(engine, tmp_path, jfk_wav, monkeypat
 
 
 def test_a_device_the_engine_silently_leaves_for_the_cpu_is_refused(engine, tmp_path):
-    gpus = [a for a in supervisor.ladder(engine[0]) if a.device is not None]
+    gpus = [a for a in supervisor.ladder(engine[0], lister=vulkan.list_devices) if a.device is not None]
     if not gpus:
         pytest.skip("no GPU here")
     # An index past the end makes ggml drop Vulkan and load the model on the CPU, still answering HTTP 200
-    bad = supervisor.Attempt("index past the end", {**gpus[0].env, "GGML_VK_VISIBLE_DEVICES": "99"}, gpus[0].flags,
-                             gpus[0].device)
+    bad = supervisor.Attempt("index past the end", {**gpus[0].env, "GGML_VK_VISIBLE_DEVICES": "99"}, gpus[0].device)
     srv = None
     try:
         with pytest.raises(supervisor.EngineError, match="fell back"):
@@ -70,12 +69,12 @@ def test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off(engine, tmp
     under Linux aborts with them during the warm-up, which must then reject that attempt. Both systems try them on
     here, though Linux does not by default."""
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)
-    gpus = supervisor.gpu_attempts(engine[0])
+    gpus = supervisor.gpu_attempts(engine[0], lister=vulkan.list_devices)
     n = next((n for n, (first, *_) in enumerate(gpus)
               if first.device.coopmat_off_attempt and not first.device.integrated), None)
     if n is None:
         pytest.skip("no discrete GPU with matrix cores on AMD's packaged Vulkan driver here")
-    attempts = supervisor.ladder(engine[0], f"gpu:{n}")
+    attempts = supervisor.ladder(engine[0], f"gpu:{n}", lister=vulkan.list_devices)
     assert [a.env.get("GGML_VK_DISABLE_COOPMAT") for a in attempts] == [None, "1"]
     srv = start(engine, attempts, tmp_path)
     try:
@@ -86,7 +85,7 @@ def test_amd_driver_with_matrix_cores_is_tried_with_them_on_then_off(engine, tmp
 
 
 def test_a_port_taken_while_the_model_loads_is_not_blamed_on_the_device(engine, tmp_path, monkeypatch):
-    cpu = supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])
+    cpu = supervisor.Attempt("CPU")
     with socket.socket() as busy:
         busy.bind(("127.0.0.1", 0))
         busy.listen()
@@ -104,7 +103,7 @@ def test_another_program_answering_on_the_port_is_not_taken_for_the_engine(engin
     threading.Thread(target=impostor.serve_forever, daemon=True).start()
     try:
         taken_first(monkeypatch, impostor.server_address[1])
-        srv = start(engine, [supervisor.Attempt("CPU", flags=["-ng", "-t", "4"])], tmp_path)
+        srv = start(engine, [supervisor.Attempt("CPU")], tmp_path)
         try:
             assert not srv.url.endswith(f":{impostor.server_address[1]}")
             assert srv.log_path.read_text(encoding="utf-8").count("# CPU:") == 2

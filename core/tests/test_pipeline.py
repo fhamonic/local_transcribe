@@ -31,7 +31,7 @@ class Run:
         self.record = tmp_path / "record.jsonl"
         monkeypatch.setenv("FAKE_WHISPER_RECORD", str(self.record))
         monkeypatch.setenv("FAKE_WHISPER_GPUS", GPUS)
-        for var in ("FAKE_WHISPER_FAULTS", "FAKE_WHISPER_LANGUAGES", "FAKE_WHISPER_TEXT"):
+        for var in ("FAKE_WHISPER_FAULTS", "FAKE_WHISPER_LANGUAGES", "FAKE_WHISPER_TEXT", "FAKE_WHISPER_DRIVER_GPUS"):
             monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
         monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])  # the fake shows every driver the same GPUs
@@ -223,6 +223,66 @@ def test_outside_windows_an_amd_driver_gpu_runs_with_cooperative_matrices_off_on
     assert run.started() == [("gpu0", "ggml-large-v3.bin")]
     assert (p["engine"]["attempt"], p["engine"]["env"], p["engine"]["failures"]) == (
         M_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"}, [])
+
+
+def command(model: str, dtw: str, *flags: str) -> list[str]:
+    """whisper-server's arguments, without its path, and with "<port>" for the port."""
+    return ["--host", "127.0.0.1", "--port", "<port>", "--model", model, "--no-flash-attn", "--dtw", dtw,
+            "--vad-model", "ggml-silero-v6.2.0.bin", "--print-progress", *flags]
+
+
+ON_GPU, ON_CPU = ("ggml-large-v3.bin", "large.v3"), ("ggml-large-v3-turbo-q8_0.bin", "large.v3.turbo")
+TURBO = ("ggml-large-v3-turbo.bin", "large.v3.turbo")
+COOPMAT_OFF = {"GGML_VK_DISABLE_COOPMAT": "1"}
+ICD = {"VK_ICD_FILENAMES": "radv.json", "VK_DRIVER_FILES": "radv.json"}
+# By default AMD's packaged driver, which hides RADV; through RADV's manifest, a GPU at -dev 1 that only RADV lists
+RADV_HIDDEN = ("Fake GPU M,AMD proprietary driver,coopmat", "Fake iGPU,radv,integrated;Fake GPU R,radv")
+
+
+@pytest.mark.parametrize("options, servers", [
+    pytest.param({"faults": "gpu0=crash,gpu1=cpu"}, [
+        (command(*ON_GPU, "-dev", "0"), {}), (command(*ON_GPU, "-dev", "1"), {}),
+        (command(*ON_CPU, "-ng", "-t", "6"), {})], id="down to the cpu"),
+    pytest.param({"amd": True, "faults": "gpu0+coopmat=crash"},
+                 [(command(*ON_GPU, "-dev", "0"), {}), (command(*ON_GPU, "-dev", "0"), COOPMAT_OFF)],
+                 id="matrix cores on then off"),
+    pytest.param({"amd": False}, [(command(*ON_GPU, "-dev", "0"), COOPMAT_OFF)], id="matrix cores off only"),
+    pytest.param({"device": "gpu:2"}, [(command(*ON_GPU, "-dev", "2"), {})], id="gpu:N"),
+    pytest.param({"device": "cpu"}, [(command(*ON_CPU, "-ng", "-t", "6"), {})], id="cpu"),
+    pytest.param({"faults": "gpu0=crash,gpu1=crash", "model": "large-v3-turbo"}, [
+        (command(*TURBO, "-dev", "0"), {}), (command(*TURBO, "-dev", "1"), {}),
+        (command(*TURBO, "-ng", "-t", "6"), {})], id="model chosen by hand"),
+    pytest.param({"drivers": RADV_HIDDEN}, [(command(*ON_GPU, "-dev", "1"), ICD)], id="gpu seen through its driver"),
+    pytest.param({"drivers": RADV_HIDDEN, "faults": "gpu1=crash"},
+                 [(command(*ON_GPU, "-dev", "1"), ICD), (command(*ON_GPU, "-dev", "0"), COOPMAT_OFF)],
+                 id="then the default driver"),
+])
+def test_each_attempt_starts_the_server_with_its_command_line_and_environment(run, monkeypatch, options, servers):
+    for var in [v for v in os.environ if v.startswith(("GGML_", "VK_", "MESA_VK_", "DISABLE_LAYER_"))]:
+        monkeypatch.delenv(var)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [dict(ICD)])
+    options = dict(options)
+    if "amd" in options:
+        amd_gpu(monkeypatch, options.pop("amd"))
+    if "drivers" in options:
+        default, radv = options.pop("drivers")
+        monkeypatch.setenv("FAKE_WHISPER_GPUS", default)
+        monkeypatch.setenv("FAKE_WHISPER_DRIVER_GPUS", json.dumps({ICD["VK_ICD_FILENAMES"]: radv}))
+        monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    folder = run(**options)
+    started = []
+    for r in run.records("started"):
+        argv = list(r["argv"])
+        argv[argv.index("--port") + 1] = "<port>"
+        started.append((argv, r["cwd"], r["env"]))
+    assert started == [(argv, str(run.tmp / "models"), env) for argv, env in servers]
+    listings = [] if options.get("device") == "cpu" else [{}, ICD]
+    listed = [(r["listed"], r["cwd"]) for r in run.records("listed")]
+    assert listed == [(env, str(run.server.parent)) for env in listings]
+    argv, env = servers[-1]
+    p = project(folder)
+    assert (p["engine"]["flags"], p["engine"]["env"]) == (argv[argv.index("--print-progress") + 1:], env)
 
 
 def test_bad_options_are_refused_before_anything_is_written(run):

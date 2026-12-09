@@ -1,5 +1,6 @@
-"""Requests to whisper-server's /inference."""
+"""whisper-server's device flags, and requests to its /inference."""
 import io
+import os
 import re
 import threading
 import time
@@ -7,6 +8,19 @@ import wave
 from pathlib import Path
 
 from local_transcribe import http
+
+
+def cpu_threads() -> int:
+    # whisper-server defaults to 4; the physical cores are what helps, and os.cpu_count() counts logical ones
+    return max(4, (os.cpu_count() or 8) // 2)
+
+
+def flags(attempt) -> list[str]:
+    """whisper-server's flags for a supervisor.Attempt: its GPU by the engine's -dev number, or the CPU."""
+    if attempt.device is not None:
+        return ["-dev", str(attempt.device.index)]
+    return ["-ng", "-t", str(cpu_threads())]
+
 
 # The request of sniff_machine (helpers/whisper_client.py), whose word-time mapping transcript.whisper_words() expects:
 # one word per segment, DTW token times, Silero VAD

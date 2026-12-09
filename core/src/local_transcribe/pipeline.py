@@ -15,7 +15,8 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import __version__, media, models, paths, proc, srt, steps, supervisor, transcript, whisper
+from local_transcribe import (__version__, media, models, paths, proc, srt, steps, supervisor, transcript, vulkan,
+                              whisper)
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -255,8 +256,8 @@ class Transcription:
         return {
             **self.key(model),
             "device": {"attempt": server.attempt.description, "backend": server.backend, "env": server.attempt.env,
-                       "flags": server.attempt.flags, "log": server.log_path.relative_to(self.logs.parent).as_posix(),
-                       "failures": self.failures},
+                       "flags": whisper.flags(server.attempt),
+                       "log": server.log_path.relative_to(self.logs.parent).as_posix(), "failures": self.failures},
             "language": language,
             "language_probabilities": ({k: detection[k] for k in whisper.LANGUAGES if k in detection}
                                        if detection else {}),
@@ -369,7 +370,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    attempts = supervisor.ladder(server_bin, device, report)
+    attempts = supervisor.ladder(server_bin, device, report, lister=vulkan.list_devices)
 
     folder.mkdir(parents=True, exist_ok=True)
     wav, json_path, transcript_path, project_path, subtitles = outputs(source, folder)

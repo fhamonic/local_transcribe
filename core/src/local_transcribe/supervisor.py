@@ -33,9 +33,9 @@ PORT_TRIES = 3
 
 @dataclass
 class Attempt:
+    """One way to run an engine. Engine-neutral: each engine turns it into its own flags (whisper.flags)."""
     description: str
     env: dict = field(default_factory=dict)
-    flags: list = field(default_factory=list)
     device: vulkan.Device | None = None  # None: CPU only
 
 
@@ -70,11 +70,6 @@ class Server:
                 self.process.wait()
 
 
-def cpu_threads() -> int:
-    # whisper-server defaults to 4; the physical cores are what helps, and os.cpu_count() counts logical ones
-    return max(4, (os.cpu_count() or 8) // 2)
-
-
 # Outside Windows, AMD's packaged driver aborted with cooperative matrices on in every run since Milestone 0: trying
 # them would cost every run that reaches such a GPU a model load and a crash, and record a failure in a project that
 # worked
@@ -83,30 +78,29 @@ TRY_COOPMAT_ON = sys.platform == "win32"
 
 def device_attempts(d: vulkan.Device) -> list[Attempt]:
     """The attempts on one GPU, in the order they are tried."""
-    on = Attempt(f"{d.name} ({d.driver})", dict(d.env), ["-dev", str(d.index)], d)
+    on = Attempt(f"{d.name} ({d.driver})", dict(d.env), d)
     if not d.coopmat_off_attempt:
         return [on]
-    off = Attempt(f"{d.name} ({d.driver}), cooperative matrices off", {**d.env, "GGML_VK_DISABLE_COOPMAT": "1"},
-                  ["-dev", str(d.index)], d)
+    off = Attempt(f"{d.name} ({d.driver}), cooperative matrices off", {**d.env, "GGML_VK_DISABLE_COOPMAT": "1"}, d)
     return [on, off] if TRY_COOPMAT_ON else [off]
 
 
-def gpu_attempts(server: Path, report=None) -> list[list[Attempt]]:
+def gpu_attempts(binary: Path, report=None, *, lister) -> list[list[Attempt]]:
     """For every GPU the engine can reach, integrated ones included, in the order `--device gpu:N` counts them (the
-    list `local-transcribe devices` prints): its attempts, in the order they are tried. `report` hears of listings
-    that failed."""
-    return [device_attempts(d) for d in vulkan.candidates(server, report)]
+    list `local-transcribe devices` prints): its attempts, in the order they are tried. `lister(binary, env)` is the
+    engine's own listing (vulkan.list_devices for whisper-server); `report` hears of listings that failed."""
+    return [device_attempts(d) for d in vulkan.candidates(binary, report, lister=lister)]
 
 
-def ladder(server: Path, device: str = "auto", report=None) -> list[Attempt]:
+def ladder(binary: Path, device: str = "auto", report=None, *, lister) -> list[Attempt]:
     """The attempts for `device`: "auto" (the discrete GPUs, then the CPU), "cpu", or "gpu:N" (the attempts of the
     N-th GPU of gpu_attempts(), and nothing else)."""
     if not re.fullmatch(r"auto|cpu|gpu:\d+", device):
         raise EngineError(f"unknown device {device!r}: use auto, cpu or gpu:N")
-    cpu = Attempt("CPU", flags=["-ng", "-t", str(cpu_threads())])
+    cpu = Attempt("CPU")
     if device == "cpu":
         return [cpu]
-    gpus = gpu_attempts(server, report)
+    gpus = gpu_attempts(binary, report, lister=lister)
     if device.startswith("gpu:"):
         n = int(device[4:])
         if n >= len(gpus):
@@ -183,7 +177,7 @@ def _launch(server: Path, model: Path, vad_model: Path, dtw: str, attempt: Attem
         model_arg, vad_arg = str(model), str(vad_model)
     port = free_port()
     cmd = [str(server), "--host", "127.0.0.1", "--port", str(port), "--model", model_arg, "--no-flash-attn",
-           "--dtw", dtw, "--vad-model", vad_arg, "--print-progress"] + attempt.flags
+           "--dtw", dtw, "--vad-model", vad_arg, "--print-progress"] + whisper.flags(attempt)
     log_start = log_path.stat().st_size
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"# {attempt.description}: {' '.join(cmd)}\n# in {model.parent}\n# env {attempt.env}\n")

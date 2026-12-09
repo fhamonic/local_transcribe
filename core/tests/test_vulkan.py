@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from local_transcribe import proc, supervisor, vulkan
+from local_transcribe import proc, supervisor, vulkan, whisper
 
 # Device lines whisper-server printed on the Milestone 0 machine (RX 7900 GRE and its CPU's integrated Radeon)
 RADV = """ggml_vulkan: Found 2 Vulkan devices:
@@ -68,8 +68,8 @@ def test_candidates_merge_the_drivers_and_put_discrete_and_workaround_free_first
     lists = {None: vulkan.parse_devices(AMD), "radv.json": vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}),
              "amd.json": vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})}
     monkeypatch.setattr(vulkan, "icd_manifests", lambda: [Path("radv.json"), Path("amd.json")])
-    monkeypatch.setattr(vulkan, "list_devices", lambda server, env=None: lists[(env or {}).get("VK_ICD_FILENAMES")])
-    got = vulkan.candidates(Path("whisper-server"))
+    got = vulkan.candidates(Path("whisper-server"),
+                            lister=lambda binary, env: lists[(env or {}).get("VK_ICD_FILENAMES")])
     assert [(d.name.split(" (")[0], d.driver, d.env.get("VK_ICD_FILENAMES")) for d in got] == [
         ("Radeon RX 7900 GRE", "radv", "radv.json"),
         ("Radeon RX 7900 GRE", "AMD proprietary driver", None),
@@ -82,33 +82,66 @@ AMD_OFF = AMD_ON + ", cooperative matrices off"
 
 
 def both_drivers(monkeypatch):
-    """The Milestone 0 machine on Linux: each GPU through RADV and through AMD's driver, in candidates()' order."""
-    devices = vulkan.parse_devices(RADV, {"VK_ICD_FILENAMES": "radv.json"}) + vulkan.parse_devices(AMD)
-    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: sorted(
-        devices, key=lambda d: (d.integrated, d.amd_packaged_driver)))
+    """The lister of the Milestone 0 machine on Linux: AMD's driver by default, RADV through its own manifest."""
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [{"VK_ICD_FILENAMES": "radv.json"}])
+    return lambda binary, env: vulkan.parse_devices(RADV if env else AMD, env)
 
 
 def test_ladder(monkeypatch):
-    both_drivers(monkeypatch)
+    lister = both_drivers(monkeypatch)
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
-    auto = supervisor.ladder(Path("whisper-server"))
+    auto = supervisor.ladder(Path("whisper-server"), lister=lister)
     # The discrete GPUs only, AMD's driver with cooperative matrices on and then off, then the CPU
     assert [a.description for a in auto] == ["Radeon RX 7900 GRE (RADV GFX1100) (radv)", AMD_ON, AMD_OFF, "CPU"]
-    assert auto[0].flags == ["-dev", "0"] and auto[0].env == {"VK_ICD_FILENAMES": "radv.json"}
-    assert [(a.env, a.flags, a.device) for a in auto[1:3]] == [
+    assert whisper.flags(auto[0]) == ["-dev", "0"] and auto[0].env == {"VK_ICD_FILENAMES": "radv.json"}
+    assert [(a.env, whisper.flags(a), a.device) for a in auto[1:3]] == [
         ({}, ["-dev", "0"], auto[1].device), ({"GGML_VK_DISABLE_COOPMAT": "1"}, ["-dev", "0"], auto[1].device)]
-    assert auto[3].device is None and auto[3].flags[0] == "-ng"
-    assert [a.description for a in supervisor.ladder(Path("x"), "cpu")] == ["CPU"]
-    picked = supervisor.ladder(Path("x"), "gpu:2")  # the integrated GPU, asked for by number
-    assert len(picked) == 1 and picked[0].device.integrated and picked[0].flags == ["-dev", "1"]
+    assert auto[3].device is None and whisper.flags(auto[3])[0] == "-ng"
+    assert [a.description for a in supervisor.ladder(Path("x"), "cpu", lister=lister)] == ["CPU"]
+    picked = supervisor.ladder(Path("x"), "gpu:2", lister=lister)  # the integrated GPU, asked for by number
+    assert len(picked) == 1 and picked[0].device.integrated and whisper.flags(picked[0]) == ["-dev", "1"]
+
+
+def test_whisper_server_gets_the_gpus_number_or_the_cpu_with_half_the_logical_cores(monkeypatch):
+    igpu = vulkan.parse_devices(RADV)[1]
+    assert whisper.flags(supervisor.Attempt("iGPU", {}, igpu)) == ["-dev", "1"]
+    monkeypatch.setattr(whisper.os, "cpu_count", lambda: 12)
+    assert whisper.flags(supervisor.Attempt("CPU")) == ["-ng", "-t", "6"]
+    monkeypatch.setattr(whisper.os, "cpu_count", lambda: 2)
+    assert whisper.flags(supervisor.Attempt("CPU")) == ["-ng", "-t", "4"]
+
+
+def test_the_ladder_asks_the_engines_own_lister_once_per_driver_environment(monkeypatch):
+    m0 = both_drivers(monkeypatch)
+    asked = []
+
+    def lister(binary, env):
+        asked.append((binary, env))
+        return m0(binary, env)
+    monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
+    engine = Path("another-engine")
+    attempts = supervisor.ladder(engine, lister=lister)
+    assert asked == [(engine, None), (engine, {"VK_ICD_FILENAMES": "radv.json"})]
+    assert [a.description for a in attempts] == ["Radeon RX 7900 GRE (RADV GFX1100) (radv)", AMD_OFF, "CPU"]
+    assert supervisor.ladder(engine, "cpu", lister=lister) == [supervisor.Attempt("CPU")] and len(asked) == 2
+
+
+def test_no_entry_point_falls_back_to_whisper_servers_listing(monkeypatch):
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])
+    for call in (lambda: vulkan.candidates(Path("another-engine")),
+                 lambda: supervisor.gpu_attempts(Path("another-engine")),
+                 lambda: supervisor.ladder(Path("another-engine"))):
+        with pytest.raises(TypeError, match="lister"):
+            call()
 
 
 def test_an_amd_driver_device_with_matrix_cores_is_tried_with_them_on_then_off(monkeypatch):
     amd = vulkan.parse_devices(AMD)
     assert [d.coopmat_off_attempt for d in amd + vulkan.parse_devices(RADV)] == [True, False, False, False]
-    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: amd)
+    monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
-    assert [[(a.description, a.env) for a in attempts] for attempts in supervisor.gpu_attempts(Path("x"))] == [
+    gpus = supervisor.gpu_attempts(Path("x"), lister=lambda binary, env: amd)
+    assert [[(a.description, a.env) for a in attempts] for attempts in gpus] == [
         [(AMD_ON, {}), (AMD_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"})],
         [("AMD Radeon Graphics (AMD proprietary driver)", {})]]
     d = vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})[0]
@@ -118,36 +151,36 @@ def test_an_amd_driver_device_with_matrix_cores_is_tried_with_them_on_then_off(m
 
 def test_outside_windows_an_amd_driver_device_with_matrix_cores_gets_them_off_only(monkeypatch):
     assert supervisor.TRY_COOPMAT_ON == (sys.platform == "win32")
-    both_drivers(monkeypatch)
+    lister = both_drivers(monkeypatch)
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", False)
-    assert [(a.description, a.env) for a in supervisor.ladder(Path("x"))] == [
+    assert [(a.description, a.env) for a in supervisor.ladder(Path("x"), lister=lister)] == [
         ("Radeon RX 7900 GRE (RADV GFX1100) (radv)", {"VK_ICD_FILENAMES": "radv.json"}),
         (AMD_OFF, {"GGML_VK_DISABLE_COOPMAT": "1"}), ("CPU", {})]
-    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1")] == [AMD_OFF]
-    assert [a.env for a in supervisor.ladder(Path("x"), "gpu:3")] == [{}]  # no matrix cores: nothing to turn off
+    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1", lister=lister)] == [AMD_OFF]
+    # No matrix cores: nothing to turn off
+    assert [a.env for a in supervisor.ladder(Path("x"), "gpu:3", lister=lister)] == [{}]
     d = vulkan.parse_devices(AMD, {"VK_ICD_FILENAMES": "amd.json"})[0]
     assert [a.env for a in supervisor.device_attempts(d)] == [
         {"VK_ICD_FILENAMES": "amd.json", "GGML_VK_DISABLE_COOPMAT": "1"}]
 
 
 def test_gpu_n_takes_every_attempt_on_the_nth_gpu_that_devices_lists(monkeypatch):
-    both_drivers(monkeypatch)
+    lister = both_drivers(monkeypatch)
     monkeypatch.setattr(supervisor, "TRY_COOPMAT_ON", True)  # Windows
-    listed = supervisor.gpu_attempts(Path("x"))
+    listed = supervisor.gpu_attempts(Path("x"), lister=lister)
     assert [[(a.device.integrated, a.device.driver) for a in attempts] for attempts in listed] == [
         [(False, "radv")], [(False, "AMD proprietary driver")] * 2, [(True, "radv")], [(True, "AMD proprietary driver")]]
     for n, attempts in enumerate(listed):
-        assert supervisor.ladder(Path("x"), f"gpu:{n}") == attempts
-    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1")] == [AMD_ON, AMD_OFF]
+        assert supervisor.ladder(Path("x"), f"gpu:{n}", lister=lister) == attempts
+    assert [a.description for a in supervisor.ladder(Path("x"), "gpu:1", lister=lister)] == [AMD_ON, AMD_OFF]
     with pytest.raises(supervisor.EngineError, match="no GPU number 4: 4 found"):
-        supervisor.ladder(Path("x"), "gpu:4")
+        supervisor.ladder(Path("x"), "gpu:4", lister=lister)
 
 
 @pytest.mark.parametrize("device", ["gpu0", "cuda", "GPU:0", "gpu:", "gpu:x", "gpu:-1", ""])
-def test_an_unknown_device_is_refused(device, monkeypatch):
-    monkeypatch.setattr(vulkan, "candidates", lambda server, report=None: vulkan.parse_devices(RADV))
+def test_an_unknown_device_is_refused(device):
     with pytest.raises(supervisor.EngineError, match="unknown device"):
-        supervisor.ladder(Path("x"), device)
+        supervisor.ladder(Path("x"), device, lister=lambda binary, env: vulkan.parse_devices(RADV))
 
 
 TWINS = """ggml_vulkan: 0 = NVIDIA GeForce RTX 3090 (NVIDIA) | uma: 0 | fp16: 1 | matrix cores: NV_coopmat2
@@ -157,8 +190,7 @@ ggml_vulkan: 1 = NVIDIA GeForce RTX 3090 (NVIDIA) | uma: 0 | fp16: 1 | matrix co
 
 def test_twin_cards_both_stay(monkeypatch):
     monkeypatch.setattr(vulkan, "icd_manifests", lambda: [Path("nvidia.json")])
-    monkeypatch.setattr(vulkan, "list_devices", lambda server, env=None: vulkan.parse_devices(TWINS, env))
-    got = vulkan.candidates(Path("x"))
+    got = vulkan.candidates(Path("x"), lister=lambda binary, env: vulkan.parse_devices(TWINS, env))
     assert [(d.index, d.env) for d in got] == [(0, {}), (1, {})]
 
 
@@ -172,9 +204,8 @@ ggml_vulkan: 1 = AMD Radeon 780M Graphics (AMD proprietary driver) | uma: 1 | fp
 def test_on_windows_a_gpu_hidden_by_amds_layer_is_found(monkeypatch):
     monkeypatch.setattr(vulkan, "sys", SimpleNamespace(platform="win32"))
     off = {"DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1": "1"}
-    monkeypatch.setattr(vulkan, "list_devices",
-                        lambda server, env=None: vulkan.parse_devices(BOTH if env == off else SWITCHABLE, env))
-    got = vulkan.candidates(Path("x"))
+    got = vulkan.candidates(Path("x"),
+                            lister=lambda binary, env: vulkan.parse_devices(BOTH if env == off else SWITCHABLE, env))
     assert [(d.name, d.index, d.env) for d in got] == [("NVIDIA GeForce RTX 4060 Laptop GPU", 0, off),
                                                         ("AMD Radeon 780M Graphics", 0, {})]
 
@@ -227,14 +258,13 @@ def test_a_listing_that_fails_is_reported_and_leaves_the_others_and_the_cpu(monk
 
     monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [{"VK_ICD_FILENAMES": "amd.json",
                                                                 "VK_DRIVER_FILES": "amd.json"}])
-    monkeypatch.setattr(vulkan, "list_devices", list_devices)
     told = []
-    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append)] == [
+    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append, lister=list_devices)] == [
         "Radeon RX 7900 GRE (RADV GFX1100) (radv)", "CPU"]
     assert told == ["no GPU listed with VK_ICD_FILENAMES=amd.json VK_DRIVER_FILES=amd.json: whisper-server --help "
                     "ended with killed by SIGSEGV"]
     lists[None] = crash  # the default listing fails too: the CPU is still tried
-    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append)] == ["CPU"]
+    assert [a.description for a in supervisor.ladder(Path("x"), report=told.append, lister=list_devices)] == ["CPU"]
     assert len(told) == 3
 
 

@@ -100,7 +100,7 @@ def records(path: Path) -> list[dict]:
 
 
 def attempt(fake, description="CPU", device=None, **env) -> supervisor.Attempt:
-    return supervisor.Attempt(description, {"FAKE_RECORD": str(fake[3]), **env}, ["-ng"], device)
+    return supervisor.Attempt(description, {"FAKE_RECORD": str(fake[3]), **env}, device)
 
 
 def start(fake, a, log_dir) -> supervisor.Server:

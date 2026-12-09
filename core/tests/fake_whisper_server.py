@@ -3,9 +3,11 @@ writes the log lines the supervisor and whisper.py read, and serves /health and 
 from the request.
 
 `--help` prints one ggml_vulkan line per entry of FAKE_WHISPER_GPUS: "name,driver[,integrated][,coopmat]", entries
-separated by ";". A server runs on "cpu" when started with -ng, else on "gpuN" for -dev N. FAKE_WHISPER_FAULTS gives
-devices a fault, as in "gpu0=crash,gpu1=die"; "gpuN+coopmat=..." applies only while gpuN runs with cooperative
-matrices on (its entry has coopmat, and GGML_VK_DISABLE_COOPMAT is not 1):
+separated by ";". FAKE_WHISPER_DRIVER_GPUS (JSON, driver manifest: entries) replaces that list, for --help and -dev
+alike, while VK_ICD_FILENAMES names one of its manifests: a driver that the loader's default choice hides. A server
+runs on "cpu" when started with -ng, else on "gpuN" for -dev N. FAKE_WHISPER_FAULTS gives devices a fault, as in
+"gpu0=crash,gpu1=die"; "gpuN+coopmat=..." applies only while gpuN runs with cooperative matrices on (its entry has
+coopmat, and GGML_VK_DISABLE_COOPMAT is not 1):
 - exit: exits with code 3 while loading;
 - cpu: the model goes to the CPU whatever -dev says, as with a wrong device index;
 - crash: killed by its first request, as AMD's packaged driver on Linux is by the warm-up, and like it drops the
@@ -18,7 +20,8 @@ matrices on (its entry has coopmat, and GGML_VK_DISABLE_COOPMAT is not 1):
 FAKE_WHISPER_LANGUAGES is what detection hears (JSON; default {"en": 0.95, "fr": 0.02}). {} stands for no speech: like
 the real server, it then logs no detected language and answers with its previous request's probabilities.
 FAKE_WHISPER_TEXT is what a transcription hears, one word per segment spread over the audio. FAKE_WHISPER_RECORD names a
-file that gets a JSON line for each start, request and SIGTERM.
+file that gets a JSON line for each listing (--help), start, request and SIGTERM; listings and starts carry the
+variables that steer devices (GGML_*, VK_*, MESA_VK_*, DISABLE_LAYER_*) as the server got them.
 
 executable() writes a launcher the supervisor starts like the real binary: on Linux a script whose shebang is this
 Python. Windows starts only .exe files, so it would need an .exe launcher, such as distlib's (the one pip writes for
@@ -62,8 +65,14 @@ def note(entry: dict) -> None:
             f.write(json.dumps(entry) + "\n")
 
 
+def steering_env() -> dict:
+    return {k: v for k, v in os.environ.items() if k.startswith(("GGML_", "VK_", "MESA_VK_", "DISABLE_LAYER_"))}
+
+
 def gpus() -> list[list[str]]:
-    return [entry.split(",") for entry in os.environ.get("FAKE_WHISPER_GPUS", "").split(";") if entry]
+    by_driver = json.loads(os.environ.get("FAKE_WHISPER_DRIVER_GPUS") or "{}")
+    listed = by_driver.get(os.environ.get("VK_ICD_FILENAMES"), os.environ.get("FAKE_WHISPER_GPUS", ""))
+    return [entry.split(",") for entry in listed.split(";") if entry]
 
 
 def help_text() -> None:
@@ -114,6 +123,7 @@ def transcription(fields: dict, seconds: float, heard: dict) -> dict:
 
 def main(args: list[str]) -> None:
     if "--help" in args or "-h" in args:
+        note({"listed": steering_env(), "cwd": os.getcwd()})
         help_text()
         return
     device = "cpu" if "-ng" in args else f"gpu{args[args.index('-dev') + 1] if '-dev' in args else 0}"
@@ -121,7 +131,8 @@ def main(args: list[str]) -> None:
     entry = gpus()[int(device[3:])] if device != "cpu" and int(device[3:]) < len(gpus()) else []
     coopmat = "coopmat" in entry[2:] and os.environ.get("GGML_VK_DISABLE_COOPMAT") != "1"
     fault = (faults.get(f"{device}+coopmat") if coopmat else None) or faults.get(device)
-    note({"started": device, "coopmat": coopmat, "argv": args, "cwd": os.getcwd(), "pid": os.getpid()})
+    note({"started": device, "coopmat": coopmat, "argv": args, "cwd": os.getcwd(), "pid": os.getpid(),
+          "env": steering_env()})
     signal.signal(signal.SIGTERM, lambda *a: (note({"terminated": device, "pid": os.getpid()}), os._exit(0)))
     if fault == "exit":
         sys.exit(3)

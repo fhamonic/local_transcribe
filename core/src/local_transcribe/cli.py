@@ -9,7 +9,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import paths, pipeline, proc, supervisor, whisper
+from local_transcribe import paths, pipeline, proc, supervisor, vulkan, whisper
 
 COMMANDS = ("transcribe", "devices")
 
@@ -128,7 +128,7 @@ def main(argv=None) -> int:
 def run(args, console: Console) -> int:
     server = paths.whisper_server(args.whisper_server)
     if args.command == "devices":
-        gpus = supervisor.gpu_attempts(server, console.report)
+        gpus = supervisor.gpu_attempts(server, console.report, lister=vulkan.list_devices)
         for n, attempts in enumerate(gpus):
             d = attempts[0].device
             kind = f"integrated: used only with --device gpu:{n}" if d.integrated else "discrete"

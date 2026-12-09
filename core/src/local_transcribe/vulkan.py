@@ -126,15 +126,15 @@ def other_driver_envs() -> list[dict]:
     return [{"VK_ICD_FILENAMES": str(m), "VK_DRIVER_FILES": str(m)} for m in icd_manifests()]
 
 
-def candidates(server: Path, report=None) -> list[Device]:
-    """Every (driver, device) way the engine can reach a GPU: first as the loader offers them by default, then through
-    other_driver_envs(). Discrete GPUs come before integrated ones; duplicates (the same device through the same
-    driver) are dropped. A listing that fails is told to `report` and skipped: one broken driver must not hide the
-    others, nor the CPU."""
+def candidates(binary: Path, report=None, *, lister) -> list[Device]:
+    """Every (driver, device) way the engine can reach a GPU, as `lister(binary, env)` lists them: first as the loader
+    offers them by default, then through other_driver_envs(). Discrete GPUs come before integrated ones; duplicates
+    (the same device through the same driver) are dropped. A listing that fails is told to `report` and skipped: one
+    broken driver must not hide the others, nor the CPU."""
     listings = []
     for env in [None, *other_driver_envs()]:
         try:
-            listings.append(list_devices(server, env))
+            listings.append(lister(binary, env))
         except ListingFailed as e:
             if report:
                 report(f"no GPU listed{' with ' + ' '.join(f'{k}={v}' for k, v in env.items()) if env else ''}: {e}")

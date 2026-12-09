@@ -92,7 +92,7 @@ def test_ctrl_c_is_cancelled_with_130(stub, capsys):
 
 def test_a_file_alone_is_transcribed(stub, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(supervisor, "gpu_attempts", lambda server, report=None: [])
+    monkeypatch.setattr(supervisor, "gpu_attempts", lambda server, report=None, *, lister: [])
     Path("devices").touch()
     video = FIXTURES / "jfk.mp3"
     assert cli.main([str(video)]) == 0 and stub.calls[-1].source == video

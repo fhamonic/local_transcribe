@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import media, supervisor, whisper
+from local_transcribe import media, supervisor, vulkan, whisper
 from conftest import ENGINE_MODEL, VAD_MODEL
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -312,7 +312,8 @@ def test_detection_finds_speech_after_a_minute_of_silence_or_music(engine, ffmpe
     music_jfk = intro_then_jfk(tmp_path / "music_jfk.wav", MUSIC, 60)
     music = intro_then_jfk(tmp_path / "music.wav", MUSIC, 60, speech=False)
     srv = supervisor.start_first_working(server, folder / ENGINE_MODEL, folder / VAD_MODEL, "large.v3.turbo",
-                                         supervisor.ladder(server), tmp_path / "logs", report=lambda m: None)
+                                         supervisor.ladder(server, lister=vulkan.list_devices), tmp_path / "logs",
+                                         report=lambda m: None)
     try:
         # Sent whole and without VAD, these gave en 0.31 and 0.51: Whisper heard only the intro
         for wav in (silence_jfk, music_jfk):
