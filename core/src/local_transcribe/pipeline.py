@@ -1,5 +1,5 @@
-"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript and subtitles (PLAN.md 5.5,
-milestones 1 and 2)."""
+"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text (PLAN.md
+5.5, milestones 1 and 2)."""
 import contextlib
 import errno
 import hashlib
@@ -11,19 +11,23 @@ import secrets
 import subprocess
 import tempfile
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import requests
 
-from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, srt, steps, supervisor,
-                              transcript, vulkan, whisper)
+from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, speakers, srt, steps,
+                              supervisor, text, transcript, vulkan, whisper)
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
 CPU_MODEL = "large-v3-turbo-q8_0"  # 3.8x real time on an 8-core desktop CPU, against 1.7x for large-v3
 VAD_MODEL = "silero-v6.2.0"
 FULL_NAMES = {"fr": "french", "en": "english"}  # verbose_json names languages in full
+# Words left without a speaker are warned from this share of the words, and from this many words: with
+# speakers.JOIN_GAP_MS, none of Milestone 0's 30 recordings reaches 2%
+UNLABELLED_WARN_SHARE = 0.02
+UNLABELLED_WARN_MIN = 20
 
 
 def whisper_models() -> list[str]:
@@ -47,8 +51,11 @@ def write_json(path: Path, data) -> None:
 
 
 def outputs(source: Path, folder: Path) -> list[Path]:
+    """The files the core writes in the project `folder`; the last, the subtitles with speakers beside subtitles
+    edited by hand, only when needed."""
     return [folder / name for name in ("audio.wav", "whisper.json", "diarization.json", "transcript.json",
-                                       "project.json", f"{source.stem}.srt")]
+                                       "project.json", f"{source.stem}.srt", f"{source.stem}.txt",
+                                       f"{source.stem}.speakers.srt")]
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -369,14 +376,16 @@ def _listed_once(lister):
 
 
 def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, redo: bool, earlier_block, fetch,
-              report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path]]:
+              report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path], dict | None]:
     """The speakers step: (project.json's `diarization` block, the step's record or None when it failed, whether this
-    run made the result, the log folders to remove once project.json names it). An engine that is missing or fails
-    leaves the run without speakers and with a warning; diarization.json is written when the run made a result."""
+    run made the result, the log folders to remove once project.json names it, diarization.json's content or None
+    when it failed). An engine that is missing or fails leaves the run without speakers and with a warning;
+    diarization.json is written when the run made a result, and when a reused one's turns are not those its
+    engine_output gives under this code."""
     if binary is None:
         reason = diarize.not_installed()
         warn(f"no speakers: {reason}")
-        return {"failures": [], "error": reason}, None, False, []
+        return {"failures": [], "error": reason}, None, False, [], None
     path, logs = folder / "diarization.json", folder / "logs/diarize"
     earlier = _read_json(path)
     # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
@@ -388,10 +397,16 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
         data, record, made = step.run()
     except EngineError as e:
         warn(f"no speakers: {e}")
-        return {"failures": step.failures, "error": str(e)}, None, False, []
+        return {"failures": step.failures, "error": str(e)}, None, False, [], None
     if made:
         write_json(path, data)
-    return diarize.summary(record, reused=not made), record, made, keep
+    else:
+        # From NeMo's own output: a file made under another overlap rule, or edited by hand, gives this code's turns
+        rebuilt = diarize.turns(data["engine_output"])
+        if any(data[k] != turns for k, turns in rebuilt.items()):
+            data = {**data, **rebuilt}
+            write_json(path, data)
+    return diarize.summary(record, reused=not made), record, made, keep, data
 
 
 def _recorded(exports, path: Path):
@@ -404,17 +419,32 @@ def _recorded(exports, path: Path):
     return next((entry for name, entry in exports.items() if _same_file(path.parent / name, path)), None)
 
 
-def _export(path: Path, text: str, exports, warn, pending) -> str | list:
-    """Writes `text` to `path` unless the file there was edited since the core wrote it, which its entry in
-    project.json's `exports` tells; returns the entry to record. Before the file is replaced, `pending(hashes)` records
-    the hashes it may then hold, for a run that stops before project.json gets the new entry: an entry that is a list
-    holds such hashes, each of them the core's. A file with no entry is written over, as Milestone 1 did."""
+def _hashes(entry) -> list | None:
+    """The hashes of an entry of project.json's `exports`: a str, or a list after a run that stopped; None for none."""
+    return [entry] if isinstance(entry, str) else entry if isinstance(entry, list) else None
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = False) -> str | list | None:
+    """Writes `text` to `path` unless the file there is to be kept, which `warn` is told; returns the entry to record
+    in project.json's `exports`, None for none. A file is kept when it was edited since the core wrote it, which its
+    entry in `exports` tells, and, with `ours_only`, when it has no entry and differs from `text`: the core did not
+    write it. Without `ours_only`, a file with no entry is written over, as Milestone 1 did. Before the file is
+    replaced, `pending(hashes)` records the hashes it may then hold, for a run that stops before project.json gets the
+    new entry: an entry that is a list holds such hashes, each of them the core's."""
     recorded = _recorded(exports, path)
-    new = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    new = _sha256(text)
     there = models.sha256(path) if path.is_file() else None
     if there == new:
         return new  # not replaced: a player holding it open on Windows would fail the run for nothing
-    ours = [recorded] if isinstance(recorded, str) else recorded if isinstance(recorded, list) else None
+    ours = _hashes(recorded)
+    if there is not None and ours is None and ours_only:
+        warn(f"{path.name} is in the project folder but local-transcribe did not write it: kept as it is; to have it "
+             "written, delete or rename it and run again")
+        return None
     if there is not None and ours is not None and there not in ours:
         warn(f"{path.name} was edited since it was written: kept as it is, without this run's changes; to have it "
              "written again, delete it and run again")
@@ -422,6 +452,115 @@ def _export(path: Path, text: str, exports, warn, pending) -> str | list:
     pending([h for h in (there, new) if h is not None])
     write_text(path, text)
     return new
+
+
+def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str, named: bool, plain: str, earlier,
+             warn, record) -> dict:
+    """Writes the subtitles `srt_text` and the text `plain` through _export(), and returns project.json's `exports`:
+    an entry per file the core wrote. Subtitles edited by hand are kept; when this run's have speakers' names (`named`)
+    that the edited ones cannot have, those go to `speakers_srt` instead. Once the subtitles are written again,
+    `speakers_srt` is removed unless it was edited. `record(exports)` writes the entries known so far to
+    project.json, before a file is replaced."""
+    known = {}  # by name: the earlier entries of these files, replaced as each is exported
+    for path in (subtitles, speakers_srt, text_path):
+        if _hashes(entry := _recorded(earlier, path)) is not None:
+            known[path.name] = entry
+
+    def export(path: Path, content: str, ours_only: bool) -> str | None:
+        """The warning when the file was kept, else None."""
+        told = []
+        entry = _export(path, content, known, told.append, lambda hashes: record({**known, path.name: hashes}),
+                        ours_only)
+        if entry is None:
+            known.pop(path.name, None)
+        else:
+            known[path.name] = entry
+        return told[0] if told else None
+
+    told = [export(subtitles, srt_text, ours_only=False)]
+    # Kept, the subtitles were edited: they miss this run's names unless this run's subtitles are those recorded
+    if told[0] and named and _sha256(srt_text) not in _hashes(known[subtitles.name]):
+        aside = export(speakers_srt, srt_text, ours_only=True)
+        told = [told[0], aside] if aside else [
+            f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
+            f"speakers, are in {speakers_srt.name}; to have {subtitles.name} written again, delete it and run again"]
+    elif not told[0] and speakers_srt.name in known and speakers_srt.is_file():
+        # An edited copy stays, with its entry; so does one held open on Windows, readable or not, for a later run
+        with contextlib.suppress(OSError):
+            if models.sha256(speakers_srt) in _hashes(known[speakers_srt.name]):
+                speakers_srt.unlink()
+                known.pop(speakers_srt.name)
+    if not speakers_srt.is_file():
+        known.pop(speakers_srt.name, None)
+    told.append(export(text_path, plain, ours_only=True))
+    for warning in told:
+        if warning:
+            warn(warning)
+    return known
+
+
+@dataclass(frozen=True)
+class _Said:
+    """Who says what: the speakers of the words and sentences, as transcript.json, the exports and project.json take
+    them."""
+    sentences: list[transcript.Sentence]  # cut at speaker changes as well when two speakers have words
+    labels: list[str | None]  # each word's speaker
+    sentence_labels: list[str | None]  # each sentence's
+    names: list[str | None] | None  # srt.cues()'s and text.render()'s: None for fewer than two speakers
+    letters: dict[str, str]  # {label: letter}, in letter order; {} without speakers
+    seconds: dict[str, float]  # each label's exclusive speech
+    attachment: speakers.Attachment | None  # None without speakers
+
+
+def _said(words: list[transcript.Word], content: dict | None) -> _Said:
+    """The speakers of `words` from diarization.json's `content`; None: without speakers."""
+    if content is None:
+        attachment, labels, letters, seconds = None, [None] * len(words), {}, {}
+    else:
+        exclusive = content["exclusive_diarization"]
+        attachment = speakers.attach(words, exclusive, content["diarization"])
+        labels, letters, seconds = attachment.labels, speakers.letters(exclusive), speakers.seconds(exclusive)
+    sentences = transcript.sentences(words, transcript.speaker_starts([w.text for w in words], labels))
+    sentence_labels = transcript.sentence_labels(sentences, labels)
+    return _Said(sentences, labels, sentence_labels, speakers.names(sentence_labels, letters), letters, seconds,
+                 attachment)
+
+
+def _transcript(language: str, words: list[transcript.Word], said: _Said) -> dict:
+    """transcript.json: the speakers in letter order; each word and sentence as in Milestone 1, then its speaker's
+    index in `speakers` (None for none); and each word that other speakers' turns overlap, with their indexes."""
+    index = {None: None, **{label: k for k, label in enumerate(said.letters)}}
+    overlaps = said.attachment.overlaps if said.attachment is not None else []
+    return {
+        "language": language,
+        "speakers": [{"label": label, "letter": letter, "seconds": said.seconds[label]}
+                     for label, letter in said.letters.items()],
+        "words": [[w.start_ms, w.end_ms, w.text, w.prob, index[label]] for w, label in zip(words, said.labels)],
+        "sentences": [[s.first, s.last, s.start_ms, s.end_ms, s.text, index[label]]
+                      for s, label in zip(said.sentences, said.sentence_labels)],
+        "overlaps": [[i, sorted(index[label] for label in others)] for i, others in enumerate(overlaps) if others],
+    }
+
+
+def _project_speakers(said: _Said) -> list[dict]:
+    """project.json's `speakers`: transcript.json's, each with how many words it has."""
+    return [{"label": label, "letter": letter, "seconds": said.seconds[label], "words": said.labels.count(label)}
+            for label, letter in said.letters.items()]
+
+
+def unlabelled_warning(labels: list[str | None]) -> str | None:
+    """The warning for the words left without a speaker (`labels`, each word's), when they are UNLABELLED_WARN_SHARE
+    of the words or more and UNLABELLED_WARN_MIN words or more; else None."""
+    n = labels.count(None)
+    if n < UNLABELLED_WARN_MIN or n / len(labels) < UNLABELLED_WARN_SHARE:
+        return None
+    return f"{n} words ({100 * n / len(labels):.1f}%) have no speaker: nemo-speech found none at or near them"
+
+
+def _how_many(words: int, sentences: int) -> str:
+    """"1 word, 1 sentence", "14 words, 6 sentences"."""
+    return ", ".join(f"{n} {what}" if n == 1 else f"{n} {what}s" for n, what in ((words, "word"),
+                                                                                (sentences, "sentence")))
 
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
@@ -432,7 +571,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
     transcription. Everything that can be refused is checked before anything is written. The audio, the transcription
     and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
-    the speakers cannot be found, the run ends normally without them, with a warning."""
+    the speakers cannot be found, the run ends normally without them, with a warning. The subtitles and the text
+    (<stem>.txt) name the speakers when two or more have words."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in whisper_models():
@@ -454,7 +594,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     attempts = supervisor.ladder(server_bin, device, report, lister=whisper_lister)
 
     folder.mkdir(parents=True, exist_ok=True)
-    wav, json_path, _, transcript_path, project_path, subtitles = outputs(source, folder)
+    wav, json_path, _, transcript_path, project_path, subtitles, text_path, speakers_srt = outputs(source, folder)
     # A folder given with -o may hold another source's project: its id and records are not this one's
     before = _read_json(project_path)
     if not _is_project_of(before, source):
@@ -534,9 +674,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         warn(f"Whisper hears {heard} ({result.get('detected_language_probability', 0):.2f}) in the audio it "
              f"transcribed in {FULL_NAMES[language]}; if the subtitles are in the wrong language, run again with "
              "--language fr or --language en")
-    diarization, diarize_record, diarized, diarize_keep = None, None, False, []
+    diarization, diarize_record, diarized, diarize_keep, content = None, None, False, [], None
     if speakers:
-        diarization, diarize_record, diarized, diarize_keep = _speakers(
+        diarization, diarize_record, diarized, diarize_keep, content = _speakers(
             nemo_bin, folder, pcm, device, redo, earlier.get("diarization"), fetch, report, warn,
             whisper_gpus=lambda: vulkan.candidates(server_bin, lister=whisper_lister))
         if diarized:
@@ -544,15 +684,13 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         elif diarize_record is not None:
             reused.append("diarize")
     words = transcript.whisper_words(result)
-    sentences = transcript.sentences(words)
-    write_json(transcript_path, {
-        "language": language,
-        "words": [[w.start_ms, w.end_ms, w.text, w.prob] for w in words],
-        "sentences": [[s.first, s.last, s.start_ms, s.end_ms, s.text] for s in sentences],
-    })
-    exports = {subtitles.name: _export(
-        subtitles, srt.render(srt.cues(words, sentences)), earlier.get("exports"), warn,
-        pending=lambda hashes: write_json(project_path, {**interim, "exports": {subtitles.name: hashes}}))}
+    said = _said(words, content)
+    if said.attachment is not None and (unlabelled := unlabelled_warning(said.labels)) is not None:
+        warn(unlabelled)
+    write_json(transcript_path, _transcript(language, words, said))
+    exports = _exports(subtitles, speakers_srt, text_path, srt.render(srt.cues(words, said.sentences, said.names)),
+                       said.names is not None, text.render(said.sentences, said.names), earlier.get("exports"), warn,
+                       record=lambda known: write_json(project_path, {**interim, "exports": known}))
     write_json(project_path, {
         **project,
         "language": language,
@@ -561,6 +699,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "model": record["model"]["name"],
         "engine": record["device"],
         "diarization": diarization,
+        "speakers": _project_speakers(said),
+        "attach": said.attachment.counts if said.attachment is not None else None,
         "warnings": warnings,
         "reused": reused,
         "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
@@ -571,10 +711,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         _remove_log(log)
+    files = f"subtitles: {subtitles}; text: {text_path}"
     if made:
         took = record["seconds"]
-        report(f"{len(words)} words, {len(sentences)} sentences in {took:.0f} s "
-               f"({info.duration_s / max(took, 1e-9):.1f}x real time); subtitles: {subtitles}")
+        report(f"{_how_many(len(words), len(said.sentences))} in {took:.0f} s "
+               f"({info.duration_s / max(took, 1e-9):.1f}x real time); {files}")
     else:
-        report(f"{len(words)} words, {len(sentences)} sentences; subtitles: {subtitles}")
+        report(f"{_how_many(len(words), len(said.sentences))}; {files}")
     return subtitles

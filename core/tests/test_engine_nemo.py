@@ -1,8 +1,10 @@
 """With a real nemo-speech: two_voices.mp3 diarized on each attempt of this machine's ladder, a device that does not
-exist, a models folder named with accents and kanji, and the command line end to end with both real engines. Skipped
-without LT_NEMO_SPEECH and LT_MODELS_DIR (see conftest.py); the end to end test also needs whisper-server's."""
+exist, a models folder named with accents and kanji, and the command line end to end with both real engines, down to
+the speakers' names in the subtitles and the text. Skipped without LT_NEMO_SPEECH and LT_MODELS_DIR (see conftest.py);
+the end to end test also needs whisper-server's."""
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -130,9 +132,18 @@ def test_command_line_end_to_end_with_both_engines_then_reused(engine, nemo_engi
     p = json.loads((out / "project.json").read_text(encoding="utf-8"))
     assert (p["diarization"]["labels"], p["diarization"]["reused"]) == (2, False)
     assert [w for w in p["warnings"] if "speakers" in w or "nemo-speech" in w] == []
+    # Voice X, then Y, then X again, X and Y the two letters, whichever voice speaks more and gets A: in the text's
+    # named headers, and in the subtitles' prefixes
+    exports = {name: (out / name).read_text(encoding="utf-8") for name in ("two_voices.srt", "two_voices.txt")}
+    named = [line[len("[00:00:00] "):] for line in exports["two_voices.txt"].splitlines()
+             if re.fullmatch(r"\[\d\d:\d\d:\d\d\] .+", line)]
+    assert len(named) == 3 and named[0] == named[2] != named[1] and set(named) == {"Speaker A", "Speaker B"}, named
+    prefixes = re.findall(r"^(Speaker [A-Z]): ", exports["two_voices.srt"], re.MULTILINE)
+    assert prefixes == named
     capsys.readouterr()
     assert cli.main(args) == 0
     assert ("reusing diarization.json: same audio, nemo-speech, model and preset (2 speakers, made on "
             f"{p['diarization']['attempt']}); --redo diarizes again") in capsys.readouterr().err
     p = json.loads((out / "project.json").read_text(encoding="utf-8"))
     assert p["reused"] == ["audio", "transcribe", "diarize"] and p["diarization"]["reused"] is True
+    assert {name: (out / name).read_text(encoding="utf-8") for name in exports} == exports

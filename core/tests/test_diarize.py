@@ -14,9 +14,12 @@ import pytest
 import requests
 
 import fake_nemo_speech
-from local_transcribe import cli, diarize, media, models, nemo, pipeline, steps, supervisor, vulkan
-from test_pipeline import (A, B, GPUS, Stopped, changed_manifest, diarization_json, gpus, project, replace_with_a_tone,
-                           run, stopped_at)  # noqa: F401  run: the fixture
+from local_transcribe import cli, diarize, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
+from local_transcribe.speakers import attach
+from local_transcribe.transcript import Word, sentences
+from test_pipeline import (A, B, GPUS, M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Stopped,
+                           changed_manifest, diarization_json, gpus, project, replace_with_a_tone, run,  # noqa: F401
+                           stopped_at)  # run: the fixture
 from test_supervisor import gone
 
 
@@ -142,10 +145,11 @@ class Speakers:
 
     def __call__(self, faults: str = "", device: str = "auto", redo: bool = False) -> tuple[dict, dict | None, bool]:
         """(project.json's diarization block, the step's record, whether this call made it). `warnings` holds this
-        call's; the block goes to the next call as project.json would hold it."""
+        call's, `content` the diarization.json content it gave; the block goes to the next call as project.json would
+        hold it."""
         self.monkeypatch.setenv("FAKE_NEMO_FAULTS", faults)
         self.warnings = []
-        self.block, record, made, _ = pipeline._speakers(
+        self.block, record, made, _, self.content = pipeline._speakers(
             self.nemo, self.folder, self.pcm, device, redo, self.block, self.fetch, self.messages.append,
             self.warnings.append, whisper_gpus=lambda: vulkan.candidates(self.nemo, lister=nemo.lister()))
         return self.block, record, made
@@ -199,13 +203,162 @@ def test_speakers_are_found_on_the_first_discrete_gpu_and_written_with_their_rec
     assert speaker_logs(folder) == [("attempt0", A)]
 
 
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def transcript_json(folder: Path) -> dict:
+    return json.loads(read(folder / "transcript.json"))
+
+
+def without_speakers(folder: Path) -> bool:
+    """Whether the run in `folder` gave Milestone 1's subtitles and sentences, a text with times only, and no
+    speakers in transcript.json and project.json."""
+    t, p = transcript_json(folder), project(folder)
+    return ((read(folder / "talk.srt"), read(folder / "talk.txt")) == (M1_SRT, M1_TEXT)
+            and [s[:5] for s in t["sentences"]] == M1_SENTENCES and [s[5] for s in t["sentences"]] == [None]
+            and all(len(w) == 5 and w[4] is None for w in t["words"]) and (t["speakers"], t["overlaps"]) == ([], [])
+            and (p["speakers"], p["attach"]) == ([], None))
+
+
+def test_the_words_take_the_speaker_of_the_turn_they_are_in_and_the_exports_name_them(run):
+    folder = run()
+    t, p = transcript_json(folder), project(folder)
+    # speaker_1 has 6 s of the 11 alone, speaker_2 5 s: A and B, indexes 0 and 1
+    assert t["speakers"] == [{"label": "speaker_1", "letter": "A", "seconds": 6.0},
+                             {"label": "speaker_2", "letter": "B", "seconds": 5.0}]
+    # The stand-in's words start every 0.786 s, at 10 ms steps, and end where they start; Milestone 1's four items first
+    starts = [0, 790, 1570, 2360, 3140, 3930, 4710, 5500, 6290, 7070, 7860, 8640, 9430, 10210]
+    said = ["And", "so,", "my", "fellow", "Americans,", "ask", "not", "what", "your", "country", "can", "do", "for",
+            "you."]
+    assert t["words"] == [[ms, ms, f" {w}", 0.9, k] for ms, w, k in zip(starts, said, [0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1,
+                                                                                         0, 0, 1])]
+    # Cut at each change of speaker; "my", at 1.575 s, is in speaker_1's turn and in speaker_2's, which started later
+    assert t["sentences"] == [[0, 2, 0, 1570, "And so, my", 0], [3, 5, 2360, 3930, "fellow Americans, ask", 1],
+                              [6, 7, 4710, 5500, "not what", 0], [8, 10, 6290, 7860, "your country can", 1],
+                              [11, 12, 8640, 9430, "do for", 0], [13, 13, 10210, 10210, "you.", 1]]
+    assert t["overlaps"] == [[2, [1]]] and list(t) == ["language", "speakers", "words", "sentences", "overlaps"]
+    assert p["speakers"] == [{**s, "words": 7} for s in t["speakers"]]
+    assert p["attach"] == {"in_turn": 14, "nearest": 0, "joined": 0, "unlabelled": 0, "unit": 0, "overlapped": 1,
+                           "short_runs": 2, "short_runs_in_overlap": 0}
+    assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == (SPEAKERS_SRT, SPEAKERS_TEXT)
+    files = re.escape(f"subtitles: {folder / 'talk.srt'}; text: {folder / 'talk.txt'}")
+    assert re.fullmatch(rf"14 words, 6 sentences in \d+ s \([\d.]+x real time\); {files}", run.messages[-1])
+
+
+def test_one_speaker_gets_no_names_and_words_far_from_its_turns_are_warned_by_the_word(run, monkeypatch):
+    # 44 words of 0.25 s; one turn, to 2 s; from 4.5 s, 13 words that each end a sentence with a " ?" of its own
+    said = " ".join(["Un"] * 18 + ["Non ?"] * 13)
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", said)
+    monkeypatch.setenv("FAKE_NEMO_SEGMENTS", json.dumps([[0.0, 2.0, 1]]))
+    folder = run()
+    t, p = transcript_json(folder), project(folder)
+    assert [w[4] for w in t["words"]] == [0] * 18 + [None] * 26
+    # 8 words in the turn, 2 within 0.5 s of it, 8 joined to them within 2 s; 13 hosts and their 13 " ?" without
+    assert p["attach"] == {"in_turn": 8, "nearest": 2, "joined": 8, "unlabelled": 13, "unit": 13, "overlapped": 0,
+                           "short_runs": 0, "short_runs_in_overlap": 0}
+    assert p["speakers"] == [{"label": "speaker_1", "letter": "A", "seconds": 2.0, "words": 18}]
+    # Counted in words, not hosts: 13 hosts alone would be under 20
+    assert p["warnings"] == ["26 words (59.1%) have no speaker: nemo-speech found none at or near them"]
+    # Cut at punctuation alone, and the subtitles as without speakers: no names, and times alone in the text
+    words = [Word(text, start, end, prob) for start, end, text, prob, _ in t["words"]]
+    assert [s[:5] for s in t["sentences"]] == [[s.first, s.last, s.start_ms, s.end_ms, s.text]
+                                               for s in sentences(words)]
+    assert [s[5] for s in t["sentences"]] == [0] + [None] * 12
+    assert read(folder / "talk.srt") == srt.render(srt.cues(words, sentences(words)))
+    assert read(folder / "talk.txt") == f"[00:00:00]\n{said}\n"
+
+
+def test_words_follow_the_turns_a_reused_diarization_json_is_given_again(run):
+    folder = run()
+    first, made = transcript_json(folder), diarization_json(folder)
+    data = diarization_json(folder)
+    # Milestone 0's rule gave the overlap from 1.5 to 2 s to speaker_2, whose turn started last
+    old = data["exclusive_diarization"]
+    old["speaker_1"][0], old["speaker_2"][0] = [0.0, 1.5], [1.5, 4.0]
+    (folder / "diarization.json").write_text(json.dumps(data), encoding="utf-8")
+    words = [Word(text, start, end, prob) for start, end, text, prob, _ in first["words"]]
+    assert attach(words, old, data["diarization"]).labels[2] == "speaker_2"
+    run.messages[:] = []
+    run()
+    p = project(folder)
+    assert p["reused"] == ["audio", "transcribe", "diarize"] and p["diarization"]["reused"] is True
+    assert run.messages[2].startswith("reusing diarization.json: ")
+    assert diarization_json(folder) == made and transcript_json(folder) == first
+
+
+def test_no_turn_at_all_warns_of_every_word_unlike_a_run_without_speakers(run, monkeypatch):
+    said = " ".join(["Word"] * 24 + ["end."])
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", said)
+    monkeypatch.setenv("FAKE_NEMO_SEGMENTS", "[]")
+    folder = run()
+    t, p = transcript_json(folder), project(folder)
+    assert p["diarization"]["labels"] == 0 and (t["speakers"], t["overlaps"], p["speakers"]) == ([], [], [])
+    assert all(w[4] is None for w in t["words"]) and [s[5] for s in t["sentences"]] == [None]
+    assert p["attach"] == {"in_turn": 0, "nearest": 0, "joined": 0, "unlabelled": 25, "unit": 0, "overlapped": 0,
+                           "short_runs": 0, "short_runs_in_overlap": 0}
+    assert p["warnings"] == ["25 words (100.0%) have no speaker: nemo-speech found none at or near them"]
+    words = [Word(text, start, end, prob) for start, end, text, prob, _ in t["words"]]
+    exports = (srt.render(srt.cues(words, sentences(words))), f"[00:00:00]\n{said}\n")
+    assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == exports
+    # Without the step, nemo-speech looked for no one: the words are not said to be without a speaker
+    for options, warnings in (({"speakers": False}, []),
+                              ({"nemo_bin": None}, [f"no speakers: {diarize.not_installed()}"])):
+        run(**options)
+        p = project(folder)
+        assert (p["warnings"], p["attach"]) == (warnings, None)
+        assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == exports
+
+
+def said_with(segments: list, words: list[Word]) -> pipeline._Said:
+    """pipeline._said() of `words`, with the diarization.json turns that nemo-speech's [start s, end s, speaker]
+    `segments` give."""
+    return pipeline._said(words, diarize.turns({"segments": [{"start": a, "end": b, "speaker": n}
+                                                             for a, b, n in segments]}))
+
+
+def test_the_speakers_are_listed_and_indexed_in_letter_order_and_overlaps_by_index():
+    # Alone, speaker_3 speaks 7.5 s, speaker_2 3 s, speaker_1 0.5 s: the letters' order is neither the labels' nor
+    # that of their first turns, which exclusive_diarization keeps
+    words = [Word(text, ms, ms, 0.9)
+             for text, ms in ((" One", 200), (" two", 1200), (" three", 3200), (" four.", 5000))]
+    said = said_with([[0.0, 3.0, 2], [0.5, 3.5, 1], [1.0, 11.0, 3]], words)
+    assert list(said.letters.items()) == [("speaker_3", "A"), ("speaker_2", "B"), ("speaker_1", "C")]
+    t = pipeline._transcript("en", words, said)
+    assert t["speakers"] == [{"label": "speaker_3", "letter": "A", "seconds": 7.5},
+                             {"label": "speaker_2", "letter": "B", "seconds": 3.0},
+                             {"label": "speaker_1", "letter": "C", "seconds": 0.5}]
+    assert [w[4] for w in t["words"]] == [1, 1, 2, 0]
+    assert [s[4:] for s in t["sentences"]] == [["One two", 1], ["three", 2], ["four.", 0]]
+    # "two", in speaker_2's turn, is also in speaker_1's and speaker_3's, C and A
+    assert t["overlaps"] == [[1, [0, 2]], [2, [0]]]
+    assert pipeline._project_speakers(said) == [{**s, "words": n} for s, n in zip(t["speakers"], [1, 2, 1])]
+
+
+def test_the_letters_go_by_the_speech_each_speaker_has_alone():
+    # speaker_2's first turn lies inside speaker_1's: 10 s of turns, but 5 s alone against speaker_1's 6
+    words = [Word(" One", 3000, 3000, 0.9), Word(" two.", 8000, 8000, 0.9)]
+    said = said_with([[0.0, 6.0, 1], [1.0, 5.0, 2], [5.0, 11.0, 2]], words)
+    assert (said.letters, said.names) == ({"speaker_1": "A", "speaker_2": "B"}, ["Speaker A", "Speaker B"])
+
+
+def test_with_one_speaker_a_sentence_has_the_speaker_one_of_its_words_has():
+    # One turn, from 5 s: the first three words are too far from it to take it, as nearest or joined
+    words = [Word(f" {text}", ms, ms, 0.9) for text, ms in (("One", 0), ("two", 500), ("three", 1000), ("four", 5500),
+                                                            ("five.", 6000))]
+    said = said_with([[5.0, 11.0, 1]], words)
+    t = pipeline._transcript("en", words, said)
+    assert [w[4] for w in t["words"]] == [None, None, None, 0, 0] and said.names is None
+    assert [s[4:] for s in t["sentences"]] == [["One two three four five.", 0]]
+
+
 def test_speakers_are_found_after_the_transcription_and_before_the_transcript(run, monkeypatch):
     written = []
     real = pipeline.write_text
     monkeypatch.setattr(pipeline, "write_text", lambda path, text: (written.append(path.name), real(path, text))[1])
     run()
     assert [name for name in written if name != "project.json"] == ["whisper.json", "diarization.json",
-                                                                     "transcript.json", "talk.srt"]
+                                                                     "transcript.json", "talk.srt", "talk.txt"]
     assert written[-1] == "project.json"
     # Fetched lazily, once the transcription is done
     assert run.fetched == ["silero-v6.2.0", "large-v3", nemo.MODEL]
@@ -238,7 +391,7 @@ def test_when_every_attempt_fails_the_command_ends_normally_with_one_warning_and
     assert [line for line in err.splitlines() if "warning" in line] == [f"warning: no speakers: "
                                                                         f"{p['diarization']['error']}"]
     assert p["warnings"] == [f"no speakers: {p['diarization']['error']}"] and "diarize" not in p["steps"]
-    assert (folder / "talk.srt").is_file() and (folder / "transcript.json").is_file()
+    assert without_speakers(folder)
     assert not (folder / "diarization.json").exists()
 
 
@@ -328,7 +481,7 @@ def test_without_nemo_speech_the_run_warns_and_ends_without_speakers(run):
     assert reason.startswith(f"nemo-speech is not installed (put it in {run.tmp / 'data/engines/nemo'}, ")
     p = project(folder)
     assert p["warnings"] == [f"no speakers: {reason}"] and p["diarization"] == {"failures": [], "error": reason}
-    assert "diarize" not in p["steps"] and (folder / "talk.srt").is_file()
+    assert "diarize" not in p["steps"] and without_speakers(folder)
     assert not (folder / "diarization.json").exists() and not (folder / "logs/diarize").exists()
 
 
@@ -338,10 +491,12 @@ def test_no_speakers_skips_the_step_and_leaves_an_earlier_result_alone(run):
     run(speakers=False)
     p = project(folder)
     assert p["diarization"] is None and "diarize" not in p["steps"] and p["reused"] == ["audio", "transcribe"]
-    assert p["warnings"] == [] and run.nemo_runs() == ran
+    assert p["warnings"] == [] and run.nemo_runs() == ran and without_speakers(folder)
+    assert run.messages[-1] == f"14 words, 1 sentence; subtitles: {folder / 'talk.srt'}; text: {folder / 'talk.txt'}"
     assert diarization_json(folder) == made and speaker_logs(folder) == [("attempt0", A)]
     run()
     assert project(folder)["diarization"]["reused"] is True
+    assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == (SPEAKERS_SRT, SPEAKERS_TEXT)
 
 
 @pytest.mark.parametrize("problem", ["not executable", "a model path it cannot be given",
@@ -537,6 +692,32 @@ def test_a_diarization_json_without_valid_turns_is_made_again(speakers, damage):
         text = json.dumps(data)
     path.write_text(text)
     assert speakers()[2] and len(speakers.nemo_runs("diarize")) == 2
+
+
+@pytest.mark.parametrize("damage", ["made under the old overlap rule", "labels swapped", "a turn moved"])
+def test_a_reused_diarization_json_gets_the_turns_its_engine_output_gives_and_keeps_the_rest(speakers, monkeypatch,
+                                                                                              damage):
+    speakers()
+    path = speakers.folder / "diarization.json"
+    made = json.loads(read(path))
+    data = {**json.loads(read(path)), "later": {"kept": True}}  # a key of a later version
+    exclusive = data["exclusive_diarization"]
+    if damage == "made under the old overlap rule":
+        exclusive["speaker_1"][0], exclusive["speaker_2"][0] = [0.0, 1.5], [1.5, 4.0]
+    elif damage == "labels swapped":
+        data["exclusive_diarization"] = {"speaker_1": exclusive["speaker_2"], "speaker_2": exclusive["speaker_1"]}
+    else:
+        data["diarization"]["speaker_2"][0] = [1.0, 4.0]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    written = []
+    real = pipeline.write_text
+    monkeypatch.setattr(pipeline, "write_text", lambda p, text: (written.append(p.name), real(p, text))[1])
+    for _ in range(2):  # rewritten, then left as it is
+        block, _, made_now = speakers()
+        assert not made_now and block["reused"] is True and speakers.messages[-1].startswith("reusing diarization.json")
+        assert speakers.content == json.loads(read(path)) == {**made, "later": {"kept": True}}
+        assert list(json.loads(read(path))) == list(data)
+    assert written == ["diarization.json"] and len(speakers.nemo_runs("diarize")) == 1
 
 
 @pytest.mark.parametrize("labels", [7, 8])

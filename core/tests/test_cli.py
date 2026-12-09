@@ -15,7 +15,7 @@ import pytest
 import fake_nemo_speech
 import fake_whisper_server
 from local_transcribe import cli, diarize, nemo, pipeline, proc, supervisor
-from test_pipeline import run  # noqa: F401  the fixture
+from test_pipeline import M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, run  # noqa: F401  the fixture
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -284,7 +284,28 @@ def test_transcribe_end_to_end(run, capsys):
     assert "\rtranscribing: 100%\n" in err and "\rdownloading large-v3: 100%\n" in err
     assert "\rdownloading nemotron-3-diarization-q8_0: 100%\n" in err and "warning" not in err
     folder = run.source.parent / "talk.mp3.transcript"
-    assert (folder / "talk.srt").is_file() and (folder / "diarization.json").is_file()
+    assert (folder / "talk.srt").read_text(encoding="utf-8") == SPEAKERS_SRT
+    assert (folder / "talk.txt").read_text(encoding="utf-8") == SPEAKERS_TEXT
+    assert (folder / "diarization.json").is_file()
+    assert err.splitlines()[-1].endswith(f"; subtitles: {folder / 'talk.srt'}; text: {folder / 'talk.txt'}")
+
+
+def test_transcribe_without_speakers_writes_milestone_1s_subtitles_byte_for_byte(run, capsys):
+    folder = run.tmp / "project"
+    code = cli.main(["transcribe", str(run.source), "-o", str(folder), "--no-speakers", "--whisper-server",
+                     str(run.server), "--nemo-speech", str(run.nemo), "--models-dir", str(run.tmp / "models")])
+    err = capsys.readouterr().err
+    assert code == 0, err
+    assert run.nemo_runs() == [] and "warning" not in err
+    assert (folder / "talk.srt").read_bytes() == M1_SRT.encode("utf-8")
+    assert (folder / "talk.txt").read_text(encoding="utf-8") == M1_TEXT
+    t = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
+    assert [s[:5] for s in t["sentences"]] == M1_SENTENCES and [s[5] for s in t["sentences"]] == [None]
+    assert {len(w) for w in t["words"]} == {5} and {w[4] for w in t["words"]} == {None}
+    assert (t["speakers"], t["overlaps"]) == ([], [])
+    p = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    assert (p["diarization"], p["speakers"], p["attach"]) == (None, [], None)
+    assert err.splitlines()[-1].startswith("14 words, 1 sentence in ")
 
 
 CHILD = """

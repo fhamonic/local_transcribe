@@ -1,6 +1,7 @@
 import pytest
 
-from local_transcribe.transcript import Word, sentences, split_on_punctuation, whisper_words
+from local_transcribe.transcript import (Word, sentence_labels, sentences, speaker_starts, split_on_punctuation,
+                                         whisper_words)
 
 
 def segment(text, start, end, tokens):
@@ -137,3 +138,37 @@ def test_sentences_join_the_words_as_whisper_spaced_them():
     out = sentences(words)
     assert [(s.first, s.last, s.start_ms, s.end_ms, s.text) for s in out] == [
         (0, 2, 0, 900, "Bonjour, toi."), (3, 5, 1500, 1800, "Et vous ?")]
+
+
+A, B = "speaker_1", "speaker_2"
+TEXTS = [" Bonjour", ",", " toi", ".", " Oui", " merci", " et", " vous", " ?", " Bien", "."]
+
+
+@pytest.mark.parametrize("labels, starts", [
+    # Two labels: punctuation starts and label changes, None among the labels
+    ([A, A, A, A, B, B, A, A, A, A, A], [0, 4, 6, 9]),
+    ([A, A, A, A, A, A, None, None, None, B, B], [0, 4, 6, 9]),
+    ([None, None, A, A, A, A, A, A, A, B, B], [0, 2, 4, 9]),
+    # One label, or none: the punctuation's starts alone
+    ([A, A, A, A, None, None, A, A, A, A, A], [0, 4, 9]),
+    ([None] * 11, [0, 4, 9]),
+])
+def test_sentences_are_cut_where_the_speaker_changes_when_two_speakers_have_words(labels, starts):
+    assert speaker_starts(TEXTS, labels) == starts
+
+
+def test_sentences_cut_at_speaker_changes_have_one_speaker_each():
+    words = [Word(t, 100 * i, 100 * i + 80, 1.0) for i, t in enumerate(TEXTS)]
+    labels = [A, A, A, A, B, B, None, None, None, B, B]
+    out = sentences(words, speaker_starts(TEXTS, labels))
+    assert [(s.first, s.last, s.start_ms, s.end_ms, s.text) for s in out] == [
+        (0, 3, 0, 380, "Bonjour, toi."), (4, 5, 400, 580, "Oui merci"), (6, 8, 600, 880, "et vous ?"),
+        (9, 10, 900, 1080, "Bien.")]
+    assert sentence_labels(out, labels) == [A, B, None, B]
+
+
+def test_with_one_speaker_a_sentence_has_it_when_one_of_its_words_has_it():
+    words = [Word(t, 100 * i, 100 * i + 80, 1.0) for i, t in enumerate(TEXTS)]
+    labels = [None, None, None, None, None, A, None, None, None, None, None]
+    out = sentences(words, speaker_starts(TEXTS, labels))
+    assert sentence_labels(out, labels) == [None, A, None]

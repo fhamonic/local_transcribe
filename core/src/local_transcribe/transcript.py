@@ -118,6 +118,23 @@ def split_on_punctuation(texts: list[str]) -> list[int]:
     return starts
 
 
+def speaker_starts(texts: list[str], labels: list[str | None]) -> list[int]:
+    """The sentence starts of split_on_punctuation() and, when two labels or more have words, every index where a
+    word's label differs from the word before it (None counts as a label there): each sentence then has one label, or
+    None. With one label or none, the starts are split_on_punctuation()'s alone, so a one-speaker video keeps the
+    subtitles it had without speakers."""
+    starts = split_on_punctuation(texts)
+    if len(set(labels) - {None}) < 2:
+        return starts
+    return sorted(set(starts) | {i for i in range(1, len(labels)) if labels[i] != labels[i - 1]})
+
+
+def sentence_labels(sentences: list[Sentence], labels: list[str | None]) -> list[str | None]:
+    """Each sentence's speaker: the first label among its words' `labels`, else None. Cut at speaker_starts(), that is
+    the one label its words have; when only one label has words, a sentence has it if one of its words has it."""
+    return [next((label for label in labels[s.first:s.last + 1] if label is not None), None) for s in sentences]
+
+
 def sentences(words: list[Word], starts: list[int] | None = None) -> list[Sentence]:
     """The words cut into sentences at `starts` (split_on_punctuation() by default)."""
     if starts is None:

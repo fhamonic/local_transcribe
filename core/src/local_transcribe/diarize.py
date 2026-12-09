@@ -76,16 +76,22 @@ def describe_model(name: str, preset: str) -> str:
     return f"{source} {name.rpartition('-')[2]}, {preset}"
 
 
-def content(output: dict, record: dict, duration_s: float) -> dict:
-    """diarization.json from nemo-speech's output: each label's turns as NeMo gave them (they may overlap another
-    label's), the same turns made exclusive, and NeMo's output with its input named by its bare name."""
-    turns = [(s["start"], s["end"], f"speaker_{s['speaker']}") for s in output["segments"]]
+def turns(output: dict) -> dict:
+    """diarization.json's turns from nemo-speech's output: `diarization`, each label's turns as NeMo gave them (they
+    may overlap another label's), and `exclusive_diarization`, the same turns made exclusive."""
+    found = [(s["start"], s["end"], f"speaker_{s['speaker']}") for s in output["segments"]]
     overlapping = {}
-    for start, end, label in sorted(turns, key=lambda t: t[0]):  # the labels in exclusive()'s order
+    for start, end, label in sorted(found, key=lambda t: t[0]):  # the labels in exclusive()'s order
         overlapping.setdefault(label, []).append([start, end])
-    return {"diarization": overlapping,
-            "exclusive_diarization": exclusive(turns),
-            "speaker_embeddings": {label: None for label in overlapping},
+    return {"diarization": overlapping, "exclusive_diarization": exclusive(found)}
+
+
+def content(output: dict, record: dict, duration_s: float) -> dict:
+    """diarization.json from nemo-speech's output: its turns(), and NeMo's output with its input named by its bare
+    name."""
+    derived = turns(output)
+    return {**derived,
+            "speaker_embeddings": {label: None for label in derived["diarization"]},
             "duration": round(duration_s, 3),
             "model": describe_model(record["model"]["name"], record["parameters"]["preset"]),
             # Its own "file" is the input's absolute path: a project folder moved or shared must not carry it

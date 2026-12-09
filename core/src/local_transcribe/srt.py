@@ -1,7 +1,8 @@
 """SubRip subtitles from the words and sentences of a transcript."""
+import bisect
 from dataclasses import dataclass
 
-from local_transcribe.transcript import Sentence, Word, join
+from local_transcribe.transcript import Sentence, Word, join, split_on_punctuation
 
 MAX_LINE = 42  # characters per line, the common broadcast limit
 MAX_LINES = 2
@@ -29,17 +30,22 @@ def timestamp(ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
 
 
-def _units(texts: list[str], width: int = MAX_LINE) -> list[slice]:
+def _units(texts: list[str], width: int = MAX_LINE, quotes: int = 0, lead: int = 0) -> list[slice]:
     """The texts in runs that no line or cue break may split. A text joins the run before it when no space comes
     before it (Whisper's "," or "."), when it is closing punctuation (" ?", " »", a straight quote that closes an open
-    one), or when the run has no letter or digit yet (an opening " «" stays with the word after it)."""
-    starts, quotes, alnum = [], 0, False
+    one), or when the run has no letter or digit yet (an opening " «" stays with the word after it). `quotes` counts
+    the straight quotes before the texts in their sentence; `lead` the characters before the first run on its line (a
+    speaker's name)."""
+    starts, alnum = [], False
     for i, text in enumerate(texts):
         t = text.strip()
         closing = t != "" and set(t) <= _CLOSING | {'"'} and ('"' not in t or quotes % 2 == 1)
         joins = starts and (not alnum or closing or not text[:1].isspace())
-        # A run of several texts (" ... ... ...", " ♪ ♪ ♪") stops where it would no longer fit on one line
-        if not joins or (i - starts[-1] > 1 and len(_text(texts[starts[-1]:i + 1])) > width):
+        # A run of several texts (" ... ... ...", " ♪ ♪ ♪") stops where it would no longer fit on one line. The
+        # first leaves room for `lead` only while it has no letter: after one, what it holds is punctuation that
+        # closes it, which must not start a line
+        room = width - lead if len(starts) == 1 and not alnum else width
+        if not joins or (i - starts[-1] > 1 and len(_text(texts[starts[-1]:i + 1])) > room):
             starts.append(i)
             alnum = False
         alnum = alnum or any(ch.isalnum() for ch in t)
@@ -72,19 +78,27 @@ def wrap(text: str, width: int = MAX_LINE) -> list[str] | None:
     return _lines([_text(texts[u]) for u in _units(texts, width)], width)
 
 
-def _fits(units: list[list[Word]]) -> bool:
+def _texts(units: list[list[Word]], prefix: str = "") -> list[str]:
+    """The units' texts, the prefix glued to the first: a line break falls only between units, so the prefix stays
+    with the first word."""
+    texts = [_text(w.text for w in u) for u in units]
+    texts[0] = prefix + texts[0]
+    return texts
+
+
+def _fits(units: list[list[Word]], prefix: str = "") -> bool:
     words = [w for u in units for w in u]
     span = max(max(x.start_ms, x.end_ms) for x in words) - words[0].start_ms
-    return span <= MAX_CUE_MS and _lines([_text(w.text for w in u) for u in units], MAX_LINE) is not None
+    return span <= MAX_CUE_MS and _lines(_texts(units, prefix), MAX_LINE) is not None
 
 
-def _chunks(words: list[Word]) -> list[list[list[Word]]]:
+def _chunks(words: list[Word], prefix: str = "", quotes: int = 0) -> list[list[list[Word]]]:
     """A sentence's words in chunks that each fit one cue (MAX_LINES lines, MAX_CUE_MS), each chunk a list of the
-    sentence's _units(). A full chunk is cut after its last comma, semicolon or colon when that leaves at least 30% of
-    it, else after its last unit."""
+    sentence's _units(); the first chunk's first line starts with `prefix`. A full chunk is cut after its last comma,
+    semicolon or colon when that leaves at least 30% of it, else after its last unit."""
     chunks, current = [], []
-    for unit in (words[u] for u in _units([w.text for w in words])):
-        if current and not _fits(current + [unit]):
+    for unit in (words[u] for u in _units([w.text for w in words], quotes=quotes, lead=len(prefix))):
+        if current and not _fits(current + [unit], "" if chunks else prefix):
             cut = len(current)
             for j in range(len(current), 0, -1):
                 if current[j - 1][-1].text.rstrip().endswith((",", ";", ":")) and j >= 0.3 * len(current):
@@ -101,16 +115,34 @@ def _chunks(words: list[Word]) -> list[list[list[Word]]]:
     return chunks
 
 
-def cues(words: list[Word], sentences: list[Sentence]) -> list[Cue]:
+def cues(words: list[Word], sentences: list[Sentence], names: list[str | None] | None = None) -> list[Cue]:
     """One cue per sentence, or per piece of a sentence that does not fit one cue, in the order of the words. A cue
     starts at its first word, but not before zero nor before a millisecond after the cue before it (word times can go
-    back); it lasts at most MAX_CUE_MS and ends by the next cue's start."""
-    raw = []
-    for s in sentences:
-        for chunk in _chunks([w for w in words[s.first:s.last + 1] if w.text.strip()]):
-            texts = [_text(w.text for w in u) for u in chunk]
+    back); it lasts at most MAX_CUE_MS and ends by the next cue's start.
+
+    `names` is None (no speakers), or one entry per sentence: its speaker's display name, or None. The first cue of
+    each speaker's run starts with "<name>: " on its first line, within the line's width: the first cue, and a cue
+    whose sentence's name differs from that of the cue before it (None counts as a name there), when its name is not
+    None. A first unit with letters too long to fit beside the name (a long word and the punctuation after it) runs
+    over by the name at most.
+
+    A sentence cut at a speaker change, within a sentence of split_on_punctuation(), keeps the straight quotes opened
+    before it open."""
+    said = [w.text for w in words]
+    punctuation = split_on_punctuation(said)
+    raw, previous = [], None
+    for i, s in enumerate(sentences):
+        name = None if names is None else names[i]
+        prefix = f"{name}: " if name is not None and name != previous else ""
+        p = punctuation[bisect.bisect_right(punctuation, s.first) - 1]
+        quotes = sum(t.count('"') for t in said[p:s.first])
+        chunks = _chunks([w for w in words[s.first:s.last + 1] if w.text.strip()], prefix, quotes)
+        for n, chunk in enumerate(chunks):
+            texts = _texts(chunk, prefix if n == 0 else "")
             lines = _lines(texts, MAX_LINE) or [" ".join(texts)]  # a unit too long for one line stays whole
             raw.append((chunk[0][0].start_ms, max(max(w.start_ms, w.end_ms) for u in chunk for w in u), lines))
+        if chunks:  # a sentence of blank words has no cue, so it neither starts nor ends a run
+            previous = name
     starts = []
     for start, _, _ in raw:
         starts.append(max(start, starts[-1] + 1 if starts else 0))

@@ -2,6 +2,7 @@
 during the requests, the language warnings, the project folder rules and the files it writes. Every run here also
 finds the speakers; test_diarize.py tests that step."""
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,23 @@ from test_supervisor import gone
 FIXTURES = Path(__file__).parent / "fixtures"
 GPUS = "Fake GPU A,radv;Fake GPU B,radv;Fake iGPU,radv,integrated"
 A, B = "Fake GPU A (radv)", "Fake GPU B (radv)"
+
+# What a run gives without speakers: the subtitles and the sentences (transcript.json's first five items) as efc895f,
+# before speakers, wrote them for the same run, and the text with times only
+M1_SRT = ("1\n00:00:00,000 --> 00:00:03,140\nAnd so, my fellow Americans,\n\n"
+          "2\n00:00:03,930 --> 00:00:10,210\nask not what your country can do for you.\n\n")
+M1_SENTENCES = [[0, 13, 0, 10210, "And so, my fellow Americans, ask not what your country can do for you."]]
+M1_TEXT = "[00:00:00]\nAnd so, my fellow Americans, ask not what your country can do for you.\n"
+# With the stand-in's speakers: speaker_1, with 6 s of the 11, is A
+SPEAKERS_SRT = ("1\n00:00:00,000 --> 00:00:01,570\nSpeaker A: And so, my\n\n"
+                "2\n00:00:02,360 --> 00:00:03,930\nSpeaker B: fellow Americans, ask\n\n"
+                "3\n00:00:04,710 --> 00:00:05,710\nSpeaker A: not what\n\n"
+                "4\n00:00:06,290 --> 00:00:07,860\nSpeaker B: your country can\n\n"
+                "5\n00:00:08,640 --> 00:00:09,640\nSpeaker A: do for\n\n"
+                "6\n00:00:10,210 --> 00:00:11,210\nSpeaker B: you.\n\n")
+SPEAKERS_TEXT = ("[00:00:00] Speaker A\nAnd so, my\n\n[00:00:02] Speaker B\nfellow Americans, ask\n\n"
+                 "[00:00:04] Speaker A\nnot what\n\n[00:00:06] Speaker B\nyour country can\n\n"
+                 "[00:00:08] Speaker A\ndo for\n\n[00:00:10] Speaker B\nyou.\n")
 
 
 class Run:
@@ -354,7 +372,7 @@ def test_a_transcription_that_hears_another_language_warns(run, monkeypatch):
 
 
 @pytest.mark.parametrize("name", ["audio.wav", "whisper.json", "diarization.json", "transcript.json", "project.json",
-                                  "talk.srt"])
+                                  "talk.srt", "talk.txt", "talk.speakers.srt"])
 def test_a_source_that_is_one_of_the_outputs_is_refused_before_anything_is_written(run, name):
     folder = run.tmp / "project"
     source = run.video(f"project/{name}")
@@ -388,7 +406,13 @@ def test_a_default_folder_holding_another_sources_project_is_replaced_only_when_
     with pytest.raises(ValueError, match="holds the project of /elsewhere/talk.mp3: pass -o"):
         run()
     assert [p.name for p in folder.iterdir()] == ["project.json"] and (folder / "project.json").read_text() == other
+    notes = folder / "talk.txt"
+    notes.write_text("Notes on the talk\n", encoding="utf-8")  # the user's own, which a text export would replace
     assert run(out=folder) == folder and project(folder)["source"]["path"] == str(run.source)
+    p = project(folder)
+    assert notes.read_text(encoding="utf-8") == "Notes on the talk\n" and sorted(p["exports"]) == ["talk.srt"]
+    assert p["warnings"] == ["talk.txt is in the project folder but local-transcribe did not write it: kept as it is; "
+                             "to have it written, delete or rename it and run again"]
 
 
 def test_a_project_of_the_same_source_is_redone_and_only_this_runs_logs_stay(run):
@@ -481,10 +505,10 @@ def test_outputs_are_written_whole_with_the_same_bytes_on_every_system(run, monk
     real = proc.replace
     monkeypatch.setattr(proc, "replace", lambda src, dst: (replaced.append(Path(dst).name), real(src, dst))[1])
     folder = run()
-    assert sorted(set(replaced)) == ["audio.wav", "diarization.json", "project.json", "talk.srt", "transcript.json",
-                                   "whisper.json"]
+    assert sorted(set(replaced)) == ["audio.wav", "diarization.json", "project.json", "talk.srt", "talk.txt",
+                                   "transcript.json", "whisper.json"]
     assert not list(folder.glob("*.part*"))
-    for name in ("project.json", "talk.srt", "transcript.json", "whisper.json", "diarization.json"):
+    for name in ("project.json", "talk.srt", "talk.txt", "transcript.json", "whisper.json", "diarization.json"):
         assert b"\r\n" not in (folder / name).read_bytes(), name
     assert (folder / "talk.srt").read_text(encoding="utf-8").startswith("1\n00:00:00,000 --> ")
 
@@ -529,7 +553,7 @@ def but_this_run(p: dict) -> dict:
 def test_a_second_run_of_the_same_video_reuses_the_audio_and_the_transcription(run):
     folder = run()
     first, made = project(folder), whisper_json(folder)
-    exports = {name: (folder / name).read_bytes() for name in ("transcript.json", "talk.srt")}
+    exports = {name: (folder / name).read_bytes() for name in ("transcript.json", "talk.srt", "talk.txt")}
     for name in exports:
         (folder / name).unlink()
     before, run.messages[:] = run.work(), []
@@ -548,6 +572,7 @@ def test_a_second_run_of_the_same_video_reuses_the_audio_and_the_transcription(r
                                       f"(large-v3, language en, made on {A}); --redo transcribes again")
     assert run.messages[2] == ("reusing diarization.json: same audio, nemo-speech, model and preset (2 speakers, made "
                                f"on {A}); --redo diarizes again")
+    assert run.messages[-1] == f"14 words, 6 sentences; subtitles: {folder / 'talk.srt'}; text: {folder / 'talk.txt'}"
 
 
 def test_each_output_holds_its_step_record(run):
@@ -649,29 +674,35 @@ def test_a_wav_that_differs_only_in_its_list_chunk_keeps_the_transcription(run, 
 
 
 def as_m1(folder: Path) -> dict:
-    """Makes the project in `folder` one of Milestone 1, without an id, any record or speakers; returns its
+    """Makes the project in `folder` one of Milestone 1, without an id, any record, speakers or text; returns its
     project.json."""
-    m1 = {k: v for k, v in project(folder).items() if k not in ("id", "steps", "reused", "exports", "diarization")}
+    m1 = {k: v for k, v in project(folder).items()
+          if k not in ("id", "steps", "reused", "exports", "diarization", "speakers", "attach")}
     (folder / "project.json").write_text(json.dumps(m1))
     (folder / "whisper.json").write_text(json.dumps({k: v for k, v in whisper_json(folder).items() if k != "steps"}))
     (folder / "diarization.json").unlink()
+    (folder / "talk.txt").unlink()
     shutil.rmtree(folder / "logs/diarize")
     return m1
 
 
 def test_an_m1_project_is_done_again_gets_an_id_and_has_its_subtitles_written_over(run):
     folder = run()
+    txt = folder / "talk.txt"
+    text = txt.read_text(encoding="utf-8")
     as_m1(folder)
     srt = folder / "talk.srt"
     written = srt.read_text(encoding="utf-8")
     srt.write_text(written.replace("Americans", "Americans (sic)"), encoding="utf-8")
+    # Not written by the core, and what this run writes: taken as written by it
+    txt.write_text(text, encoding="utf-8")
     run()
     assert run.work()[:2] == (2, 2)
     p = project(folder)
     assert p["reused"] == [] and re.fullmatch(r"[0-9a-f]{32}", p["id"])
     assert sorted(p["steps"]) == ["audio", "diarize", "transcribe"]
     assert srt.read_text(encoding="utf-8") == written and p["warnings"] == []
-    assert p["exports"] == {"talk.srt": models.sha256(srt)}
+    assert p["exports"] == {"talk.srt": models.sha256(srt), "talk.txt": models.sha256(txt)}
 
 
 def test_a_whisper_json_that_cannot_be_read_is_made_again(run):
@@ -850,7 +881,7 @@ def stopped_at(name: str, written: bool, after: str | None = None):
         yield
 
 
-@pytest.mark.parametrize("name, after", [("transcript.json", None), ("project.json", "talk.srt")],
+@pytest.mark.parametrize("name, after", [("transcript.json", None), ("project.json", "talk.txt")],
                          ids=["before the transcript", "at the last write of project.json"])
 def test_a_run_stopped_after_writing_its_result_then_a_failed_run_leave_the_logs_both_files_name(
         run, monkeypatch, name, after):
@@ -894,30 +925,38 @@ def test_a_new_result_after_the_logs_were_deleted_keeps_its_log(run):
     assert p["reused"] == ["audio", "diarize"] and (folder / p["engine"]["log"]).is_file()
 
 
-def test_subtitles_edited_by_hand_are_kept_until_deleted(run):
+def test_subtitles_and_text_edited_by_hand_are_kept_until_deleted(run):
     folder = run()
-    srt = folder / "talk.srt"
-    written, recorded = srt.read_text(encoding="utf-8"), models.sha256(srt)
-    edited = written.replace("Americans", "Americans (sic)")
-    srt.write_text(edited, encoding="utf-8")
+    files = [folder / "talk.srt", folder / "talk.txt"]
+    written, recorded = [f.read_text(encoding="utf-8") for f in files], project(folder)["exports"]
+    assert recorded == {f.name: models.sha256(f) for f in files}
+    edited = [text.replace("Americans", "Americans (sic)") for text in written]
+    for f, text in zip(files, edited):
+        f.write_text(text, encoding="utf-8")
     with pytest.raises(supervisor.EngineError):
         run("gpu0=die,gpu1=die,cpu=die", redo=True)
     run()
-    assert srt.read_text(encoding="utf-8") == edited
-    (warning,) = project(folder)["warnings"]
-    assert warning.startswith("talk.srt was edited since it was written: kept as it is")
-    assert f"warning: {warning}" in run.messages
-    assert project(folder)["exports"] == {"talk.srt": recorded}
-    srt.unlink()
+    assert [f.read_text(encoding="utf-8") for f in files] == edited
+    warnings = project(folder)["warnings"]
+    assert warnings == [f"{f.name} was edited since it was written: kept as it is, without this run's changes; to have "
+                        "it written again, delete it and run again" for f in files]
+    assert all(f"warning: {warning}" in run.messages for warning in warnings)
+    assert project(folder)["exports"] == recorded
+    for f in files:
+        f.unlink()
     run()
-    assert srt.read_text(encoding="utf-8") == written and project(folder)["warnings"] == []
+    assert [f.read_text(encoding="utf-8") for f in files] == written and project(folder)["warnings"] == []
 
 
 def test_subtitles_not_edited_follow_a_new_transcription(run, monkeypatch):
     folder = run()
     monkeypatch.setenv("FAKE_WHISPER_TEXT", "Something else entirely")
     run(redo=True)
-    assert "Something else" in (folder / "talk.srt").read_text(encoding="utf-8")
+    assert (folder / "talk.srt").read_text(encoding="utf-8") == (
+        "1\n00:00:00,000 --> 00:00:01,000\nSpeaker A: Something\n\n"
+        "2\n00:00:03,670 --> 00:00:07,330\nSpeaker B: else entirely\n\n")
+    assert (folder / "talk.txt").read_text(encoding="utf-8") == (
+        "[00:00:00] Speaker A\nSomething\n\n[00:00:03] Speaker B\nelse entirely\n")
     assert project(folder)["warnings"] == []
 
 
@@ -925,6 +964,7 @@ def test_subtitles_not_edited_follow_a_new_transcription(run, monkeypatch):
                          ids=["after the subtitles", "before the subtitles", "after, then before"])
 def test_subtitles_a_stopped_run_wrote_or_was_replacing_are_still_the_cores(run, monkeypatch, stops):
     folder = run()
+    text = project(folder)["exports"]["talk.txt"]
 
     def described() -> dict:
         return {k: v for k, v in project(folder).items() if k != "exports"}
@@ -934,11 +974,16 @@ def test_subtitles_a_stopped_run_wrote_or_was_replacing_are_still_the_cores(run,
         with stopped_at("talk.srt", written), pytest.raises(Stopped):
             run(redo=True)
         assert described() == before
+        assert project(folder)["exports"]["talk.txt"] == text  # the text's entry, until the text is exported
     monkeypatch.setenv("FAKE_WHISPER_TEXT", "The run that ends")
     run(model="large-v3-turbo")
     srt = folder / "talk.srt"
-    assert "The run that" in srt.read_text(encoding="utf-8") and project(folder)["warnings"] == []
-    assert project(folder)["exports"] == {"talk.srt": models.sha256(srt)}
+    assert srt.read_text(encoding="utf-8") == (
+        "1\n00:00:00,000 --> 00:00:01,000\nSpeaker A: The\n\n2\n00:00:02,750 --> 00:00:03,750\nSpeaker B: run\n\n"
+        "3\n00:00:05,500 --> 00:00:08,250\nSpeaker A: that ends\n\n")
+    assert project(folder)["warnings"] == []
+    assert project(folder)["exports"] == {"talk.srt": models.sha256(srt),
+                                          "talk.txt": models.sha256(folder / "talk.txt")}
 
 
 def test_subtitles_edited_after_a_stopped_run_are_kept(run, monkeypatch):
@@ -951,8 +996,216 @@ def test_subtitles_edited_after_a_stopped_run_are_kept(run, monkeypatch):
     srt.write_text(edited, encoding="utf-8")
     run(model="large-v3-turbo")
     assert srt.read_text(encoding="utf-8") == edited
-    (warning,) = project(folder)["warnings"]
-    assert warning.startswith("talk.srt was edited since it was written: kept as it is")
+    # This run's subtitles, speakers and all, are among those recorded: the edited ones miss nothing
+    assert project(folder)["warnings"] == ["talk.srt was edited since it was written: kept as it is, without this "
+                                           "run's changes; to have it written again, delete it and run again"]
+    assert not (folder / "talk.speakers.srt").exists()
+
+
+ASIDE_WARNING = ("talk.srt was edited since it was written: kept as it is; this run's subtitles, with the speakers, "
+                 "are in talk.speakers.srt; to have talk.srt written again, delete it and run again")
+
+
+def test_subtitles_edited_before_the_speakers_get_them_beside_until_written_again(run):
+    folder = run(speakers=False)
+    srt, aside, txt = folder / "talk.srt", folder / "talk.speakers.srt", folder / "talk.txt"
+    recorded = project(folder)["exports"]["talk.srt"]
+    edited = M1_SRT.replace("Americans", "Americans (sic)")
+    srt.write_text(edited, encoding="utf-8")
+    for _ in range(2):  # the speakers found, then reused
+        run()
+        assert srt.read_text(encoding="utf-8") == edited and aside.read_text(encoding="utf-8") == SPEAKERS_SRT
+        p = project(folder)
+        assert p["warnings"] == [ASIDE_WARNING] and f"warning: {ASIDE_WARNING}" in run.messages
+        assert p["exports"] == {"talk.srt": recorded, "talk.speakers.srt": models.sha256(aside),
+                                "talk.txt": models.sha256(txt)}
+    srt.unlink()
+    unlink = Path.unlink
+
+    def held_open(self, missing_ok=False):
+        if self == aside:
+            raise PermissionError(13, "in use by another program", str(self))
+        unlink(self, missing_ok=missing_ok)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(Path, "unlink", held_open)
+        run()
+    # Written again with the speakers: the copy goes, but not while a player holds it open on Windows
+    assert srt.read_text(encoding="utf-8") == SPEAKERS_SRT and aside.is_file()
+    p = project(folder)
+    assert p["warnings"] == [] and p["exports"]["talk.speakers.srt"] == models.sha256(aside)
+    run()
+    assert not aside.exists() and sorted(project(folder)["exports"]) == ["talk.srt", "talk.txt"]
+
+
+def test_a_run_stopped_between_the_subtitles_and_the_text_keeps_both_entries(run):
+    folder = run()
+    srt, txt = folder / "talk.srt", folder / "talk.txt"
+    earlier = project(folder)["exports"]["talk.txt"]
+    with stopped_at("talk.txt", written=True), pytest.raises(Stopped):
+        run(speakers=False)
+    assert (srt.read_text(encoding="utf-8"), txt.read_text(encoding="utf-8")) == (M1_SRT, M1_TEXT)
+    assert project(folder)["exports"] == {"talk.srt": models.sha256(srt), "talk.txt": [earlier, models.sha256(txt)]}
+    run()
+    assert (srt.read_text(encoding="utf-8"), txt.read_text(encoding="utf-8")) == (SPEAKERS_SRT, SPEAKERS_TEXT)
+    assert project(folder)["warnings"] == []
+
+
+def test_edited_subtitles_get_no_copy_when_this_runs_name_no_speaker(run, monkeypatch):
+    """With one speaker, or without speakers, this run's subtitles have no names for the edited ones to miss."""
+    monkeypatch.setenv("FAKE_NEMO_SEGMENTS", json.dumps([[0.0, 11.0, 1]]))
+    folder = run()
+    srt = folder / "talk.srt"
+    recorded = project(folder)["exports"]["talk.srt"]
+    edited = M1_SRT.replace("Americans", "Americans (sic)")
+    srt.write_text(edited, encoding="utf-8")
+    # Each a new transcription, whose subtitles are none of those recorded
+    for said, options in (("Something else entirely", {"model": "large-v3-turbo"}),
+                          ("The run that ends", {"speakers": False})):
+        monkeypatch.setenv("FAKE_WHISPER_TEXT", said)
+        run(**options)
+        p = project(folder)
+        assert srt.read_text(encoding="utf-8") == edited and not (folder / "talk.speakers.srt").exists()
+        assert p["warnings"] == ["talk.srt was edited since it was written: kept as it is, without this run's changes; "
+                                 "to have it written again, delete it and run again"]
+        assert p["exports"] == {"talk.srt": recorded, "talk.txt": models.sha256(folder / "talk.txt")}
+        assert (folder / "talk.txt").read_text(encoding="utf-8") == f"[00:00:00]\n{said}\n"
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def exported(folder: Path, earlier: dict, named: bool = True) -> tuple[dict, list[str], list[dict]]:
+    """pipeline._exports of the subtitles "subtitles" and the text "text" in `folder`: (the exports, the warnings, the
+    entries recorded before each file was replaced)."""
+    warnings, recorded = [], []
+    exports = pipeline._exports(folder / "talk.srt", folder / "talk.speakers.srt", folder / "talk.txt", "subtitles",
+                                named, "text", earlier, warnings.append, recorded.append)
+    return exports, warnings, recorded
+
+
+def test_the_entries_recorded_before_each_file_is_replaced_hold_every_entry_known_then(tmp_path):
+    for name, content in (("talk.srt", "old subtitles"), ("talk.speakers.srt", "aside"), ("talk.txt", "old text")):
+        (tmp_path / name).write_text(content)
+    earlier = {"talk.srt": sha256("old subtitles"), "talk.speakers.srt": [sha256("x"), sha256("aside")],
+               "talk.txt": sha256("old text")}
+    exports, warnings, recorded = exported(tmp_path, earlier)
+    assert recorded == [{**earlier, "talk.srt": [sha256("old subtitles"), sha256("subtitles")]},
+                        {"talk.srt": sha256("subtitles"), "talk.txt": [sha256("old text"), sha256("text")]}]
+    # The subtitles written again, their unedited copy with the speakers is gone, with its entry
+    assert exports == {"talk.srt": sha256("subtitles"), "talk.txt": sha256("text")} and warnings == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.srt", "talk.txt"]
+
+
+@pytest.mark.parametrize("entry", [sha256("written"), None], ids=["edited", "not the core's"])
+def test_a_copy_with_the_speakers_that_is_edited_or_not_the_cores_is_never_removed(tmp_path, entry):
+    aside = tmp_path / "talk.speakers.srt"
+    aside.write_text("subtitles")
+    earlier = {"talk.speakers.srt": entry} if entry else {}
+    exports, warnings, _ = exported(tmp_path, earlier)
+    assert aside.read_text() == "subtitles" and warnings == []
+    assert exports == {"talk.srt": sha256("subtitles"), **earlier, "talk.txt": sha256("text")}
+
+
+@pytest.mark.parametrize("recorded, named", [(sha256("subtitles"), True),
+                                             ([sha256("subtitles"), sha256("other")], True), (sha256("old"), False)],
+                         ids=["the same subtitles", "the first of those a stopped run recorded", "no speakers"])
+def test_edited_subtitles_without_a_change_to_show_keep_their_copy_and_its_entry(tmp_path, recorded, named):
+    """This run's subtitles are among those recorded, or have no speakers: the edited ones miss nothing."""
+    (tmp_path / "talk.srt").write_text("edited")
+    (tmp_path / "talk.speakers.srt").write_text("aside")
+    earlier = {"talk.srt": recorded, "talk.speakers.srt": sha256("aside")}
+    exports, warnings, _ = exported(tmp_path, earlier, named)
+    assert (tmp_path / "talk.speakers.srt").read_text() == "aside"
+    assert exports == {**earlier, "talk.txt": sha256("text")}
+    assert warnings == ["talk.srt was edited since it was written: kept as it is, without this run's changes; to have "
+                        "it written again, delete it and run again"]
+
+
+@pytest.mark.parametrize("entry, why", [(sha256("written"), "was edited since it was written: kept as it is, without "
+                                                           "this run's changes; to have it written again, delete it "
+                                                           "and run again"),
+                                        (None, "is in the project folder but local-transcribe did not write it: kept "
+                                               "as it is; to have it written, delete or rename it and run again")],
+                         ids=["edited", "not the core's"])
+def test_a_copy_with_the_speakers_that_cannot_be_written_leaves_both_warnings(tmp_path, entry, why):
+    (tmp_path / "talk.srt").write_text("edited")
+    (tmp_path / "talk.speakers.srt").write_text("aside")
+    earlier = {"talk.srt": sha256("old"), **({"talk.speakers.srt": entry} if entry else {})}
+    exports, warnings, _ = exported(tmp_path, earlier)
+    assert (tmp_path / "talk.speakers.srt").read_text() == "aside"
+    assert exports == {**earlier, "talk.txt": sha256("text")}
+    assert warnings == ["talk.srt was edited since it was written: kept as it is, without this run's changes; to have "
+                        "it written again, delete it and run again", f"talk.speakers.srt {why}"]
+
+
+@pytest.mark.parametrize("fails", ["unlink", "sha256"], ids=["held open", "held open and not readable"])
+def test_a_copy_with_the_speakers_that_cannot_be_removed_or_read_stays_with_its_entry(tmp_path, monkeypatch, fails):
+    """A program holds it open on Windows, letting others read it or not: the subtitles are written again, and the copy
+    keeps its entry for a later run to remove."""
+    (tmp_path / "talk.srt").write_text("old subtitles")
+    aside = tmp_path / "talk.speakers.srt"
+    aside.write_text("aside")
+    real = Path.unlink if fails == "unlink" else models.sha256
+
+    def denied(path, *args, **kwargs):
+        if path == aside:
+            raise PermissionError(13, "in use by another program", str(path))
+        return real(path, *args, **kwargs)
+    if fails == "unlink":
+        monkeypatch.setattr(Path, "unlink", denied)
+    else:
+        monkeypatch.setattr(models, "sha256", denied)
+    earlier = {"talk.srt": sha256("old subtitles"), "talk.speakers.srt": sha256("aside")}
+    exports, warnings, _ = exported(tmp_path, earlier)
+    assert aside.read_text() == "aside" and warnings == []
+    assert exports == {"talk.srt": sha256("subtitles"), "talk.speakers.srt": sha256("aside"),
+                       "talk.txt": sha256("text")}
+
+
+@pytest.mark.parametrize("subtitles, srt_entry, told", [
+    ("old subtitles", sha256("subtitles"), []),
+    ("edited", sha256("old subtitles"), ["talk.srt was edited since it was written: kept as it is, without this run's "
+                                         "changes; to have it written again, delete it and run again"]),
+], ids=["subtitles written again", "subtitles kept"])
+def test_a_copy_with_the_speakers_the_user_deleted_loses_its_entry(tmp_path, subtitles, srt_entry, told):
+    (tmp_path / "talk.srt").write_text(subtitles)
+    earlier = {"talk.srt": sha256("old subtitles"), "talk.speakers.srt": sha256("aside")}
+    exports, warnings, _ = exported(tmp_path, earlier, named=False)
+    assert exports == {"talk.srt": srt_entry, "talk.txt": sha256("text")} and warnings == told
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.srt", "talk.txt"]
+
+
+def test_exports_recorded_in_another_case_count_and_are_recorded_in_this_runs_case(tmp_path):
+    """A source typed in another case on a disk that ignores case (NTFS, exFAT) names its exports that way too: their
+    entries protect the same files, and project.json keeps them under this run's names alone."""
+    for name, content in (("Talk.srt", "edited"), ("Talk.txt", "old text")):
+        named, path = tmp_path / name, tmp_path / name.lower()
+        named.write_text(content)
+        if not path.exists():
+            os.link(named, path)  # stands for the other spelling of the same file
+    earlier = {"Talk.srt": sha256("old subtitles"), "Talk.txt": sha256("old text")}
+    exports, warnings, _ = exported(tmp_path, earlier, named=False)
+    assert ((tmp_path / "talk.srt").read_text(), (tmp_path / "talk.txt").read_text()) == ("edited", "text")
+    assert exports == {"talk.srt": sha256("old subtitles"), "talk.txt": sha256("text")}
+    assert warnings == ["talk.srt was edited since it was written: kept as it is, without this run's changes; to have "
+                        "it written again, delete it and run again"]
+
+
+@pytest.mark.parametrize("unlabelled, words, warning", [
+    (20, 1000, "20 words (2.0%) have no speaker: nemo-speech found none at or near them"),
+    (20, 1001, None),
+    (19, 950, None),
+    (25, 25, "25 words (100.0%) have no speaker: nemo-speech found none at or near them"),
+    (0, 0, None),
+])
+def test_words_without_a_speaker_are_warned_from_2_percent_of_the_words_and_20_words(unlabelled, words, warning):
+    assert pipeline.unlabelled_warning([None] * unlabelled + ["speaker_1"] * (words - unlabelled)) == warning
+
+
+def test_one_word_and_one_sentence_are_said_in_the_singular():
+    assert pipeline._how_many(1, 1) == "1 word, 1 sentence"
+    assert pipeline._how_many(14, 6) == "14 words, 6 sentences" and pipeline._how_many(0, 0) == "0 words, 0 sentences"
 
 
 def test_a_changed_engine_library_transcribes_again(run):
