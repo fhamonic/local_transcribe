@@ -269,7 +269,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection: with the core of branch `m2`, `524 passed, 232 skipped, 11 deselected` (on Linux all 757 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection: with the core of branch `m2`, `661 passed, 234 skipped, 11 deselected` (on Linux all 896 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin`, `ggml-silero-v6.2.0.bin` and, with an m2 core, `Nemotron-3-Diarization.q8_0.gguf` from `LT_MODELS_DIR`, and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -333,7 +333,7 @@ With an m1 core, the three speakers lines are absent, and the last line ends at 
 - The first run pauses after `extracting the audio` while the core checks the sha256 of `ggml-large-v3.bin`. It does so once, then writes `ggml-large-v3.bin.verified` beside the model.
 - On Linux, the CI build of the same whisper.cpp commit gave 1957 words in 90 s (8.2×). On Windows on 2026-12-08, with the shaders off: 1965 words in 80.2 s (9.2×); the server started by hand with them on took 70 to 74 s. The pass bound is 147 s.
 - The speakers: Milestone 0 found 3 speakers in this sample on both systems, in 1.8 s on this GPU under Windows (409×). The first run downloads nothing for them: `Nemotron-3-Diarization.q8_0.gguf` is in `C:\m0\models` (section 1), and the core checks its sha256 once, then writes `.verified` beside it. `diarization.json` holds their turns, and the subtitles and `sample12.txt` name them (section 8.5). A `warning: no speakers: ...` line instead means the step failed, and the transcript and subtitles are still written: keep the console lines and `logs\diarize\`.
-- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, and `warnings` is empty. With an m2 core, `diarization.attempt` names the GPU, `diarization.device` is `vulkan:<K>` in nemo-speech's numbering, `diarization.labels` is the count above and `diarization.failures` is empty. With cooperative matrices on working, as on 2026-12-08 with the direct server (section 4), `engine.attempt` is `<name> (AMD proprietary driver)`, and `engine.env` and `engine.failures` are empty. If they failed, the console shows a `not usable:` line (or a `failed during` line, for a failure after the warm-up), then `starting whisper-server: <name> (AMD proprietary driver), cooperative matrices off`; `engine.attempt` then ends in `, cooperative matrices off`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT`, and `engine.failures` says why the first attempt failed.
+- In `project.json`: `model` is `large-v3`, `engine.backend` is `Vulkan<N>`, and `warnings` is empty. With an m2 core, `diarization.attempt` names the GPU, `diarization.device` is `vulkan:<K>` in nemo-speech's numbering, `diarization.labels` is the count above (with any label that line says was found only while another speaks) and `diarization.failures` is empty. With cooperative matrices on working, as on 2026-12-08 with the direct server (section 4), `engine.attempt` is `<name> (AMD proprietary driver)`, and `engine.env` and `engine.failures` are empty. If they failed, the console shows a `not usable:` line (or a `failed during` line, for a failure after the warm-up), then `starting whisper-server: <name> (AMD proprietary driver), cooperative matrices off`; `engine.attempt` then ends in `, cooperative matrices off`, `engine.env` holds `GGML_VK_DISABLE_COOPMAT`, and `engine.failures` says why the first attempt failed.
 - Progress: on 2026-12-08 the `progress =` lines reached the server's log during the run, and `transcribing:` climbed in the windows check 8.1 opened, but not in the main window. The line is rewritten in place with a carriage return, which some programs show only at a line end. Note which program runs this window (the blue Windows PowerShell console, Windows Terminal, PowerShell ISE or VS Code's terminal) and whether `transcribing:` climbs in it. If the first device failed, the log that ran is in `attempt1`.
 - After the run, save the console lines: select them with the mouse, press Enter (classic console) or Ctrl+C (Windows Terminal), then run `Get-Clipboard | Set-Content C:\m0\out\core_sample12_console.txt`.
 
@@ -467,7 +467,7 @@ Expected: `results\out` holds the outputs of sections 4, 6 and 7.
 
 ## 8. Speakers in the core on Windows (branch `m2`)
 
-After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); and the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
+After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); and the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
 
 **8.1. Devices (W4).** nemo-speech's own device lines, then the core's listing for both engines.
 
@@ -629,7 +629,16 @@ function Exports { "copy there: $(Test-Path "$f\sample12.speakers.srt"); exports
 Exports | Tee-Object "$M0\out\w5_held.txt"
 ```
 
-Expected: the second run warns `sample12.srt was edited since it was written: kept as it is; this run's subtitles, with the speakers, are in sample12.speakers.srt; to have sample12.srt written again, delete it and run again`, and `w5_held.txt` says `copy there: True; exports: sample12.speakers.srt, sample12.srt, sample12.txt`. Now hold the copy open, as a player would, then as a program that lets no one read it, and run each time:
+Expected: the second run warns `sample12.srt was edited since it was written: kept as it is; this run's subtitles, with the speakers, are in sample12.speakers.srt; to have sample12.srt written again, delete it and run again`, and its last line names the files that hold its output: `1957 words, ...; subtitles: C:\m0\out\core_sample12\sample12.speakers.srt; text: C:\m0\out\core_sample12\sample12.txt` (with this sample's own counts). `w5_held.txt` says `copy there: True; exports: sample12.speakers.srt, sample12.srt, sample12.txt`. A run that names no one leaves the copy out of date: it removes it. The run after it, with the speakers, writes it again:
+
+```powershell
+& $LT transcribe "$M0\audio\sample12.wav" -o $f --no-speakers
+Exports | Tee-Object -Append "$M0\out\w5_held.txt"
+& $LT transcribe "$M0\audio\sample12.wav" -o $f
+Exports | Tee-Object -Append "$M0\out\w5_held.txt"
+```
+
+Expected: the first warns `sample12.srt was edited since it was written: kept as it is, without this run's changes; to have it written again, delete it and run again; sample12.speakers.srt, an earlier run's subtitles with the speakers, was removed`, and its last line ends `subtitles: none written (C:\m0\out\core_sample12\sample12.srt kept); text: C:\m0\out\core_sample12\sample12.txt`. The second gives the same warning and last line as the run before them. `w5_held.txt` now ends `copy there: False; exports: sample12.srt, sample12.txt`, then `copy there: True; exports: sample12.speakers.srt, sample12.srt, sample12.txt`. Now hold the copy open, as a player would, then as a program that lets no one read it, and run each time:
 
 ```powershell
 $h = [IO.File]::Open("$f\sample12.speakers.srt", 'Open', 'Read', 'Read')   # others may read it, not delete it
@@ -647,7 +656,44 @@ Exports | Tee-Object -Append "$M0\out\w5_held.txt"
 
 Expected: the three runs end with the words line and no warning. The first writes `sample12.srt` again, with the names. The first two cannot remove the copy, and keep it with its entry; the third, once it is closed, removes it. The last three lines of `w5_held.txt`: `copy there: True; exports: sample12.speakers.srt, sample12.srt, sample12.txt` twice, then `copy there: False; exports: sample12.srt, sample12.txt`. A run that ends with an error naming `sample12.speakers.srt` is a finding: keep its console lines. Run `$h.Close()` before going on, whatever happened.
 
-**8.6. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt` and `w5_held.txt`, as well as `w3\`. `C:\m0\w1` holds the nine projects: copy it too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
+**8.6. The settings files (W6).** On step 7's sample, after 8.5; each run reuses everything, so it takes a few seconds. The data folder is step 3's `LT_DATA_DIR`, `C:\m0\data`. First the two templates, then the video's edited as some Windows editors save a file, with a byte order mark and CRLF line ends:
+
+```powershell
+$f = "$M0\out\core_sample12"
+& $LT settings | Tee-Object "$M0\out\w6_settings.txt"
+& $LT settings "$M0\audio\sample12.wav" -o $f | Tee-Object -Append "$M0\out\w6_settings.txt"
+$t = [IO.File]::ReadAllText("$f\settings.toml").Replace('# name = "Speaker {letter}"', 'name = "Intervenant {letter}"').Replace("`n", "`r`n")
+[IO.File]::WriteAllText("$f\settings.toml", $t, (New-Object Text.UTF8Encoding $true))
+cmd /c "$LT transcribe $M0\audio\sample12.wav -o $f 2>&1" | Tee-Object -Append "$M0\out\w6_settings.txt"   # its lines are on stderr
+"cues with Intervenant: $((Select-String '^Intervenant [A-H]: ' "$f\sample12.srt" -Encoding UTF8).Count), with Speaker: $((Select-String '^Speaker [A-H]: ' "$f\sample12.srt" -Encoding UTF8).Count)" | Tee-Object -Append "$M0\out\w6_settings.txt"
+notepad "$M0\data\settings.toml"
+```
+
+Expected:
+- The first command prints `C:\m0\data\settings.toml: written, every setting in it commented out at its default; to change one, remove the "# " before its line and edit its value`, then ten lines such as `speakers.name = "Speaker {letter}"  (default)` and `subtitles.max_line = 42  (default)`. The second prints the same for `C:\m0\out\core_sample12\settings.toml`.
+- The run's first line is `setting speakers.name = "Intervenant {letter}", from C:\m0\out\core_sample12\settings.toml`, then the three `reusing` lines; the subtitles are written again with the new name: about 55 cues with `Intervenant`, none with `Speaker`.
+- Notepad shows a commented file that reads as text: the explanations, the accents and the `♪`, `«` and `»` of the `max_line` note show as they should, and its status bar says `Unix (LF)` and `UTF-8`. Close it without saving.
+
+Then a setting under the wrong section, which must stop the run before anything is written, and a name outside code page 1252 (`ł`), listed through a redirected output, which Windows writes in that code page:
+
+```powershell
+$before = (Get-Item "$f\sample12.srt").LastWriteTimeUtc
+Add-Content "$f\settings.toml" "max_line = 40"
+& $LT transcribe "$M0\audio\sample12.wav" -o $f
+"exit code $LASTEXITCODE; subtitles untouched: $((Get-Item "$f\sample12.srt").LastWriteTimeUtc -eq $before)" | Tee-Object -Append "$M0\out\w6_settings.txt"
+[IO.File]::WriteAllText("$f\settings.toml", "[speakers]`nname = `"G$([char]0x142)os {letter}`"`n")
+& $LT settings "$M0\audio\sample12.wav" -o $f > "$M0\out\w6_list.txt"
+"exit code $LASTEXITCODE" | Tee-Object -Append "$M0\out\w6_list.txt"
+Remove-Item "$f\settings.toml", "$M0\data\settings.toml"
+& $LT transcribe "$M0\audio\sample12.wav" -o $f
+```
+
+Expected:
+- The run with `max_line` under `[text]` prints `error: C:\m0\out\core_sample12\settings.toml: unknown setting max_line in [text] (max_line goes under [subtitles]): the settings of [text] are paragraph_pause_ms and paragraph_max_ms`, and `w6_settings.txt` ends `exit code 1; subtitles untouched: True`.
+- `w6_list.txt` starts `C:\m0\out\core_sample12\settings.toml: there already, left as it is`, then lists the ten settings, with `speakers.name = "G\u0142os {letter}"  (from C:\m0\out\core_sample12\settings.toml)`, and ends `exit code 0`. With the option "Use Unicode UTF-8 for worldwide language support" (ANSI code page 65001), the `ł` shows as it is instead. An exit code of 1 with a `UnicodeEncodeError` is a finding.
+- With both files removed, the last run has no `setting` line and the subtitles name `Speaker A` again.
+
+**8.7. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt` and `w6_list.txt`, as well as `w3\`. `C:\m0\w1` holds the nine projects: copy it too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
 
 ```powershell
 Copy-Item "$M0\w1" "$SHARE\results" -Recurse -Force
