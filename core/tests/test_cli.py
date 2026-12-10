@@ -1,6 +1,7 @@
 """The command line: its options, the messages and exit codes of a failed or stopped run, a file dropped on the
 executable, and `devices`."""
 import ctypes
+import io
 import json
 import os
 import signal
@@ -14,7 +15,7 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import cli, diarize, nemo, pipeline, proc, supervisor
+from local_transcribe import cli, diarize, nemo, pipeline, proc, settings, supervisor
 from test_pipeline import M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, run  # noqa: F401  the fixture
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -347,3 +348,137 @@ def test_a_polite_kill_stops_the_engine_on_the_way_out(run, monkeypatch, sig):
     # Stopped by Server.stop(), not killed with the core
     (started,) = r.records("started")
     assert r.records("terminated") == [{"terminated": "gpu0", "pid": started["pid"]}]
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """The data folder in tmp_path, and no engine anywhere: `settings` needs none."""
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
+    for var in ("LT_WHISPER_SERVER", "LT_NEMO_SPEECH"):
+        monkeypatch.delenv(var, raising=False)
+    return tmp_path / "data"
+
+
+def shown(origins: dict | None = None) -> list[str]:
+    """The lines `settings` prints after the file's: every default, but those `origins` ({name: (value, file)}) set."""
+    origins = origins or {}
+    return [f"{name} = {origins[name][0]}  (from {origins[name][1]})" if name in origins
+            else f"{name} = {settings.shown(value)}  (default)"
+            for name, value in settings.flat(settings.DEFAULTS).items()]
+
+
+WRITTEN = (': written, every setting in it commented out at its default; to change one, remove the "# " before its '
+           "line and edit its value")
+
+
+def test_settings_writes_the_data_folders_file_once_and_shows_where_each_value_comes_from(data, capsys):
+    assert cli.main(["settings"]) == 0
+    path = data / "settings.toml"
+    assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown()]
+    assert path.read_bytes() == settings.template(False).encode("utf-8")
+    path.write_text(settings.template(False).replace("# max_line = 42", "max_line = 36"), encoding="utf-8")
+    edited = path.read_bytes()
+    assert cli.main(["settings"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{path}: there already, left as it is",
+                                                    *shown({"subtitles.max_line": ("36", path)})]
+    assert path.read_bytes() == edited
+
+
+def test_settings_of_a_video_writes_its_project_folders_file_and_shows_both_files_values(data, tmp_path, capsys):
+    video = tmp_path / "videos/talk.mp3"
+    video.parent.mkdir()
+    video.write_bytes(b"never read")
+    data.mkdir()
+    (data / "settings.toml").write_text("[speakers]\njoin_gap_ms = 1000\nnearest_ms = 300\n", encoding="utf-8")
+    assert cli.main(["settings", str(video)]) == 0
+    path = tmp_path / "videos/talk.mp3.transcript/settings.toml"
+    origins = {"speakers.nearest_ms": ("300", data / "settings.toml"), "speakers.join_gap_ms": ("1000",
+                                                                                               data / "settings.toml")}
+    assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown(origins)]
+    assert path.read_bytes() == settings.template(True).encode("utf-8")
+    path.write_text("[speakers]\njoin_gap_ms = 3000\n", encoding="utf-8")
+    assert cli.main(["settings", str(video)]) == 0
+    origins["speakers.join_gap_ms"] = ("3000", path)
+    assert capsys.readouterr().out.splitlines() == [f"{path}: there already, left as it is", *shown(origins)]
+    # -o names the project folder, as for transcribe
+    assert cli.main(["settings", str(video), "-o", str(tmp_path / "elsewhere")]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"{tmp_path / 'elsewhere/settings.toml'}{WRITTEN}"
+
+
+def test_settings_refuses_a_file_that_cannot_be_used_and_what_transcribe_refuses(data, tmp_path, capsys):
+    video = tmp_path / "videos/talk.mp3"
+    video.parent.mkdir()
+    video.write_bytes(b"never read")
+    data.mkdir()
+    (data / "settings.toml").write_text("[subtitles]\nmax_line = 100\n", encoding="utf-8")
+    # Refused before anything is written or printed: no project folder, no template in it
+    for args in (["settings"], ["settings", str(video)], ["settings", str(video), "-o", str(tmp_path / "new")]):
+        assert cli.main(args) == 1
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert err == (f"error: {data / 'settings.toml'}: subtitles.max_line = 100: a whole number from 33 to 80 is "
+                       "wanted\n")
+    assert [p.name for p in video.parent.iterdir()] == ["talk.mp3"] and not (tmp_path / "new").exists()
+    (data / "settings.toml").unlink()
+    folder = video.parent / "talk.mp3.transcript"
+    folder.mkdir()
+    (folder / "project.json").write_text(json.dumps({"source": {"path": str(tmp_path / "other.mp3")}}))
+    for args, message in ((["settings", str(video)], f"{folder} holds the project of {tmp_path / 'other.mp3'}"),
+                          (["settings", str(tmp_path / "missing.mp3")], f"{tmp_path / 'missing.mp3'}: no such file"),
+                          (["settings", "-o", str(folder)], "-o is a video's project folder: give the video too")):
+        assert cli.main(args) == 1
+        out, err = capsys.readouterr()
+        assert out == "" and err.startswith(f"error: {message}")
+    assert sorted(p.name for p in folder.iterdir()) == ["project.json"] and list(data.iterdir()) == []
+
+
+def test_a_lone_settings_argument_is_the_command_not_a_video(data, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    Path("settings").write_bytes(b"a video of that name")
+    assert cli.main(["settings"]) == 0 and (data / "settings.toml").is_file()
+    assert not (tmp_path / "settings.transcript").exists()
+
+
+def test_a_settings_file_that_cannot_be_used_ends_a_transcription_before_anything_is_written(data, tmp_path,
+                                                                                             monkeypatch, capsys):
+    server = tmp_path / "whisper-server"
+    server.touch()
+    monkeypatch.setenv("LT_WHISPER_SERVER", str(server))
+    video = tmp_path / "videos/talk.mp3"
+    video.parent.mkdir()
+    video.write_bytes(b"never read: the settings are read before the video is probed")
+    own = video.parent / "talk.mp3.transcript/settings.toml"
+    own.parent.mkdir()
+    own.write_text('[speakers]\nname = "Speaker"\n', encoding="utf-8")
+    before = sorted(p for p in tmp_path.rglob("*"))
+    assert cli.main(["transcribe", str(video)]) == 1
+    assert capsys.readouterr().err == (f'error: {own}: speakers.name = "Speaker": {{letter}} must be in it once, where '
+                                       "the speaker's letter goes, and no other { or }\n")
+    assert sorted(p for p in tmp_path.rglob("*")) == before
+
+
+def test_settings_of_a_video_named_from_its_folder_shows_full_paths_and_writes_its_file_only(data, tmp_path,
+                                                                                               monkeypatch, capsys):
+    videos = tmp_path / "videos"
+    videos.mkdir()
+    (videos / "talk.mp3").write_bytes(b"never read")
+    monkeypatch.chdir(videos)
+    assert cli.main(["settings", "talk.mp3"]) == 0
+    path = videos / "talk.mp3.transcript/settings.toml"
+    assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown()]
+    assert path.is_file() and not data.exists()  # the data folder's file is not made for a video's
+
+
+def test_settings_writes_a_character_its_output_cannot_hold_as_an_escape(data, monkeypatch):
+    # Redirected to a file on Windows, stdout writes the ANSI code page, here cp1252, which has no "ł"
+    data.mkdir()
+    (data / "settings.toml").write_text('[speakers]\nname = "Głos {letter}"\n', encoding="utf-8")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict", newline="\n")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert cli.main(["settings"]) == 0
+    out.flush()
+    expected = [f"{data / 'settings.toml'}: there already, left as it is",
+                *shown({"speakers.name": ('"Głos {letter}"', data / "settings.toml")})]
+    assert out.buffer.getvalue().decode("cp1252").splitlines() == [
+        line.encode("cp1252", "backslashreplace").decode("cp1252") for line in expected]
+    assert '"G\\u0142os {letter}"' in out.buffer.getvalue().decode("cp1252")

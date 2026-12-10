@@ -85,6 +85,17 @@ def test_no_turn_gives_no_label():
     assert diarize.exclusive([]) == {}
 
 
+@pytest.mark.parametrize("exclusive, said", [
+    ({}, "0 speakers"),
+    ({"speaker_1": [[0.0, 1.0]]}, "1 speaker"),
+    ({"speaker_1": [[0.0, 1.0]], "speaker_2": []}, "1 speaker, plus 1 found only while another speaks"),
+    ({"speaker_1": [], "speaker_2": [[0.0, 4.0]], "speaker_3": [], "speaker_4": [[4.0, 5.0]]},
+     "2 speakers, plus 2 found only while another speaks"),
+])
+def test_the_count_tells_apart_each_label_without_time_of_its_own(exclusive, said):
+    assert diarize.counted(exclusive) == said
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_the_sweep_is_the_running_turns_grid(seed):
     rng = random.Random(seed)
@@ -729,11 +740,20 @@ def test_eight_speakers_are_at_the_cap_and_warned_also_on_a_reuse(speakers, monk
         assert speakers.warnings == ([diarize.AT_CAP] if labels == 8 else [])
 
 
-@pytest.mark.parametrize("labels, said", [(1, "1 speaker"), (2, "2 speakers")])
-def test_the_speakers_are_counted_in_words_when_found_and_when_reused(speakers, monkeypatch, labels, said):
-    monkeypatch.setenv("FAKE_NEMO_SEGMENTS", json.dumps([[n, n + 1, n + 1] for n in range(labels)]))
+@pytest.mark.parametrize("segments, said", [
+    ([[0, 1, 1]], "1 speaker"),
+    ([[0, 1, 1], [1, 2, 2]], "2 speakers"),
+    # The second speaker only inside the first's turn: no time of its own, so no words
+    ([[0, 4, 1], [1, 2, 2], [4, 5, 3]], "2 speakers, plus 1 found only while another speaks"),
+], ids=["one", "two", "one inside another's turn"])
+def test_the_speakers_are_counted_in_words_when_found_and_when_reused(speakers, monkeypatch, segments, said):
+    monkeypatch.setenv("FAKE_NEMO_SEGMENTS", json.dumps(segments))
     speakers()
     assert any(m.startswith(f"{said} in ") for m in speakers.messages)
+    # Turns stored under another overlap rule, each label with time of its own: the line counts this code's turns
+    path = speakers.folder / "diarization.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "exclusive_diarization": data["diarization"]}), encoding="utf-8")
     speakers()
     assert any(f"model and preset ({said}, made on " in m for m in speakers.messages)
 

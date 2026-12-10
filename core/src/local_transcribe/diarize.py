@@ -24,6 +24,15 @@ def speakers(n: int) -> str:
     return f"{n} speaker" if n == 1 else f"{n} speakers"
 
 
+def counted(exclusive: dict) -> str:
+    """The speakers of `exclusive_diarization` for a report line: "3 speakers". A label NeMo found only while another
+    speaks has no time of its own, so no words, and is told apart: "2 speakers, plus 1 found only while another
+    speaks"."""
+    alone = sum(1 for pieces in exclusive.values() if not pieces)
+    heard = speakers(len(exclusive) - alone)
+    return f"{heard}, plus {alone} found only while another speaks" if alone else heard
+
+
 def not_installed() -> str:
     return (f"nemo-speech is not installed (put it in {paths.nemo_dir()}, set LT_NEMO_SPEECH or pass --nemo-speech; "
             "--no-speakers turns speakers off)")
@@ -186,7 +195,8 @@ class Diarization:
         if found is not None:
             data, record = found
             self.report(f"reusing diarization.json: same audio, nemo-speech, model and preset "
-                        f"({speakers(record['labels'])}, made on {record['device']['attempt']}); --redo diarizes again")
+                        f"({counted(turns(data['engine_output'])['exclusive_diarization'])}, made on "
+                        f"{record['device']['attempt']}); --redo diarizes again")
             self.told(record)
             return data, record, False
         # Before the model's download: its progress line must not run on from the transcription's
@@ -227,15 +237,16 @@ class Diarization:
                 "labels": len(labels),
                 "at_cap": len(labels) >= MAX_LABELS,
             }
+            data = content(result.output, record, duration)
             speed = duration / max(result.seconds, 1e-9)
-            self.report(f"{speakers(len(labels))} in {result.seconds:.1f} s ({speed:.0f}x real time) on "
-                        f"{attempt.description}")
+            self.report(f"{counted(data['exclusive_diarization'])} in {result.seconds:.1f} s ({speed:.0f}x real time) "
+                        f"on {attempt.description}")
             if (attempt.device is not None and not attempt.device.integrated and duration >= SLOW_AUDIO_S
                     and speed < SLOW_BELOW_X):
                 self.warn(f"nemo-speech ran at {speed:.0f}x real time on {attempt.description}: probably not on the "
                           "GPU")
             self.told(record)
-            return content(result.output, record, duration), record, True
+            return data, record, True
         raise EngineError("no device to try")
 
     def told(self, record: dict) -> None:

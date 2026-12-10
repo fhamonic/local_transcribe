@@ -1,0 +1,451 @@
+"""The settings: the defaults that come with the package, the users' files that change them (the data folder's, then
+a project folder's), what is refused and how it is said, the template the `settings` command writes, and the values
+reaching the subtitles, the text and the speakers."""
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from local_transcribe import pipeline, settings, speakers, srt, text, transcript
+from local_transcribe.settings import SECTIONS, SettingsError
+from local_transcribe.transcript import Word
+
+SHIPPED = Path(settings.__file__).with_name("settings.toml")
+
+
+def write(path: Path, content: str | bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+    return path
+
+
+def load(tmp_path: Path, user: str | bytes | None = None, project: str | bytes | None = None) -> settings.Chosen:
+    """settings.load() of a data folder's file and a project folder's in tmp_path, each left out when None."""
+    u, p = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    for path, content in ((u, user), (p, project)):
+        if content is not None:
+            write(path, content)
+    return settings.load(u, p)
+
+
+def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants():
+    assert settings.flat(settings.DEFAULTS) == {
+        "speakers.name": "Speaker {letter}", "speakers.nearest_ms": 500, "speakers.join_gap_ms": 2000,
+        "speakers.unlabelled_warn_share": 0.02, "speakers.unlabelled_warn_min_words": 20,
+        "subtitles.max_line": 42, "subtitles.min_cue_ms": 1000, "subtitles.max_cue_ms": 7000,
+        "text.paragraph_pause_ms": 2000, "text.paragraph_max_ms": 60000}
+    assert (speakers.DISPLAY, speakers.NEAREST_MS, speakers.JOIN_GAP_MS) == ("Speaker {letter}", 500, 2000)
+    assert (pipeline.UNLABELLED_WARN_SHARE, pipeline.UNLABELLED_WARN_MIN) == (0.02, 20)
+    assert (srt.MAX_LINE, srt.MIN_CUE_MS, srt.MAX_CUE_MS, srt.MAX_LINES) == (42, 1000, 7000, 2)
+    assert (text.PARAGRAPH_PAUSE_MS, text.PARAGRAPH_MAX_MS) == (2000, 60000)
+    assert type(settings.DEFAULTS.speakers.unlabelled_warn_share) is float
+
+
+def test_the_allowed_values():
+    ranges = {f"{s}.{k}": f.metadata.get("range") for s, keys in SECTIONS.items() for k, f in keys.items()}
+    assert ranges == {
+        "speakers.name": None, "speakers.nearest_ms": (0, 5000), "speakers.join_gap_ms": (0, 60000),
+        "speakers.unlabelled_warn_share": (0, 1), "speakers.unlabelled_warn_min_words": (0, 1_000_000),
+        "subtitles.max_line": (33, 80), "subtitles.min_cue_ms": (0, 30000), "subtitles.max_cue_ms": (1000, 30000),
+        "text.paragraph_pause_ms": (0, 3_600_000), "text.paragraph_max_ms": (1000, 3_600_000)}
+
+
+def test_the_shipped_file_explains_each_setting_and_says_its_range():
+    raw = SHIPPED.read_bytes()  # its line ends are the checkout's
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    lines = raw.decode("utf-8").splitlines()
+    assert lines[0].startswith("# ") and max(len(line) for line in lines) <= 100
+    for section, keys in SECTIONS.items():
+        for key, f in keys.items():
+            at = lines.index(f"{key} = {settings.shown(getattr(getattr(settings.DEFAULTS, section), key))}")
+            assert f"[{section}]" in lines[:at] and lines[at + 1] == ""
+            above = []
+            while lines[at - 1 - len(above)].startswith("# "):
+                above.insert(0, lines[at - 1 - len(above)][2:])
+            assert len(above) >= 2
+            if "range" in f.metadata:
+                low, high = f.metadata["range"]
+                assert " ".join(above).endswith(f"From {low} to {'max_cue_ms' if key == 'min_cue_ms' else high}.")
+
+
+def test_without_files_every_setting_is_its_default(tmp_path):
+    chosen = load(tmp_path)
+    assert (chosen.settings, chosen.origins, chosen.changed()) == (settings.DEFAULTS, {}, [])
+
+
+def test_the_project_folders_file_wins_over_the_data_folders_and_each_value_names_its_file(tmp_path):
+    chosen = load(tmp_path, user='[speakers]\njoin_gap_ms = 1000\nname = "Voix {letter}"\n[subtitles]\nmax_line = 36\n',
+                  project="[speakers]\njoin_gap_ms = 3000\n[text]\nparagraph_max_ms = 60000\n")
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    s = chosen.settings
+    assert (s.speakers.join_gap_ms, s.speakers.name, s.subtitles.max_line) == (3000, "Voix {letter}", 36)
+    assert s.text == settings.DEFAULTS.text and s.speakers.nearest_ms == 500
+    assert chosen.origins == {"speakers.join_gap_ms": project, "speakers.name": user, "subtitles.max_line": user,
+                              "text.paragraph_max_ms": project}
+    # In the order of the sections and keys; a value set to its default is no change
+    assert chosen.changed() == [("speakers.name", "Voix {letter}", user), ("speakers.join_gap_ms", 3000, project),
+                                ("subtitles.max_line", 36, user)]
+
+
+def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
+    raw = "\ufeff# Notepad's\r\n[speakers]\r\nname = \"Intervenant {letter}\"\r\n[text]\r\n".encode("utf-8")
+    chosen = load(tmp_path, project=raw)
+    assert chosen.settings.speakers.name == "Intervenant {letter}" and list(chosen.origins) == ["speakers.name"]
+
+
+@pytest.mark.parametrize("content, message", [
+    ("[speakers]\nname = \"Invité {letter}\"\n".encode("cp1252"), "line 2 is not UTF-8 text: save the file as UTF-8"),
+    ("[speakers]\nname = Speaker\n", "Invalid value (at line 2, column 8); text goes in double quotes, numbers "
+                                     "without them"),
+    ("[speakers]\njoin_gap_ms = 1000\njoin_gap_ms = 2000\n", "Cannot overwrite a value (at line 3, column 19)"),
+    ("join_gap_ms = 1000\n[speakers]\n", "join_gap_ms = 1000 is outside a section: it goes under [speakers]"),
+    ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [speakers], [subtitles] and [text]"),
+    ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [speakers], [subtitles] and "
+                                           "[text]"),
+    ("[subtitles]\nmax_lines = 2\n", "unknown setting max_lines in [subtitles]: the settings of [subtitles] are "
+                                     "max_line, min_cue_ms and max_cue_ms"),
+    ("[speakers]\nmax_line = 30\n", "unknown setting max_line in [speakers] (max_line goes under [subtitles]): the "
+                                    "settings of [speakers] are name, nearest_ms, join_gap_ms, unlabelled_warn_share "
+                                    "and unlabelled_warn_min_words"),
+    ("[speakers.extra]\n", "unknown setting extra in [speakers]"),
+    ("[speakers]\njoin_gap_ms = true\n", "speakers.join_gap_ms = true: a whole number of milliseconds from 0 to 60000 "
+                                         "is wanted"),
+    ("[speakers]\njoin_gap_ms = 2000.0\n", "speakers.join_gap_ms = 2000.0: a whole number of milliseconds"),
+    ("[speakers]\njoin_gap_ms = \"2000\"\n", 'speakers.join_gap_ms = "2000": a whole number of milliseconds'),
+    ("[speakers]\njoin_gap_ms = {a = 1}\n", "speakers.join_gap_ms = a table: a whole number of milliseconds from 0 to "
+                                            "60000 is wanted"),
+    ("[subtitles]\nmax_line = 32.5\n", "subtitles.max_line = 32.5: a whole number from 33 to 80 is wanted"),
+    ("[speakers]\nunlabelled_warn_share = false\n", "speakers.unlabelled_warn_share = false: a number from 0 to 1 is "
+                                                    "wanted"),
+    ("[speakers]\nunlabelled_warn_share = nan\n", "speakers.unlabelled_warn_share = nan: a number from 0 to 1"),
+    ("[speakers]\nunlabelled_warn_share = inf\n", "speakers.unlabelled_warn_share = inf: a number from 0 to 1"),
+    ("[speakers]\nname = 5\n", 'speakers.name = 5: text in double quotes is wanted, with {letter} in it once, such '
+                               'as "Speaker {letter}"'),
+    ("[speakers]\nname = [\"A {letter}\"]\n", "speakers.name = an array: text in double quotes"),
+])
+def test_a_file_that_cannot_be_used_is_refused_with_its_path_the_setting_and_what_is_allowed(tmp_path, content,
+                                                                                               message):
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, project=content)
+    assert str(e.value).startswith(f"{tmp_path / 'project/settings.toml'}: ")
+    assert message in str(e.value)
+    assert isinstance(e.value, ValueError)  # the command line's "error: ..." and exit 1
+
+
+def numeric():
+    return [(s, k, f.type, *f.metadata["range"]) for s, keys in SECTIONS.items() for k, f in keys.items()
+            if "range" in f.metadata]
+
+
+@pytest.mark.parametrize("section, key, kind, low, high", numeric())
+def test_each_number_is_taken_at_its_bounds_and_refused_beyond(tmp_path, section, key, kind, low, high):
+    for value in (low, high):
+        # min_cue_ms is at most max_cue_ms, and the name half a line: room is made for them
+        extra = {"min_cue_ms": "max_cue_ms = 30000\n", "max_line": '[speakers]\nname = "{letter}"\n'}.get(key, "")
+        chosen = load(tmp_path, project=f"[{section}]\n{key} = {value}\n{extra}")
+        assert getattr(getattr(chosen.settings, section), key) == value
+        assert type(getattr(getattr(chosen.settings, section), key)) is kind
+    step = 1 if kind is int else 0.01
+    for value in (low - step, high + step):
+        with pytest.raises(SettingsError, match=f"{section}.{key} = {value}: .* from {low} to {high} is wanted"):
+            load(tmp_path, project=f"[{section}]\n{key} = {value}\n")
+
+
+@pytest.mark.parametrize("name", ["Intervenant {letter}", "{letter}", "Voix\u00a0{letter}", "{letter} (%s)",
+                                  "Speaker {letter} é", "Intervenant {letter} "])
+def test_a_name_with_its_letter_once_is_taken(tmp_path, name):
+    assert load(tmp_path, project=f"[speakers]\nname = {json.dumps(name)}\n").settings.speakers.name == name
+
+
+BRACES = "{letter} must be in it once, where the speaker's letter goes, and no other { or }"
+BREAK = "no line break or control character may be in it"
+SPACE = "it may not start with a space: a subtitle line would start with it"
+
+
+@pytest.mark.parametrize("name, shown, error", [
+    ("Speaker", '"Speaker"', BRACES),
+    ("{letter} {letter}", '"{letter} {letter}"', BRACES),
+    ("Speaker {Letter}", '"Speaker {Letter}"', BRACES),
+    ("Speaker {letter} {0}", '"Speaker {letter} {0}"', BRACES),
+    ("Speaker {letter}}", '"Speaker {letter}}"', BRACES),
+    ("Speaker {letter} {", '"Speaker {letter} {"', BRACES),
+    ("Speaker\n{letter}", '"Speaker\\n{letter}"', BREAK),
+    ("Speaker\t{letter}", '"Speaker\\t{letter}"', BREAK),
+    ("\t{letter}", '"\\t{letter}"', BREAK),  # a control character first is one too
+    ("Speaker\u2028{letter}", '"Speaker\\u2028{letter}"', BREAK),
+    ("Speaker\u2029{letter}", '"Speaker\\u2029{letter}"', BREAK),
+    ("Speaker\x85{letter}", '"Speaker\\u0085{letter}"', BREAK),
+    (" {letter}", '" {letter}"', SPACE),
+    ("\u00a0Speaker {letter}", '"\u00a0Speaker {letter}"', SPACE),
+])
+def test_a_name_without_its_letter_once_with_a_control_character_or_a_space_first_is_refused(tmp_path, name, shown,
+                                                                                               error):
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, project=f"[speakers]\nname = {json.dumps(name)}\n")
+    assert str(e.value) == f"{tmp_path / 'project/settings.toml'}: speakers.name = {shown}: {error}"
+
+
+def test_the_name_takes_half_a_line_at_most_and_the_files_involved_are_named(tmp_path):
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    # 14 characters with its letter, and ": ": half of 33
+    long_name = '[speakers]\nname = "Intervenante {letter}"\n'
+    assert load(tmp_path, user=long_name, project="[subtitles]\nmax_line = 33\n").settings.subtitles.max_line == 33
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, user='[speakers]\nname = "Intervenantes {letter}"\n', project="[subtitles]\nmax_line = 33\n")
+    assert str(e.value) == (f'{user} and {project}: speakers.name = "Intervenantes {{letter}}" with subtitles.max_line '
+                            "= 33: with its letter the name may have 14 characters at most (with \": \" after it, "
+                            "half a line), it has 15")
+    # A name set by a file, at the default width: that file alone is named
+    (tmp_path / "data/settings.toml").unlink()
+    write(project, "[speakers]\nname = \"Speaker {letter} the second\"\n")  # 20 characters, at 42
+    with pytest.raises(SettingsError, match=f"^{re.escape(str(project))}: speakers.name"):
+        settings.load(user, project)
+    # A file that sets both is named once
+    write(project, '[speakers]\nname = "Intervenantes {letter}"\n[subtitles]\nmax_line = 33\n')
+    with pytest.raises(SettingsError, match=f"^{re.escape(str(project))}: speakers.name"):
+        settings.load(user, project)
+
+
+def test_the_files_are_checked_together_once_merged_not_each_alone(tmp_path):
+    # Alone, each data folder's file would be refused: the project folder's changes the default it clashes with
+    chosen = load(tmp_path, user="[subtitles]\nmin_cue_ms = 8000\n", project="[subtitles]\nmax_cue_ms = 9000\n")
+    assert (chosen.settings.subtitles.min_cue_ms, chosen.settings.subtitles.max_cue_ms) == (8000, 9000)
+    chosen = load(tmp_path, user='[speakers]\nname = "Speaker {letter} the second"\n',  # 20 characters: from 44
+                  project="[subtitles]\nmax_line = 44\n")
+    assert (chosen.settings.speakers.name, chosen.settings.subtitles.max_line) == ("Speaker {letter} the second", 44)
+
+
+def test_the_shortest_subtitle_may_not_be_longer_than_the_longest(tmp_path):
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    chosen = load(tmp_path, user="[subtitles]\nmin_cue_ms = 5000\n", project="[subtitles]\nmax_cue_ms = 5000\n")
+    assert (chosen.settings.subtitles.min_cue_ms, chosen.settings.subtitles.max_cue_ms) == (5000, 5000)
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, user="[subtitles]\nmin_cue_ms = 5000\n", project="[subtitles]\nmax_cue_ms = 4999\n")
+    assert str(e.value) == (f"{user} and {project}: subtitles.min_cue_ms = 5000 is more than subtitles.max_cue_ms = "
+                            "4999: it may be 4999 at most")
+
+
+def test_a_refused_data_folders_file_is_refused_whatever_the_project_folders_says(tmp_path):
+    with pytest.raises(SettingsError, match=f"^{re.escape(str(tmp_path / 'data/settings.toml'))}: "):
+        load(tmp_path, user="[speakers]\nnearest_ms = -1\n", project="[speakers]\nnearest_ms = 100\n")
+
+
+def uncommented(template: str, key: str, value: str) -> str:
+    line = next(line for line in template.splitlines() if line.startswith(f"# {key} = "))
+    return template.replace(line + "\n", f"{key} = {value}\n")
+
+
+OTHER = {"name": '"Voix {letter}"', "unlabelled_warn_share": "0.5", "max_line": "60", "min_cue_ms": "700"}
+
+
+@pytest.mark.parametrize("video", [False, True])
+def test_the_template_changes_nothing_until_a_line_is_uncommented_and_then_only_that_setting(tmp_path, video):
+    template = settings.template(video)
+    chosen = load(tmp_path, project=template)
+    assert (chosen.settings, chosen.origins) == (settings.DEFAULTS, {})
+    path = tmp_path / "project/settings.toml"
+    for section, keys in SECTIONS.items():
+        for key in keys:
+            name = f"{section}.{key}"
+            default = settings.shown(settings.flat(settings.DEFAULTS)[name])
+            assert f"\n# {key} = {default}\n" in template
+            chosen = load(tmp_path, project=uncommented(template, key, default))
+            assert (chosen.settings, chosen.origins, chosen.changed()) == (settings.DEFAULTS, {name: path}, [])
+            value = OTHER.get(key, "1000")
+            chosen = load(tmp_path, project=uncommented(template, key, value))
+            changed = [(n, settings.shown(v)) for n, v, _ in chosen.changed()]
+            assert changed == [(name, value)] and chosen.origins == {name: path}
+
+
+def test_the_template_keeps_every_explanation_under_a_header_that_says_which_file_it_is():
+    shipped = SHIPPED.read_text(encoding="utf-8")
+    body = shipped[shipped.index("\n[") + 1:]
+    every = "A value set here applies to every video, unless a video's project folder sets it too."
+    one = "A value set here applies to this video only, over the data folder's settings.toml."
+    for video, which, scope, not_scope in ((False, "every video: the data folder's settings.toml", every, one),
+                                           (True, "one video: the settings.toml of its project folder", one, every)):
+        template = settings.template(video)
+        assert template.startswith(f"# local-transcribe settings for {which}.\n# {scope}\n#\n")
+        assert not_scope not in template
+        # The package's own header, which says not to edit its file, is left out
+        assert shipped.splitlines()[0] not in template.splitlines()
+        header = template[:template.index("\n[") + 1]
+        assert "this version's default" in header and 'remove the "# " before its line and edit its value' in header
+        assert "then the data folder's settings.toml (every video), then the\n# project folder's" in header
+        assert re.sub(r"(?m)^# (\w+ = )", r"\1", template[len(header):]) == body
+        assert max(len(line) for line in template.splitlines()) <= 100
+
+
+def test_create_writes_the_template_once_with_its_folders(tmp_path):
+    path = tmp_path / "a/b/settings.toml"
+    assert settings.create(path, video=True) is True
+    assert path.read_bytes() == settings.template(True).encode("utf-8")
+    path.write_text("[speakers]\n", encoding="utf-8")
+    assert settings.create(path, video=False) is False and path.read_text(encoding="utf-8") == "[speakers]\n"
+
+
+def test_create_leaves_no_half_written_file(tmp_path, monkeypatch):
+    def full_disk(video):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(settings, "template", full_disk)
+    path = tmp_path / "settings.toml"
+    with pytest.raises(OSError):
+        settings.create(path, video=False)
+    assert not path.exists()  # the next `settings` writes it, instead of keeping an empty file as the user's
+
+
+def test_a_settings_file_that_cannot_be_read_is_an_error_not_a_missing_file(tmp_path):
+    (tmp_path / "project/settings.toml").mkdir(parents=True)  # read, a folder gives an OSError, as a locked file does
+    with pytest.raises(OSError):
+        load(tmp_path)
+
+
+@pytest.mark.parametrize("value, shown", [(True, "true"), (2000, "2000"), (0.02, "0.02"), ('Voix "{letter}"\\',
+                                                                                         '"Voix \\"{letter}\\"\\\\"'),
+                                         ("Invité {letter}", '"Invité {letter}"'), ("a\x7fb", '"a\\u007fb"'),
+                                         ("a\u2029b", '"a\\u2029b"'), ({"a": 1}, "a table")])
+def test_values_are_shown_as_a_settings_file_writes_them(value, shown):
+    assert settings.shown(value) == shown
+
+
+# The values reach every output: with them given, no function reads the modules' constants
+
+
+def two_speakers():
+    """Words and diarization.json turns where each setting shows: speaker_1's long sentence, a word 305 ms past its
+    turn and another 1 s after that one, then speaker_2's sentences, 400 ms apart, and one 1.2 s after them."""
+    said = list(zip(range(0, 2700, 300), "Nous partirons demain matin vers huit heures très précises.".split()))
+    said += [(3300, "Oui."), (4300, "Bon."), (8000, "Très"), (8400, "bien."), (8800, "Merci."), (9200, "Je"),
+             (9500, "viendrai"), (9800, "aussi."), (11000, "Au"), (11300, "revoir.")]
+    words = [Word(f" {w}", t, t, 0.9) for t, w in said]
+    exclusive = {"speaker_1": [[0.0, 3.0]], "speaker_2": [[8.0, 12.0]]}
+    return words, {"exclusive_diarization": exclusive, "diarization": exclusive}
+
+
+def outputs(values: settings.Settings) -> tuple:
+    """What transcribe_video makes of two_speakers() under `values`: _said(), the subtitles, the text, the warning."""
+    words, content = two_speakers()
+    said = pipeline._said(words, content, values)
+    return (said, srt.cues(words, said.sentences, said.names, values.subtitles),
+            text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms),
+            pipeline.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
+                                        values.speakers.unlabelled_warn_min_words))
+
+
+def observed(values: settings.Settings) -> dict:
+    said, cues, plain, warning = outputs(values)
+    return {"names": sorted(set(said.names) - {None}), **{k: said.attachment.counts[k] for k in ("nearest", "joined",
+                                                                                                 "unlabelled")},
+            "widest": max(len(line) for c in cues for line in c.lines), "cues": len(cues),
+            "shortest": min(c.end_ms - c.start_ms for c in cues), "paragraphs": plain.count("\n\n") + 1,
+            "warned": warning is not None}
+
+
+# The subtitles' shortest is " Merci.", which the next cue ends; the text has one paragraph per speaker
+DEFAULT = {"names": ["Speaker A", "Speaker B"], "nearest": 1, "joined": 1, "unlabelled": 0, "widest": 37, "cues": 7,
+           "shortest": 400, "paragraphs": 2, "warned": False}
+
+
+@pytest.mark.parametrize("section, key, value, change", [
+    ("speakers", "name", "Voix {letter}", {"names": ["Voix A", "Voix B"], "widest": 35}),
+    ("speakers", "nearest_ms", 200, {"nearest": 0, "joined": 2}),  # " Oui." is joined instead
+    ("speakers", "join_gap_ms", 999, {"joined": 0, "unlabelled": 1, "paragraphs": 3}),
+    ("subtitles", "max_line", 33, {"widest": 32, "cues": 8}),
+    ("subtitles", "min_cue_ms", 100, {"shortest": 100}),
+    ("subtitles", "max_cue_ms", 1000, {"widest": 38, "cues": 9}),
+    ("text", "paragraph_pause_ms", 1000, {"paragraphs": 4}),
+    ("text", "paragraph_max_ms", 1000, {"paragraphs": 6}),
+])
+def test_each_setting_alone_changes_what_it_shapes(section, key, value, change):
+    assert observed(settings.DEFAULTS) == DEFAULT
+    values = replace(settings.DEFAULTS, **{section: replace(getattr(settings.DEFAULTS, section), **{key: value})})
+    assert observed(values) == {**DEFAULT, **change}
+
+
+def test_the_unlabelled_warning_takes_its_share_and_minimum():
+    labels = ["speaker_1"] * 7 + [None] * 3
+    assert pipeline.unlabelled_warning(labels) is None  # 3 words, under 20
+    assert pipeline.unlabelled_warning(labels, 0.3, 3) == (
+        "3 words (30.0%) have no speaker: nemo-speech found none at or near them")
+    assert pipeline.unlabelled_warning(labels, 0.31, 3) is None and pipeline.unlabelled_warning(labels, 0.3, 4) is None
+
+
+CHANGED = settings.Settings(
+    settings.Speakers("Voix {letter}", nearest_ms=200, join_gap_ms=0, unlabelled_warn_share=0.1,
+                      unlabelled_warn_min_words=1),
+    settings.Subtitles(max_line=33, min_cue_ms=100, max_cue_ms=2000),
+    settings.Text(paragraph_pause_ms=1000, paragraph_max_ms=1000))
+
+
+def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):
+    before = [outputs(values) for values in (settings.DEFAULTS, CHANGED)]
+    assert before[0] != before[1]
+    for module, names in ((srt, ("MAX_LINE", "MIN_CUE_MS", "MAX_CUE_MS")), (speakers, ("NEAREST_MS", "JOIN_GAP_MS")),
+                          (text, ("PARAGRAPH_PAUSE_MS", "PARAGRAPH_MAX_MS")),
+                          (pipeline, ("UNLABELLED_WARN_SHARE", "UNLABELLED_WARN_MIN"))):
+        for name in names:
+            monkeypatch.setattr(module, name, 3)
+    monkeypatch.setattr(speakers, "DISPLAY", "Nobody {letter}")
+    assert [outputs(values) for values in (settings.DEFAULTS, CHANGED)] == before
+
+
+def test_the_unlabelled_warning_needs_a_word_without_a_speaker_whatever_its_minimum():
+    assert pipeline.unlabelled_warning([], 0, 0) is None
+    assert pipeline.unlabelled_warning(["speaker_1"] * 5, 0, 0) is None
+    assert pipeline.unlabelled_warning(["speaker_1", None], 0.5, 1) == (
+        "1 word (50.0%) has no speaker: nemo-speech found none at or near them")
+    assert pipeline.unlabelled_warning(["speaker_1", None], 0.51, 1) is None
+    assert pipeline.unlabelled_warning(["speaker_1"] * 3 + [None] * 2, 0.1, 3) is None
+
+
+def test_with_no_shortest_time_a_cue_still_lasts_a_millisecond():
+    words = [Word(" Oui.", 1000, 1000, 1.0), Word(" Non.", 1000, 900, 1.0)]
+    layout = replace(settings.DEFAULTS.subtitles, min_cue_ms=0)
+    cues = srt.cues(words, transcript.sentences(words), layout=layout)
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(1000, 1001), (1001, 1002)]
+
+
+def notes_then_a_word() -> tuple[list[Word], dict]:
+    """Twenty " ♪" in speaker_1's turn, then " Bonjour." in speaker_2's. The notes make 39 characters: at a width of 33
+    they are cut after 17, and the last three go with " Bonjour."; at 42 they stay together, and " Bonjour." alone."""
+    words = [Word(" ♪", 100 * i, 100 * i + 100, 0.9) for i in range(20)] + [Word(" Bonjour.", 2300, 2800, 0.9)]
+    exclusive = {"speaker_1": [[0.0, 2.2]], "speaker_2": [[2.3, 4.0]]}
+    return words, {"exclusive_diarization": exclusive, "diarization": exclusive}
+
+
+def with_width(width: int) -> settings.Settings:
+    return replace(settings.DEFAULTS, subtitles=replace(settings.DEFAULTS.subtitles, max_line=width))
+
+
+def test_the_speakers_are_grouped_at_the_subtitles_width():
+    words, content = notes_then_a_word()
+    exclusive = content["exclusive_diarization"]
+    said = pipeline._said(words, content, with_width(33))
+    assert said.labels == speakers.attach(words, exclusive, exclusive, width=33).labels
+    # The last three notes share " Bonjour."'s speaker: a speaker change at 33 falls where srt.cues() may cut
+    assert said.labels == ["speaker_1"] * 17 + ["speaker_2"] * 4
+    assert pipeline._said(words, content, with_width(42)).labels == ["speaker_1"] * 20 + ["speaker_2"]
+
+
+def test_a_run_without_letters_is_cut_at_the_layouts_width():
+    words, _ = notes_then_a_word()
+    cues = srt.cues(words, transcript.sentences(words), layout=with_width(33).subtitles)
+    assert [c.lines for c in cues] == [[" ".join(["♪"] * 17), "♪ ♪ ♪ Bonjour."]]
+
+
+def test_what_a_cut_carries_over_is_checked_against_the_layouts_longest_cue():
+    words = [Word(" Oui,", 0, 100, 0.9), Word(" bon", 100, 200, 0.9), Word(" alors", 200, 300, 0.9),
+             Word(" voilà.", 3200, 3300, 0.9)]
+    layout = replace(settings.DEFAULTS.subtitles, max_cue_ms=3000)
+    cues = srt.cues(words, transcript.sentences(words), layout=layout)
+    # Cut after the comma, " bon alors" would last 3.2 s with " voilà.": it goes alone
+    assert [(c.start_ms, c.end_ms, c.lines) for c in cues] == [(0, 100, ["Oui,"]), (100, 1100, ["bon alors"]),
+                                                              (3200, 4200, ["voilà."])]
+
+
+def test_a_word_longer_than_the_layouts_longest_cue_is_cut_short():
+    words = [Word(" Bonjour.", 0, 3000, 0.9)]
+    cues = srt.cues(words, transcript.sentences(words), layout=replace(settings.DEFAULTS.subtitles, max_cue_ms=1000))
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(0, 1000)]

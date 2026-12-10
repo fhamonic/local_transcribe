@@ -3,10 +3,11 @@ letters, seconds and names of the speakers."""
 import math
 import random
 import re
+from dataclasses import replace
 
 import pytest
 
-from local_transcribe import diarize, speakers, srt
+from local_transcribe import diarize, settings, speakers, srt
 from local_transcribe.transcript import Word, sentence_labels, sentences, speaker_starts, split_on_punctuation
 
 S1, S2, S3 = "speaker_1", "speaker_2", "speaker_3"
@@ -463,3 +464,31 @@ def test_a_speaker_change_never_splits_what_srt_keeps_together(seed):
         if s.first not in punctuation:  # its cue starts at a speaker change
             line = srt.cues(words, [s], None if names is None else [names[k]])[0].lines[0]
             assert re.sub(r"^Speaker [A-Z]: ", "", line)[0] not in "?!:;»,"
+
+
+WIDTHS = settings.SECTIONS["subtitles"]["max_line"].metadata["range"]  # max_line's allowed range
+
+
+@pytest.mark.parametrize("width", [WIDTHS[0], 60, WIDTHS[1]])
+@pytest.mark.parametrize("seed", range(8))
+def test_at_every_allowed_width_a_speaker_change_never_splits_what_srt_keeps_together(width, seed):
+    # As at 42 above, with the longest name that width allows: half the line with ": "
+    rng = random.Random(seed)
+    words = spoken_words(rng)
+    turns = random_turns(rng)
+    att = speakers.attach(words, diarize.exclusive(turns), overlapping_of(turns), width=width)
+    texts = [w.text for w in words]
+    punctuation = split_on_punctuation(texts)
+    starts = speaker_starts(texts, att.labels)
+    for first, end in zip(punctuation, punctuation[1:] + [len(words)]):
+        spoken = [i for i in range(first, end) if texts[i].strip()]
+        allowed = {spoken[u.start] for u in srt._units([texts[i] for i in spoken], width)}
+        assert all(c in allowed for c in starts if first < c < end)
+    name = "x" * (width // 2 - 4) + " {letter}"
+    cut = sentences(words, starts)
+    names = speakers.names(sentence_labels(cut, att.labels), speakers.letters(diarize.exclusive(turns)), name)
+    layout = replace(settings.DEFAULTS.subtitles, max_line=width)
+    for k, s in enumerate(cut):
+        if s.first not in punctuation:
+            line = srt.cues(words, [s], None if names is None else [names[k]], layout)[0].lines[0]
+            assert re.sub(r"^x* [A-Z]: ", "", line)[0] not in "?!:;»,"

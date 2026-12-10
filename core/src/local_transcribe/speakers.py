@@ -5,13 +5,14 @@ import math
 import string
 from dataclasses import dataclass
 
-from local_transcribe import srt
+from local_transcribe import settings, srt
 from local_transcribe.transcript import Word, split_on_punctuation
 
 MIN_SPAN_MS = 10  # the span whose middle is a word's anchor, at least, whatever its end and the next word's start
-NEAREST_MS = 500  # score.py's reach, with which Milestone 0 scored every engine's words
-JOIN_GAP_MS = 2000  # on Milestone 0's 30 recordings, no recording then leaves 2% of its words without a speaker
-DISPLAY = "Speaker {letter}"  # a speaker's name until it is named
+# The defaults of attach()'s reach and join, and of a speaker's name until it is named, explained in settings.toml
+NEAREST_MS = settings.DEFAULTS.speakers.nearest_ms
+JOIN_GAP_MS = settings.DEFAULTS.speakers.join_gap_ms
+DISPLAY = settings.DEFAULTS.speakers.name
 COUNTS = ("in_turn", "nearest", "joined", "unlabelled", "unit", "overlapped", "short_runs", "short_runs_in_overlap")
 
 
@@ -33,8 +34,8 @@ class _Pieces:
         k = bisect.bisect_right(self.starts, x) - 1
         return self.labels[k] if k >= 0 and x < self.ends[k] else None
 
-    def near(self, x: float) -> str | None:
-        """The label of the piece nearest to `x`, which no piece holds, at most NEAREST_MS away; on a tie, the piece
+    def near(self, x: float, reach: int) -> str | None:
+        """The label of the piece nearest to `x`, which no piece holds, at most `reach` ms away; on a tie, the piece
         before."""
         k = bisect.bisect_right(self.starts, x) - 1  # the piece before x; the one after is k + 1
         options = []
@@ -43,7 +44,7 @@ class _Pieces:
         if k + 1 < len(self.starts):
             options.append((self.starts[k + 1] - x, 1, self.labels[k + 1]))
         distance, _, label = min(options, default=(math.inf, 0, None))
-        return label if distance <= NEAREST_MS else None
+        return label if distance <= reach else None
 
 
 def _ms(turns: list) -> list[tuple[int, int]]:
@@ -61,17 +62,18 @@ def _merged(label: str, turns: list) -> _Pieces:
     return _Pieces((a, b, label) for a, b in pieces)
 
 
-def units(words: list[Word]) -> list[range]:
+def units(words: list[Word], width: int = srt.MAX_LINE) -> list[range]:
     """The words in the groups no subtitle break splits (but for one without a letter, which srt.cues() may cut
     shorter to fit it beside a speaker's name), so that a speaker change at the start of one never starts a cue with
     punctuation: within each sentence of split_on_punctuation(), srt._units() of its words that are not blank, which
-    srt.cues() groups; a blank word goes with the group before it, or with its sentence's first group."""
+    srt.cues() groups; a blank word goes with the group before it, or with its sentence's first group. `width` must be
+    the subtitles' line width: a group without a letter stops where it would not fit one line."""
     texts = [w.text for w in words]
     starts = split_on_punctuation(texts)
     cuts = []
     for first, end in zip(starts, starts[1:] + [len(texts)]):
         spoken = [i for i in range(first, end) if texts[i].strip()]
-        cuts += [first] + [spoken[u.start] for u in srt._units([texts[i] for i in spoken])[1:]]
+        cuts += [first] + [spoken[u.start] for u in srt._units([texts[i] for i in spoken], width)[1:]]
     return [range(a, b) for a, b in zip(cuts, cuts[1:] + [len(texts)])]
 
 
@@ -83,18 +85,23 @@ def anchor(words: list[Word], i: int) -> float:
     return (w.start_ms + max(stop, w.start_ms + MIN_SPAN_MS)) / 2
 
 
-def attach(words: list[Word], exclusive: dict, overlapping: dict) -> Attachment:
+def attach(words: list[Word], exclusive: dict, overlapping: dict, nearest_ms: int | None = None,
+           join_gap_ms: int | None = None, width: int = srt.MAX_LINE) -> Attachment:
     """Each word's speaker, from diarization.json's `exclusive_diarization` and `diarization` ({label: [[start s,
-    end s], ...]}). The words of a group of units() share the speaker of its host, its first word with a letter or
-    digit (else its first word). A host takes the exclusive label at its anchor (in_turn); else the nearest within
-    NEAREST_MS (nearest); else that of the last host before it labelled either way, when it starts at most JOIN_GAP_MS
-    after that host's group ends, or, before any such host, that of the first one, when its group ends at most
-    JOIN_GAP_MS before that host starts (joined); else none (unlabelled). Joined hosts are not joined to. A word's
-    overlap labels are the other labels whose turns of `overlapping` hold its host's anchor. Those four counts count
-    hosts, `unit` the other words, `overlapped` the words with overlap labels; for the last two, see _short_runs()."""
+    end s], ...]}). The words of a group of units() at the subtitles' `width` share the speaker of its host, its first
+    word with a letter or digit (else its first word). A host takes the exclusive label at its anchor (in_turn); else
+    the nearest within `nearest_ms` (nearest); else that of the last host before it labelled either way, when it starts
+    at most `join_gap_ms` after that host's group ends, or, before any such host, that of the first one, when its group
+    ends at most `join_gap_ms` before that host starts (joined); else none (unlabelled). Joined hosts are not joined to.
+    A word's overlap labels are the other labels whose turns of `overlapping` hold its host's anchor. Those four counts
+    count hosts, `unit` the other words, `overlapped` the words with overlap labels; for the last two, see
+    _short_runs(). `nearest_ms` and `join_gap_ms` left out are the module's NEAREST_MS and JOIN_GAP_MS, read at the
+    call."""
+    nearest_ms = NEAREST_MS if nearest_ms is None else nearest_ms
+    join_gap_ms = JOIN_GAP_MS if join_gap_ms is None else join_gap_ms
     pieces = _Pieces((a, b, label) for label, turns in exclusive.items() for a, b in _ms(turns))
     turns = [_merged(label, t) for label, t in overlapping.items()]
-    groups = units(words)
+    groups = units(words, width)
     hosts = [next((i for i in g if any(ch.isalnum() for ch in words[i].text)), g.start) for g in groups]
     anchors = [anchor(words, h) for h in hosts]
     ends = [max(max(words[i].start_ms, words[i].end_ms) for i in g) for g in groups]
@@ -103,7 +110,7 @@ def attach(words: list[Word], exclusive: dict, overlapping: dict) -> Attachment:
     for x in anchors:
         label, rule = pieces.at(x), "in_turn"
         if label is None:
-            label, rule = pieces.near(x), "nearest"
+            label, rule = pieces.near(x, nearest_ms), "nearest"
         found.append(label)
         if label is not None:
             counts[rule] += 1
@@ -119,7 +126,7 @@ def attach(words: list[Word], exclusive: dict, overlapping: dict) -> Attachment:
                 to, gap = labelled[0], words[hosts[labelled[0]]].start_ms - ends[k]
             else:
                 to, gap = None, math.inf
-            label = found[to] if gap <= JOIN_GAP_MS else None
+            label = found[to] if gap <= join_gap_ms else None
             counts["joined" if label is not None else "unlabelled"] += 1
         host_labels.append(label)
     labels, overlaps = [None] * len(words), [[] for _ in words]
@@ -165,10 +172,11 @@ def seconds(exclusive: dict) -> dict[str, float]:
     return {label: sum(b - a for a, b in _ms(turns)) / 1000 for label, turns in exclusive.items()}
 
 
-def names(sentence_labels: list[str | None], letters: dict[str, str]) -> list[str | None] | None:
-    """srt.cues()'s and text.render()'s `names`: each sentence's display name (DISPLAY with its label's letter), or
-    None for a sentence without a speaker. None when fewer than two labels have sentences: one speaker gets no
-    prefixes."""
+def names(sentence_labels: list[str | None], letters: dict[str, str], name: str = DISPLAY) -> list[str | None] | None:
+    """srt.cues()'s and text.render()'s `names`: each sentence's display name (`name` with its label's letter in place
+    of settings.LETTER), or None for a sentence without a speaker. None when fewer than two labels have sentences: one
+    speaker gets no prefixes."""
     if len(set(sentence_labels) - {None}) < 2:
         return None
-    return [None if label is None else DISPLAY.format(letter=letters[label]) for label in sentence_labels]
+    # Not str.format(): the name is the user's text
+    return [None if label is None else name.replace(settings.LETTER, letters[label]) for label in sentence_labels]

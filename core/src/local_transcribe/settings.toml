@@ -1,0 +1,108 @@
+# local-transcribe settings: the choices that shape the subtitles, the text and the speakers' names.
+#
+# This file comes with the program and holds this version's defaults, each with what it does, why
+# it has its value, and when a video may want another. Do not edit it: each version replaces it.
+# To change a value, write it in a settings.toml of your own, under the same [section]:
+#   - the settings.toml in the data folder applies to every video;
+#   - the settings.toml in a video's project folder (the folder of its subtitles) applies to that
+#     video only.
+# The program reads this file, then the data folder's, then the project folder's: a value set in a
+# later file wins. A file of yours holds only the values it changes. A misspelt setting or a value
+# out of range stops the run with a message, before anything is written.
+# `local-transcribe settings` writes the data folder's file, and `local-transcribe settings VIDEO`
+# that video's, with every setting ready to uncomment, and shows the values in effect.
+#
+# Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
+
+[speakers]
+
+# The name a speaker has until speakers are given their real names, with {letter} where the
+# speaker's letter goes. Letters go by speech alone: A for the speaker who speaks longest, then B,
+# and so on. The name starts the first subtitle of each speaker's turn ("Speaker A: ...") and
+# heads the text's paragraphs. {letter} must be in it once: without it every speaker would get the
+# same name and their turns would run together. The name counts in the subtitle line's characters:
+# with its letter and the ": " after it, it may take half of max_line at most. A French video may
+# want "Intervenant {letter}".
+name = "Speaker {letter}"
+
+# A word in no speaker's turn takes the speaker of the nearest turn when that turn is at most this
+# far away. 500 is the reach with which Milestone 0, the measurements that chose the speakers
+# engine, scored every engine's words. Raising it gives a speaker to words further from any turn,
+# with less certainty; lowering it leaves more words to join_gap_ms below, or without a speaker.
+# From 0 to 5000.
+nearest_ms = 500
+
+# A word still without a speaker takes the speaker of the words before it that got theirs from a
+# turn, when it starts at most this long after they end; or, before any such words, the speaker of
+# the first ones, when it ends at most this long before they start. It is there to leave fewer
+# words without a speaker, not for accuracy. On Milestone 0's 30 recordings, 2000 leaves under 2%
+# of each recording's words without a speaker (the highest just under 2%, the median 0.1%); 1000
+# leaves more than 2% in three of them. Of the joined words that another engine's result
+# (pyannote's) gives a speaker, about half get the same one, at any distance up to 5 s (55% under
+# 1 s, 47% from 1 to 2 s, 38% past 5 s); most joined words have no speaker in that result at all.
+# Fewer words without a speaker also means fewer names repeated in the subtitles and fewer
+# paragraphs with a time only. Lower it to leave a word without a speaker rather than guess. At 0,
+# a word is still joined when there is no gap at all between it and those words (word times can
+# touch or overlap). From 0 to 60000.
+join_gap_ms = 2000
+
+# The run warns when the words left without a speaker are this share of the words or more (0.02
+# is 2%), and at least unlabelled_warn_min_words of them. With join_gap_ms at 2000, none of
+# Milestone 0's 30 recordings reaches 2% (the highest is just under it). In the two with the most
+# words without a speaker, most of those words were speech nemo-speech missed (64 of 75 and 65 of
+# 76 have a speaker in pyannote's result): the warning, when it comes, points at speech the
+# speakers step missed. From 0 to 1.
+unlabelled_warn_share = 0.02
+
+# The fewest words without a speaker that are warned of, so that a short clip with a few such words
+# stays quiet. From 0 to 1000000.
+unlabelled_warn_min_words = 20
+
+[subtitles]
+
+# Characters per subtitle line, the speaker's name included; a subtitle has two lines at most. 42
+# is the common broadcast limit. A narrower picture (a vertical video, say) may want shorter lines,
+# and so more subtitles. A word longer than the line stays whole. A first word that fits a line
+# alone but not beside the speaker's name (with any punctuation stuck to it) stays beside the name,
+# and that line runs over by the name and its ": " at most. A run of symbols or punctuation ("♪",
+# "«", "?") that does not fit on its line is cut, which can, rarely, end a line with an opening
+# mark or start one with a closing mark ("?", "»"), as the layout otherwise avoids; a long name and
+# a narrow line make it more frequent. The narrowest width allowed is a judgement, not a measured
+# limit. From 33 to 80.
+max_line = 42
+
+# The shortest time a subtitle stays on screen: a shorter one cannot be read. A subtitle whose words
+# are shorter is lengthened into the silence after it, when there is one, and never runs into the
+# next one. A speaker change cuts a sentence, so speakers make more short subtitles: on a 12-minute
+# sample, the subtitles under 1 s go from 4 without speakers to 16 with them (6 of these start with
+# a name). At 0, a subtitle lasts as long as its words, a millisecond at least. From 0 to
+# max_cue_ms.
+min_cue_ms = 1000
+
+# The longest time a subtitle stays on screen; a sentence that lasts longer is cut into several
+# subtitles. 7000 is Milestone 1's value, the usual upper limit for one subtitle. From 1000 to
+# 30000.
+max_cue_ms = 7000
+
+[text]
+
+# The text (the .txt file beside the subtitles) is in paragraphs, each under its start time. A
+# paragraph starts where the speaker changes, and at a sentence that starts this long or more after
+# the sentence before it ends. From 0 to 3600000.
+paragraph_pause_ms = 2000
+
+# A paragraph also starts at a sentence that starts this long or more after its paragraph's start,
+# so that a long turn, or a video without speakers, does not make one block. On a 12-minute sample:
+# with speakers, 63 paragraphs, the longest of 150 words; without speakers, 13 paragraphs, 6 of them
+# cut by this rule, the longest of 281 words. From 1000 to 3600000.
+paragraph_max_ms = 60000
+
+# Not here, on purpose:
+#   - how Whisper is asked to transcribe, and nemo-speech's preset: they are part of what tells
+#     whether a transcription or the speakers already found can be reused, so a change would redo
+#     them, and some must stay as they are for the word times; a later version may add them, with
+#     measurements of their own;
+#   - the number of lines of a subtitle: the layout makes two at most;
+#   - the shortest span within which a word's speaker is looked for: a guard for words that Whisper
+#     gives no length, not a choice;
+#   - how sure the language detection must be.

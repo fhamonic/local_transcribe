@@ -16,7 +16,7 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, speakers, srt, steps,
+from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, settings, speakers, srt, steps,
                               supervisor, text, transcript, vulkan, whisper)
 from local_transcribe.proc import EngineError
 
@@ -24,10 +24,9 @@ GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE
 CPU_MODEL = "large-v3-turbo-q8_0"  # 3.8x real time on an 8-core desktop CPU, against 1.7x for large-v3
 VAD_MODEL = "silero-v6.2.0"
 FULL_NAMES = {"fr": "french", "en": "english"}  # verbose_json names languages in full
-# Words left without a speaker are warned from this share of the words, and from this many words: with
-# speakers.JOIN_GAP_MS, none of Milestone 0's 30 recordings reaches 2%
-UNLABELLED_WARN_SHARE = 0.02
-UNLABELLED_WARN_MIN = 20
+# The defaults of unlabelled_warning()'s share and minimum, explained in settings.toml
+UNLABELLED_WARN_SHARE = settings.DEFAULTS.speakers.unlabelled_warn_share
+UNLABELLED_WARN_MIN = settings.DEFAULTS.speakers.unlabelled_warn_min_words
 
 
 def whisper_models() -> list[str]:
@@ -454,13 +453,23 @@ def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = Fal
     return new
 
 
+@dataclass(frozen=True)
+class _Exported:
+    """What _exports() did: project.json's `exports`, and the files that hold this run's subtitles and text, None for
+    one that was kept and so holds none."""
+    entries: dict
+    subtitles: Path | None
+    text: Path | None
+
+
 def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str, named: bool, plain: str, earlier,
-             warn, record) -> dict:
-    """Writes the subtitles `srt_text` and the text `plain` through _export(), and returns project.json's `exports`:
-    an entry per file the core wrote. Subtitles edited by hand are kept; when this run's have speakers' names (`named`)
-    that the edited ones cannot have, those go to `speakers_srt` instead. Once the subtitles are written again,
-    `speakers_srt` is removed unless it was edited. `record(exports)` writes the entries known so far to
-    project.json, before a file is replaced."""
+             warn, record) -> _Exported:
+    """Writes the subtitles `srt_text` and the text `plain` through _export(): project.json's `exports` then has an
+    entry per file the core wrote. Subtitles edited by hand are kept; when this run names speakers (`named`) and its
+    subtitles are none of those recorded for the edited ones, they go to `speakers_srt` instead. In any other run,
+    `speakers_srt` holds an earlier run's subtitles and is removed, unless it was edited, the core did not write it, or
+    it cannot be read or removed. `record(exports)` writes the entries known so far to project.json, before a file is
+    replaced."""
     known = {}  # by name: the earlier entries of these files, replaced as each is exported
     for path in (subtitles, speakers_srt, text_path):
         if _hashes(entry := _recorded(earlier, path)) is not None:
@@ -477,26 +486,37 @@ def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str
             known[path.name] = entry
         return told[0] if told else None
 
-    told = [export(subtitles, srt_text, ours_only=False)]
+    kept = export(subtitles, srt_text, ours_only=False)
+    told, holds = kept, None if kept else subtitles
     # Kept, the subtitles were edited: they miss this run's names unless this run's subtitles are those recorded
-    if told[0] and named and _sha256(srt_text) not in _hashes(known[subtitles.name]):
-        aside = export(speakers_srt, srt_text, ours_only=True)
-        told = [told[0], aside] if aside else [
-            f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
-            f"speakers, are in {speakers_srt.name}; to have {subtitles.name} written again, delete it and run again"]
-    elif not told[0] and speakers_srt.name in known and speakers_srt.is_file():
+    if kept and named and _sha256(srt_text) not in _hashes(known[subtitles.name]):
+        if export(speakers_srt, srt_text, ours_only=True) is None:
+            holds = speakers_srt
+            told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
+                    f"speakers, are in {speakers_srt.name}; to have {subtitles.name} written again, delete it and run "
+                    "again")
+        else:
+            why = "edited as well" if speakers_srt.name in known else "which local-transcribe did not write"
+            told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
+                    f"speakers, would go to {speakers_srt.name}, {why}: kept as it is too; to have this run's "
+                    "subtitles written, delete one of the two and run again")
+    elif speakers_srt.name in known and speakers_srt.is_file():
         # An edited copy stays, with its entry; so does one held open on Windows, readable or not, for a later run
         with contextlib.suppress(OSError):
             if models.sha256(speakers_srt) in _hashes(known[speakers_srt.name]):
                 speakers_srt.unlink()
                 known.pop(speakers_srt.name)
+                if kept:
+                    told = f"{kept}; {speakers_srt.name}, an earlier run's subtitles with the speakers, was removed"
     if not speakers_srt.is_file():
         known.pop(speakers_srt.name, None)
-    told.append(export(text_path, plain, ours_only=True))
-    for warning in told:
-        if warning:
-            warn(warning)
-    return known
+    # Before the text's export, which may stop the run: a copy removed above is not there for a later run to tell of
+    if told:
+        warn(told)
+    text_kept = export(text_path, plain, ours_only=True)
+    if text_kept:
+        warn(text_kept)
+    return _Exported(known, holds, None if text_kept else text_path)
 
 
 @dataclass(frozen=True)
@@ -512,18 +532,21 @@ class _Said:
     attachment: speakers.Attachment | None  # None without speakers
 
 
-def _said(words: list[transcript.Word], content: dict | None) -> _Said:
-    """The speakers of `words` from diarization.json's `content`; None: without speakers."""
+def _said(words: list[transcript.Word], content: dict | None, values: settings.Settings = settings.DEFAULTS) -> _Said:
+    """The speakers of `words` from diarization.json's `content`, under the settings `values`; None: without
+    speakers."""
     if content is None:
         attachment, labels, letters, seconds = None, [None] * len(words), {}, {}
     else:
         exclusive = content["exclusive_diarization"]
-        attachment = speakers.attach(words, exclusive, content["diarization"])
+        # Grouped at the subtitles' width: a speaker change then never starts a cue with punctuation
+        attachment = speakers.attach(words, exclusive, content["diarization"], values.speakers.nearest_ms,
+                                     values.speakers.join_gap_ms, values.subtitles.max_line)
         labels, letters, seconds = attachment.labels, speakers.letters(exclusive), speakers.seconds(exclusive)
     sentences = transcript.sentences(words, transcript.speaker_starts([w.text for w in words], labels))
     sentence_labels = transcript.sentence_labels(sentences, labels)
-    return _Said(sentences, labels, sentence_labels, speakers.names(sentence_labels, letters), letters, seconds,
-                 attachment)
+    return _Said(sentences, labels, sentence_labels, speakers.names(sentence_labels, letters, values.speakers.name),
+                 letters, seconds, attachment)
 
 
 def _transcript(language: str, words: list[transcript.Word], said: _Said) -> dict:
@@ -548,13 +571,15 @@ def _project_speakers(said: _Said) -> list[dict]:
             for label, letter in said.letters.items()]
 
 
-def unlabelled_warning(labels: list[str | None]) -> str | None:
-    """The warning for the words left without a speaker (`labels`, each word's), when they are UNLABELLED_WARN_SHARE
-    of the words or more and UNLABELLED_WARN_MIN words or more; else None."""
+def unlabelled_warning(labels: list[str | None], share: float = UNLABELLED_WARN_SHARE,
+                       minimum: int = UNLABELLED_WARN_MIN) -> str | None:
+    """The warning for the words left without a speaker (`labels`, each word's), when there are some, `share` of the
+    words or more and `minimum` words or more; else None."""
     n = labels.count(None)
-    if n < UNLABELLED_WARN_MIN or n / len(labels) < UNLABELLED_WARN_SHARE:
+    if n == 0 or n < minimum or n / len(labels) < share:
         return None
-    return f"{n} words ({100 * n / len(labels):.1f}%) have no speaker: nemo-speech found none at or near them"
+    return (f"{n} {'word' if n == 1 else 'words'} ({100 * n / len(labels):.1f}%) {'has' if n == 1 else 'have'} no "
+            "speaker: nemo-speech found none at or near them")
 
 
 def _how_many(words: int, sentences: int) -> str:
@@ -572,7 +597,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     transcription. Everything that can be refused is checked before anything is written. The audio, the transcription
     and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
     the speakers cannot be found, the run ends normally without them, with a warning. The subtitles and the text
-    (<stem>.txt) name the speakers when two or more have words."""
+    (<stem>.txt) name the speakers when two or more have words. The settings.toml of the data folder, then that of the
+    project folder, change the settings that shape them (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in whisper_models():
@@ -583,6 +609,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         raise FileNotFoundError(f"{source}: no such file")
     stat = source.stat()
     folder = project_folder(source, out_dir, report)
+    # Read before anything is written: a settings file that cannot be used ends the run here
+    chosen = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
+    for name, value, origin in chosen.changed():
+        report(f"setting {name} = {settings.shown(value)}, from {origin}")
+    values = chosen.settings
     for path in outputs(source, folder):
         if _same_file(source, path):
             raise ValueError(f"{source} is the project's own {path.name}: it would be overwritten; choose another "
@@ -684,13 +715,18 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         elif diarize_record is not None:
             reused.append("diarize")
     words = transcript.whisper_words(result)
-    said = _said(words, content)
-    if said.attachment is not None and (unlabelled := unlabelled_warning(said.labels)) is not None:
-        warn(unlabelled)
+    said = _said(words, content, values)
+    if said.attachment is not None:
+        unlabelled = unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
+                                        values.speakers.unlabelled_warn_min_words)
+        if unlabelled is not None:
+            warn(unlabelled)
     write_json(transcript_path, _transcript(language, words, said))
-    exports = _exports(subtitles, speakers_srt, text_path, srt.render(srt.cues(words, said.sentences, said.names)),
-                       said.names is not None, text.render(said.sentences, said.names), earlier.get("exports"), warn,
-                       record=lambda known: write_json(project_path, {**interim, "exports": known}))
+    srt_text = srt.render(srt.cues(words, said.sentences, said.names, values.subtitles))
+    plain = text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms)
+    exported = _exports(subtitles, speakers_srt, text_path, srt_text, said.names is not None, plain,
+                        earlier.get("exports"), warn,
+                        record=lambda known: write_json(project_path, {**interim, "exports": known}))
     write_json(project_path, {
         **project,
         "language": language,
@@ -701,17 +737,21 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "diarization": diarization,
         "speakers": _project_speakers(said),
         "attach": said.attachment.counts if said.attachment is not None else None,
+        "settings": asdict(values),  # here only: until this write, project.json describes the folder's earlier result
         "warnings": warnings,
         "reused": reused,
         "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
-        "exports": exports,
+        "exports": exported.entries,
         # A diarization.json that failed this run's key, of other audio say, is never described as this run's
         "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {})},
     })
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         _remove_log(log)
-    files = f"subtitles: {subtitles}; text: {text_path}"
+    # The files that hold this run's output: the subtitles may have gone to their copy with the speakers
+    files = "; ".join(f"{what}: {held}" if held else f"{what}: none written ({path} kept)"
+                      for what, held, path in (("subtitles", exported.subtitles, subtitles),
+                                               ("text", exported.text, text_path)))
     if made:
         took = record["seconds"]
         report(f"{_how_many(len(words), len(said.sentences))} in {took:.0f} s "

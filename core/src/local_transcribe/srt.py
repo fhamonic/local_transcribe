@@ -2,12 +2,14 @@
 import bisect
 from dataclasses import dataclass
 
+from local_transcribe import settings
 from local_transcribe.transcript import Sentence, Word, join, split_on_punctuation
 
-MAX_LINE = 42  # characters per line, the common broadcast limit
+# The defaults of the layout that cues() takes, explained in settings.toml
+MAX_LINE = settings.DEFAULTS.subtitles.max_line  # characters per line
+MAX_CUE_MS = settings.DEFAULTS.subtitles.max_cue_ms
+MIN_CUE_MS = settings.DEFAULTS.subtitles.min_cue_ms
 MAX_LINES = 2
-MAX_CUE_MS = 7000
-MIN_CUE_MS = 1000  # a shorter cue cannot be read; it is extended into the silence after it when there is one
 
 # Punctuation that closes what is before it. French writes most of it after a space, so Whisper gives it as a word
 # of its own (" ?", " :", " »"); a line or a cue must not start with it
@@ -86,19 +88,19 @@ def _texts(units: list[list[Word]], prefix: str = "") -> list[str]:
     return texts
 
 
-def _fits(units: list[list[Word]], prefix: str = "") -> bool:
+def _fits(units: list[list[Word]], prefix: str, layout: settings.Subtitles) -> bool:
     words = [w for u in units for w in u]
     span = max(max(x.start_ms, x.end_ms) for x in words) - words[0].start_ms
-    return span <= MAX_CUE_MS and _lines(_texts(units, prefix), MAX_LINE) is not None
+    return span <= layout.max_cue_ms and _lines(_texts(units, prefix), layout.max_line) is not None
 
 
-def _chunks(words: list[Word], prefix: str = "", quotes: int = 0) -> list[list[list[Word]]]:
-    """A sentence's words in chunks that each fit one cue (MAX_LINES lines, MAX_CUE_MS), each chunk a list of the
-    sentence's _units(); the first chunk's first line starts with `prefix`. A full chunk is cut after its last comma,
-    semicolon or colon when that leaves at least 30% of it, else after its last unit."""
+def _chunks(words: list[Word], prefix: str, quotes: int, layout: settings.Subtitles) -> list[list[list[Word]]]:
+    """A sentence's words in chunks that each fit one cue (MAX_LINES lines of the layout's width, its longest cue),
+    each chunk a list of the sentence's _units(); the first chunk's first line starts with `prefix`. A full chunk is cut
+    after its last comma, semicolon or colon when that leaves at least 30% of it, else after its last unit."""
     chunks, current = [], []
-    for unit in (words[u] for u in _units([w.text for w in words], quotes=quotes, lead=len(prefix))):
-        if current and not _fits(current + [unit], "" if chunks else prefix):
+    for unit in (words[u] for u in _units([w.text for w in words], layout.max_line, quotes, len(prefix))):
+        if current and not _fits(current + [unit], "" if chunks else prefix, layout):
             cut = len(current)
             for j in range(len(current), 0, -1):
                 if current[j - 1][-1].text.rstrip().endswith((",", ";", ":")) and j >= 0.3 * len(current):
@@ -106,7 +108,7 @@ def _chunks(words: list[Word], prefix: str = "", quotes: int = 0) -> list[list[l
                     break
             chunks.append(current[:cut])
             current = current[cut:]
-            if current and not _fits(current + [unit]):  # what is carried over may still not fit with this unit
+            if current and not _fits(current + [unit], "", layout):  # what is carried over may not fit with it
                 chunks.append(current)
                 current = []
         current.append(unit)
@@ -115,10 +117,12 @@ def _chunks(words: list[Word], prefix: str = "", quotes: int = 0) -> list[list[l
     return chunks
 
 
-def cues(words: list[Word], sentences: list[Sentence], names: list[str | None] | None = None) -> list[Cue]:
-    """One cue per sentence, or per piece of a sentence that does not fit one cue, in the order of the words. A cue
-    starts at its first word, but not before zero nor before a millisecond after the cue before it (word times can go
-    back); it lasts at most MAX_CUE_MS and ends by the next cue's start.
+def cues(words: list[Word], sentences: list[Sentence], names: list[str | None] | None = None,
+         layout: settings.Subtitles = settings.DEFAULTS.subtitles) -> list[Cue]:
+    """One cue per sentence, or per piece of a sentence that does not fit one cue, in the order of the words: lines of
+    `layout.max_line` characters at most. A cue starts at its first word, but not before zero nor before a millisecond
+    after the cue before it (word times can go back); it lasts `layout.min_cue_ms` at least, into the silence after it,
+    and `layout.max_cue_ms` at most, and ends by the next cue's start.
 
     `names` is None (no speakers), or one entry per sentence: its speaker's display name, or None. The first cue of
     each speaker's run starts with "<name>: " on its first line, within the line's width: the first cue, and a cue
@@ -136,10 +140,10 @@ def cues(words: list[Word], sentences: list[Sentence], names: list[str | None] |
         prefix = f"{name}: " if name is not None and name != previous else ""
         p = punctuation[bisect.bisect_right(punctuation, s.first) - 1]
         quotes = sum(t.count('"') for t in said[p:s.first])
-        chunks = _chunks([w for w in words[s.first:s.last + 1] if w.text.strip()], prefix, quotes)
+        chunks = _chunks([w for w in words[s.first:s.last + 1] if w.text.strip()], prefix, quotes, layout)
         for n, chunk in enumerate(chunks):
             texts = _texts(chunk, prefix if n == 0 else "")
-            lines = _lines(texts, MAX_LINE) or [" ".join(texts)]  # a unit too long for one line stays whole
+            lines = _lines(texts, layout.max_line) or [" ".join(texts)]  # a unit too long for one line stays whole
             raw.append((chunk[0][0].start_ms, max(max(w.start_ms, w.end_ms) for u in chunk for w in u), lines))
         if chunks:  # a sentence of blank words has no cue, so it neither starts nor ends a run
             previous = name
@@ -148,7 +152,8 @@ def cues(words: list[Word], sentences: list[Sentence], names: list[str | None] |
         starts.append(max(start, starts[-1] + 1 if starts else 0))
     out = []
     for i, ((_, end, lines), start) in enumerate(zip(raw, starts)):
-        end = min(max(end, start + MIN_CUE_MS), start + MAX_CUE_MS)
+        # A cue lasts 1 ms at least, even when min_cue_ms is 0: one that ends where it starts is no cue
+        end = min(max(end, start + max(layout.min_cue_ms, 1)), start + layout.max_cue_ms)
         if i + 1 < len(starts):
             end = min(end, starts[i + 1])
         out.append(Cue(start, end, lines))

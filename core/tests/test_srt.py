@@ -1,9 +1,10 @@
 import random
 import re
+from dataclasses import replace
 
 import pytest
 
-from local_transcribe import srt
+from local_transcribe import settings, srt
 from local_transcribe.transcript import Word, join, sentences
 
 
@@ -380,4 +381,26 @@ def test_every_cue_is_readable_with_names():
             assert len(c.lines) <= srt.MAX_LINES and all(line and line == line.strip() for line in cue)
             # As without names, only a word too long for a line runs over, the name before it
             assert all(len(line) <= srt.MAX_LINE for line in c.lines) or cue[0].split() == [cue[0]]
+            assert not any(line[0] in "?!:;»," or line.endswith("«") for line in cue)
+
+
+@pytest.mark.parametrize("width", [settings.SECTIONS["subtitles"]["max_line"].metadata["range"][0], 60,
+                                   settings.SECTIONS["subtitles"]["max_line"].metadata["range"][1]])
+def test_every_cue_is_readable_at_every_allowed_width_with_the_longest_name(width):
+    # As at 42 above; the longest name takes half the line with ": ", and a line runs over by it at most
+    layout = replace(settings.DEFAULTS.subtitles, max_line=width)
+    name = "x" * (width // 2 - 4) + " A"
+    rng = random.Random(3)
+    for _ in range(60):
+        words = random_transcript(rng)
+        found = sentences(words)
+        names = [rng.choice([name, "B", None]) for _ in found]
+        cues = srt.cues(words, found, names, layout)
+        lines = [[re.sub(f"^({name}|B): ", "", c.lines[0])] + c.lines[1:] for c in cues]
+        spoken = join(w.text for w in words if w.text.strip())
+        assert " ".join(" ".join(cue) for cue in lines).split() == spoken.split()
+        for c, cue in zip(cues, lines):
+            assert 0 <= c.start_ms < c.end_ms <= c.start_ms + srt.MAX_CUE_MS
+            assert len(c.lines) <= srt.MAX_LINES and all(line and line == line.strip() for line in cue)
+            assert all(len(line) <= width for line in c.lines) or cue[0].split() == [cue[0]]
             assert not any(line[0] in "?!:;»," or line.endswith("«") for line in cue)

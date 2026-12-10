@@ -7,7 +7,7 @@ name = "local-transcribe-core"
 version = "0.1.0"
 description = "Local transcription with word times: the pipeline, the engine supervisor and the exports"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31"]
+dependencies = ["requests>=2.31", "tomli>=1.1; python_version < \"3.11\""]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
@@ -19,7 +19,7 @@ local-transcribe = "local_transcribe.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-local_transcribe = ["models.json", "licences/*.txt"]
+local_transcribe = ["models.json", "settings.toml", "licences/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

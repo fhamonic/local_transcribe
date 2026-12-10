@@ -1,7 +1,8 @@
-"""Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, and `local-transcribe VIDEO`, which
-is what a video dropped on the executable gives."""
+"""Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, `local-transcribe settings [VIDEO]`,
+and `local-transcribe VIDEO`, which is what a video dropped on the executable gives."""
 import argparse
 import ctypes
+import os
 import re
 import signal
 import sys
@@ -9,10 +10,10 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import diarize, nemo, paths, pipeline, proc, supervisor, vulkan, whisper
+from local_transcribe import diarize, nemo, paths, pipeline, proc, settings, supervisor, vulkan, whisper
 from local_transcribe.proc import EngineError
 
-COMMANDS = ("transcribe", "devices")
+COMMANDS = ("transcribe", "devices", "settings")
 
 
 class Console:
@@ -70,6 +71,11 @@ def parser() -> argparse.ArgumentParser:
                                        "where speakers are found for each")
     d.add_argument("--whisper-server", help="path of the whisper-server binary")
     d.add_argument("--nemo-speech", help="path of the nemo-speech binary")
+    s = sub.add_parser("settings", help="write a settings file to edit, for every video or for one, unless there is "
+                                        "one already, and show the settings in effect and where each comes from")
+    s.add_argument("source", nargs="?", type=Path, help="the video whose own settings file to write (default: the data "
+                                                        "folder's, for every video)")
+    s.add_argument("-o", "--out", type=Path, help="the video's project folder, as transcribe -o gives it")
     return p
 
 
@@ -167,7 +173,40 @@ def speaker_devices(binary: Path | None, whisper_gpus: list[vulkan.Device], cons
         print("no discrete GPU for nemo-speech: by default speakers are found on the CPU")
 
 
+def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
+    """`settings`: writes the template of the data folder's settings.toml, or with `source` that of its project folder
+    (project_folder(), which may refuse it), unless the file is there; then prints the settings in effect for every
+    video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError, before
+    anything is written."""
+    # Redirected on Windows, stdout writes the ANSI code page and fails on a character outside it (a name, a path):
+    # such a character is written as \uXXXX instead, as stderr writes it
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    user = paths.data_dir() / settings.FILE
+    project = None
+    if source is not None:
+        source = Path(os.path.abspath(source))
+        if not source.is_file():
+            raise FileNotFoundError(f"{source}: no such file")
+        project = pipeline.project_folder(source, out, console.report) / settings.FILE
+    elif out is not None:
+        raise ValueError("-o is a video's project folder: give the video too")
+    path = project or user
+    chosen = settings.load(user, project)  # the template written below changes nothing
+    if settings.create(path, video=project is not None):
+        print(f"{path}: written, every setting in it commented out at its default; to change one, remove the \"# \" "
+              "before its line and edit its value")
+    else:
+        print(f"{path}: there already, left as it is")
+    for name, value in settings.flat(chosen.settings).items():
+        origin = chosen.origins.get(name)
+        print(f"{name} = {settings.shown(value)}  ({'default' if origin is None else f'from {origin}'})")
+    return 0
+
+
 def run(args, console: Console) -> int:
+    if args.command == "settings":  # needs no engine
+        return show_settings(args.source, args.out, console)
     server = paths.whisper_server(args.whisper_server)
     # Before anything is written or listed: a path given and not found is an error, not a run without speakers
     nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", True) else None
