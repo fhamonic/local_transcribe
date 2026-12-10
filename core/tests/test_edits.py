@@ -1,6 +1,6 @@
-"""edits.json: what is read and refused, the decisions naming takes from it, the changes `name` makes to it, and how
-its decisions follow the speakers to another diarization (E4): at 80% of their speech and over, and how each move and
-drop is told."""
+"""edits.json: what is read and refused, the decisions naming takes from it, the changes `name` makes to it, the
+decisions naming a person removed from the voice library, dropped, and how its decisions follow the speakers to another
+diarization (E4): at 80% of their speech and over, and how each move and drop is told."""
 import json
 
 import pytest
@@ -11,10 +11,11 @@ from local_transcribe.naming import Decision
 ZORBLAT, QUIBBIX, GONE = "1" * 32, "2" * 32, "9" * 32
 NAMES = {ZORBLAT: "Zorblat", QUIBBIX: "Quibbix"}
 OLD, NEW = "a" * 64, "b" * 64
+TURNS = [[0, 10000]]
 
 
-def data(labels: dict, removed: list | None = None, sha: str = OLD) -> dict:
-    return {"format": 1, "speakers": {"turns_sha256": sha, "labels": labels, "removed": removed or []}}
+def data(labels: dict, sha: str = OLD) -> dict:
+    return {"format": 1, "speakers": {"turns_sha256": sha, "labels": labels}}
 
 
 def write(tmp_path, content) -> None:
@@ -23,7 +24,7 @@ def write(tmp_path, content) -> None:
 
 
 def test_none_is_no_decision_and_a_file_is_read_as_written(tmp_path):
-    assert edits.read(tmp_path) is None and not edits.has_decisions(None) and edits.ids(None) == set()
+    assert edits.read(tmp_path) is None and not edits.has_decisions(None)
     written = data({"speaker_2": {"person": ZORBLAT, "name": "Zorblat", "turns": [[0, 1000]]}})
     write(tmp_path, written)
     assert edits.read(tmp_path) == written and edits.has_decisions(written)
@@ -52,8 +53,7 @@ def test_none_is_no_decision_and_a_file_is_read_as_written(tmp_path):
      "the entry of speaker_1 is not a decision: no line break, control or format character may be in a name"),
     (data({"speaker_1": {"name": "Q" * 61, "turns": []}}),
      "the entry of speaker_1 is not a decision: a name has 60 characters at most, this one has 61"),
-    (data({}, [{"label": "speaker_1", "turns": []}]), 'an entry of "removed" is not a label, a person and turns'),
-    (data({}, [{"label": "speaker_1", "person": GONE}]), 'an entry of "removed" is not a label, a person and turns'),
+    ({"format": 1, "speakers": {"turns_sha256": OLD, "labels": []}}, '"speakers" holds no "labels" object'),
 ])
 def test_a_file_that_cannot_be_used_is_refused_naming_it_and_how_to_go_on(tmp_path, content, problem):
     write(tmp_path, content)
@@ -63,26 +63,31 @@ def test_a_file_that_cannot_be_used_is_refused_naming_it_and_how_to_go_on(tmp_pa
     assert str(e.value).endswith(": correct it, or delete it to drop the decisions it holds")
 
 
-def test_the_decisions_naming_takes_and_every_id_written():
+def test_the_decisions_naming_takes():
     d = data({"speaker_1": {"person": ZORBLAT, "name": "Zorblat", "not": [QUIBBIX], "turns": []},
               "speaker_2": {"name": "Trellum", "turns": []}, "speaker_3": {"unnamed": True, "turns": []},
-              "speaker_4": {"not": [GONE], "turns": []}, "speaker_6": {"person": GONE, "name": "Gone", "turns": []}},
-             [{"label": "speaker_5", "person": GONE, "turns": []}, {"label": "speaker_4", "person": QUIBBIX,
-                                                                   "turns": []}])
-    assert edits.decisions(d, removed=frozenset({GONE})) == {
+              "speaker_4": {"not": [GONE], "turns": []}})
+    assert edits.decisions(d) == {
         "speaker_1": Decision(person=ZORBLAT, name="Zorblat", refused=(QUIBBIX,)),
         "speaker_2": Decision(name="Trellum"), "speaker_3": Decision(unnamed=True),
-        "speaker_4": Decision(refused=(GONE,), removed=(QUIBBIX,)),
-        # A removed person's decision is left out until `voices remove` cleans it
-        "speaker_6": Decision(), "speaker_5": Decision(removed=(GONE,))}
-    assert edits.decisions(d)["speaker_6"] == Decision(person=GONE, name="Gone")
-    assert edits.ids(d) == {ZORBLAT, QUIBBIX, GONE}
-    # Each kind of id counts alone: a refusal's, a tombstone's
-    assert edits.ids(data({"speaker_1": {"not": [QUIBBIX], "turns": []}})) == {QUIBBIX}
-    assert edits.ids(data({}, [{"label": "speaker_1", "person": GONE, "turns": []}])) == {GONE}
+        "speaker_4": Decision(refused=(GONE,))}
+    # Refusals alone decide nothing: the label is named by voice
+    assert [label for label, decision in edits.decisions(d).items() if edits.fixed(decision)] == [
+        "speaker_1", "speaker_2", "speaker_3"]
+    assert not edits.fixed(None)
 
 
-TURNS = [[0, 10000]]
+def test_the_removed_list_of_earlier_builds_is_read_and_ignored_and_never_written_back(tmp_path):
+    for removed in ([{"label": "speaker_5", "person": GONE, "turns": [[0, 1000]]}], "not even a list"):
+        written = {"format": 1, "speakers": {"turns_sha256": OLD, "labels": {
+            "speaker_1": {"name": "Trellum", "turns": TURNS}}, "removed": removed}}
+        write(tmp_path, written)
+        d = edits.read(tmp_path)
+        assert d == written and edits.decisions(d) == {"speaker_1": Decision(name="Trellum")}
+        assert edits.has_decisions(d) and not edits.has_decisions({"format": 1, "speakers": {
+            "turns_sha256": OLD, "labels": {}, "removed": removed}})
+        assert "removed" not in edits.decided(d, OLD, "speaker_2", TURNS, unnamed=True)["speakers"]
+        assert "removed" not in carry(d)[0]["speakers"]
 
 
 def test_name_sets_a_decision_keeping_refusals_but_its_person():
@@ -136,13 +141,6 @@ def test_a_decision_moves_to_the_label_holding_80_percent_of_its_speech_with_tha
     new, told = carry(d)
     assert new == data({}, sha=NEW)
     assert told == ["Zorblat's speaker of an earlier diarization is no longer found: name it again"]
-    # A tombstone likewise
-    new, told = carry(data({}, [{"label": "speaker_1", "person": GONE, "turns": [[0, 10000]]}]))
-    assert new == data({}, [{"label": "speaker_7", "person": GONE, "turns": [[0, 8000]]}], sha=NEW)
-    assert told == ["the speaker of a removed voice on an earlier diarization is now A, which holds 80% of that speech"]
-    new, told = carry(data({}, [{"label": "speaker_1", "person": GONE, "turns": [[0, 7999], [12000, 14001]]}]))
-    assert new == data({}, sha=NEW)
-    assert told == ["the speaker of a removed voice on an earlier diarization is no longer found"]
 
 
 def test_each_kind_of_entry_is_told_as_it_moves_or_goes_and_the_library_name_wins():
@@ -150,23 +148,18 @@ def test_each_kind_of_entry_is_told_as_it_moves_or_goes_and_the_library_name_win
               "speaker_2": {"name": "Trellum", "turns": [[30000, 40000]]},
               "speaker_3": {"unnamed": True, "turns": [[0, 7000]]},
               "speaker_4": {"person": GONE, "name": "Grozzik", "turns": [[50000, 60000]]},
-              "speaker_5": {"not": [ZORBLAT, GONE], "turns": [[60000, 70000]]}},
-             [{"label": "speaker_9", "person": GONE, "turns": [[9000, 19000]]},
-              {"label": "speaker_1", "person": GONE, "turns": []}])
+              "speaker_5": {"not": [ZORBLAT, GONE], "turns": [[60000, 70000]]}})
     new, told = carry(d)
     assert new["speakers"]["labels"] == {"speaker_7": {"unnamed": True, "turns": [[0, 8000]]},
                                          "speaker_8": {"person": QUIBBIX, "name": "Old name",
                                                        "turns": [[8000, 20000]]}}
-    assert new["speakers"]["removed"] == [{"label": "speaker_8", "person": GONE, "turns": [[8000, 20000]]}]
     assert told == [
         "the speaker named Quibbix on an earlier diarization is now B, which holds 100% of that speech",
         "the speaker kept unnamed on an earlier diarization is now A, which holds 100% of that speech",
         "Trellum's speaker of an earlier diarization is no longer found: name it again",
         "Grozzik's speaker of an earlier diarization is no longer found: name it again",
         "the speaker said not to be Zorblat or a voice not in the library on an earlier diarization is no longer "
-        "found: its decision is dropped",
-        "the speaker of a removed voice on an earlier diarization is now B, which holds 100% of that speech",
-        "the speaker of a removed voice on an earlier diarization is no longer found"]
+        "found: its decision is dropped"]
 
 
 def test_two_decisions_for_one_new_label_keep_the_one_it_holds_more_time_of_and_the_other_is_told_where_it_went():
@@ -252,21 +245,29 @@ def test_two_entries_of_one_decision_both_move_to_the_label_that_keeps_it():
                     "the speaker named trellum on an earlier diarization is now B, which holds 100% of that speech"]
 
 
-def test_a_decision_for_a_removed_person_is_told_as_a_removed_voice_and_drops_no_other_decision():
-    d = data({"speaker_1": {"person": GONE, "name": "Grozzik", "turns": [[0, 8000]]},
-              "speaker_2": {"person": GONE, "name": "Grozzik", "turns": [[30000, 40000]]},
-              # 12 s in B, against a free name's 4 s
-              "speaker_3": {"person": GONE, "name": "Grozzik", "turns": [[8000, 20000]]},
-              "speaker_4": {"name": "Trellum", "turns": [[16000, 20000]]}})
-    new, told = edits.carry(d, NEW, EXCLUSIVE, LETTERS, NAMES.get, removed=frozenset({GONE}))
-    assert new["speakers"]["labels"] == {"speaker_7": {"person": GONE, "name": "Grozzik", "turns": [[0, 8000]]},
-                                         "speaker_8": {"name": "Trellum", "turns": [[8000, 20000]]}}
-    assert told == [
-        "the speaker of a removed voice on an earlier diarization is now A, which holds 100% of that speech",
-        "the speaker named Trellum on an earlier diarization is now B, which holds 100% of that speech",
-        "the speaker of a removed voice on an earlier diarization is now in B with the speaker named Trellum, whose "
-        "decision B keeps: its own is dropped",
-        "the speaker of a removed voice on an earlier diarization is no longer found: its decision is dropped"]
+def test_a_decision_naming_a_removed_person_is_dropped_and_told_and_the_person_leaves_the_refusals():
+    d = data({"speaker_1": {"person": GONE, "name": "Grozzik", "not": [QUIBBIX], "turns": TURNS},
+              "speaker_2": {"person": GONE, "name": "Grozzik", "turns": TURNS},
+              "speaker_3": {"name": "Trellum", "not": [GONE, ZORBLAT], "turns": TURNS},
+              "speaker_4": {"not": [GONE], "turns": TURNS},
+              "speaker_5": {"person": ZORBLAT, "name": "Zorblat", "turns": TURNS}}, sha=NEW)
+    letters = {f"speaker_{n}": letter for n, letter in zip(range(1, 6), "ABCDE")}
+    new, told = edits.without(d, frozenset({GONE}), NEW, letters)
+    assert new == data({"speaker_1": {"not": [QUIBBIX], "turns": TURNS},
+                        "speaker_3": {"name": "Trellum", "not": [ZORBLAT], "turns": TURNS},
+                        "speaker_5": {"person": ZORBLAT, "name": "Zorblat", "turns": TURNS}}, sha=NEW)
+    # The removed person's name is never shown
+    assert told == ["A was named a person since removed from the voice library: that name is dropped",
+                    "B was named a person since removed from the voice library: that name is dropped"]
+    # About an earlier diarization, whose labels have no letter now
+    assert edits.without(data({"speaker_1": {"person": GONE, "name": "Grozzik", "turns": TURNS}}), frozenset({GONE}),
+                         NEW, letters) == (data({}), ["a speaker of an earlier diarization was named a person since "
+                                                      "removed from the voice library: that name is dropped"])
+    # Nothing to drop, or no removed.json read: the same data, nothing told
+    for removed in (frozenset({"8" * 32}), frozenset()):
+        kept, told = edits.without(d, removed, NEW, letters)
+        assert kept is d and told == []
+    assert edits.without(None, frozenset({GONE}), NEW, letters) == (None, [])
 
 
 def test_the_same_diarization_or_none_carries_nothing():

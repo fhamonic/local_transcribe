@@ -1,8 +1,7 @@
 """With a real nemo-speech: two_voices.mp3 diarized on each attempt of this machine's ladder, a device that does not
 exist, a models folder named with accents and kanji, and the command line end to end with both real engines, down to
 the speakers' names in the subtitles and the text. Skipped without LT_NEMO_SPEECH and LT_MODELS_DIR (see conftest.py);
-the end to end test also needs whisper-server's, and makes voiceprints with the voices extra and WeSpeaker's model in
-LT_MODELS_DIR, or goes on without them."""
+the end to end test also needs whisper-server's, and without a voice library makes no voiceprint."""
 import json
 import os
 import re
@@ -12,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import cli, diarize, media, nemo, supervisor, voiceprint, vulkan
-from conftest import NEMO_MODEL, NO_EXTRA, ffmpeg_or_skip, required, voices_missing
+from local_transcribe import cli, diarize, media, nemo, supervisor, vulkan
+from conftest import NEMO_MODEL, ffmpeg_or_skip
 
 pytestmark = pytest.mark.engine
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -119,18 +118,10 @@ def test_a_models_folder_and_a_project_folder_named_with_accents_and_kanji(nemo_
     assert not list(attempt_dir.glob("nemotron.*.gguf"))
 
 
-def test_command_line_end_to_end_with_both_engines_then_reused(engine, nemo_engine, tmp_path, monkeypatch, capsys):
+def test_command_line_end_to_end_with_both_engines_then_reused(engine, nemo_engine, tmp_path, capsys):
     ffmpeg_or_skip()
     server, models_dir = engine
     binary, _ = nemo_engine
-    # Without the voices extra or WeSpeaker's model, the run goes on without voiceprints, as a user's would, and
-    # downloads nothing; unless LT_REQUIRE_ENGINE asks for voices
-    missing = voices_missing()
-    if missing is not None:
-        if required("voices"):
-            pytest.fail(missing)
-        for module, _ in voiceprint.PACKAGES:
-            monkeypatch.setitem(sys.modules, module, None)
     out = tmp_path / "project"
     args = ["transcribe", str(FIXTURES / "two_voices.mp3"), "-o", str(out), "--model", "large-v3-turbo-q8_0",
             "--whisper-server", str(server), "--nemo-speech", str(binary), "--models-dir", str(models_dir)]
@@ -141,11 +132,9 @@ def test_command_line_end_to_end_with_both_engines_then_reused(engine, nemo_engi
     p = json.loads((out / "project.json").read_text(encoding="utf-8"))
     assert (p["diarization"]["labels"], p["diarization"]["reused"]) == (2, False)
     assert [w for w in p["warnings"] if "speakers" in w or "nemo-speech" in w] == []
-    if missing is None:
-        assert "error" not in p["voiceprints"]
-    else:
-        assert p["voiceprints"]["error"].startswith(NO_EXTRA)
-        assert f"no voiceprints: {p['voiceprints']['error']}" in p["warnings"]
+    # Without a voice library, naming needs no voiceprint: none is made, nor is WeSpeaker's model fetched
+    assert p["voiceprints"] is None and "voiceprints" not in p["seconds"]
+    assert [w for w in p["warnings"] if "voiceprint" in w] == []
     # Voice X, then Y, then X again, X and Y the two letters, whichever voice speaks more and gets A: in the text's
     # named headers, and in the subtitles' prefixes
     exports = {name: (out / name).read_text(encoding="utf-8") for name in ("two_voices.srt", "two_voices.txt")}
@@ -159,6 +148,6 @@ def test_command_line_end_to_end_with_both_engines_then_reused(engine, nemo_engi
     assert ("reusing diarization.json: same audio, nemo-speech, model and preset (2 speakers, made on "
             f"{p['diarization']['attempt']}); --redo diarizes again") in capsys.readouterr().err
     p = json.loads((out / "project.json").read_text(encoding="utf-8"))
-    assert p["reused"] == ["audio", "transcribe", "diarize"] + (["embed"] if missing is None else [])
+    assert p["reused"] == ["audio", "transcribe", "diarize"]
     assert p["diarization"]["reused"] is True
     assert {name: (out / name).read_text(encoding="utf-8") for name in exports} == exports

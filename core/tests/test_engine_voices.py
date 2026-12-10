@@ -1,8 +1,8 @@
 """With the voices extra and WeSpeaker's model: the voiceprints of two_voices.mp3's two speakers, as the real
 nemo-speech finds them, and the Embedder's session, made from the model's bytes, against one made from its path; and
-with both real engines, a voice registered from one project named by voice in another. Skipped without the extra and
-LT_MODELS_DIR (see conftest.py), the first and the last without LT_NEMO_SPEECH, and the last without whisper-server's
-LT_WHISPER_SERVER."""
+with both real engines, a voice registered from one project named by voice in another, and in a copy of the first
+without its voiceprint made again. Skipped without the extra and LT_MODELS_DIR (see conftest.py), the first and the
+last without LT_NEMO_SPEECH, and the last without whisper-server's LT_WHISPER_SERVER."""
 import json
 import math
 import os
@@ -82,13 +82,15 @@ def test_a_voice_registered_from_one_project_names_its_speaker_by_voice_in_anoth
         assert cli.main(args) == 0, capsys.readouterr().err
         return json.loads((out / "project.json").read_text(encoding="utf-8"))
 
-    first, second = tmp_path / "first", tmp_path / "second"
+    first, second, third = tmp_path / "first", tmp_path / "second", tmp_path / "third"
     p = transcribe(first)
     # The voice of 25.9 s is A; the one of 11 s, B, is never registered
     assert [s["letter"] for s in sorted(p["speakers"], key=lambda s: -s["seconds"])] == ["A", "B"]
+    assert p["voiceprints"] is None  # no voice library yet: none made
     capsys.readouterr()
-    assert cli.main(["name", str(first), "A", "Zorblat", "--register"]) == 0
-    assert library.CONSENT in capsys.readouterr().err.splitlines()
+    assert cli.main(["name", str(first), "A", "Zorblat", "--register", "--models-dir", str(models_dir)]) == 0
+    err = capsys.readouterr().err.splitlines()
+    assert library.CONSENT in err and err[0].startswith("voiceprints of 1 speaker in "), err
     # Ranges of the same voice in the file, with the real Embedder: a second sample, which must score the first (E3)
     assert cli.main(["voices", "add", "Zorblat", "--file", str(video), "--range", "0:10-0:20", "--range", "0:20-0:30",
                      "--models-dir", str(models_dir)]) == 0
@@ -97,10 +99,28 @@ def test_a_voice_registered_from_one_project_names_its_speaker_by_voice_in_anoth
                             ), added
     (person,) = library.read().people
     assert [s["source"]["kind"] for s in person.samples] == ["project-speaker", "file-ranges"]
+    # Transcribed again into another folder: A's voiceprint, made there by the real engines, names it by voice
+    (tmp_path / "data/voices" / f"{person.id}.json").write_text(json.dumps({**person.content(), "samples": [
+        {**sample, "rules": None} if sample["source"]["kind"] == "project-speaker" else sample
+        for sample in person.samples]}), encoding="utf-8")  # a sample of other rules: A's voiceprint is made again
     q = transcribe(second)
     err = capsys.readouterr().err.splitlines()
     assert [(s["letter"], s["name"], s["by"]) for s in q["speakers"]] == [("A", "Zorblat", "voice"),
                                                                           ("B", "Speaker B", None)], err
     assert any(line.startswith("named by voice: A Zorblat (") for line in err), err
+    assert q["voiceprints"]["status"] == {label: "made" for label in q["voiceprints"]["status"]}, q["voiceprints"]
     assert "Zorblat: " in (second / "two_voices.srt").read_text(encoding="utf-8")
-    assert library.registry()[q["id"]] == {"folder": str(second), "people": [person.id]}
+    # The sample as registered: a copy of the first project, without its decision, takes A's voiceprint from it, B's
+    # alone made; A then scores against both samples, the file's ranges' too
+    (tmp_path / "data/voices" / f"{person.id}.json").write_text(json.dumps(person.content()), encoding="utf-8")
+    shutil.copytree(first, third)
+    (third / "edits.json").unlink()
+    assert cli.main(["name", str(third), "--models-dir", str(models_dir)]) == 0
+    err = capsys.readouterr().err.splitlines()
+    assert [line for line in err if line.startswith("voiceprints of ")] == [
+        line for line in err if line.startswith("voiceprints of 1 speaker in ") and line.endswith(
+            "; 1 from the voice library")] != [], err
+    r = json.loads((third / "project.json").read_text(encoding="utf-8"))
+    assert [(s["letter"], s["name"], s["by"]) for s in r["speakers"]] == [("A", "Zorblat", "voice"),
+                                                                          ("B", "Speaker B", None)], err
+    assert not (tmp_path / "data/vectors").exists()

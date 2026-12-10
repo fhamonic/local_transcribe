@@ -113,7 +113,9 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("person", nargs="?", metavar="NAME", help="the speaker's name: a person of the voice library, or "
                                                              "any other name")
     n.add_argument("--register", action="store_true", help="also store the speaker's voiceprint in the voice library, "
-                                                           "as a sample of NAME's voice, with their agreement")
+                                                           "as a sample of NAME's voice, with their agreement; without "
+                                                           "a speaker, that of every speaker named, as a sample of "
+                                                           "their name's")
     n.add_argument("--same-person", action="store_true", help="with --register: store it even when it does not sound "
                                                               "like NAME's other samples")
     n.add_argument("--not", dest="refuse", metavar="NAME", help="NAME, a person of the voice library, is never "
@@ -121,6 +123,8 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("--unnamed", action="store_true", help="the speaker stays unnamed, never named by voice")
     n.add_argument("--auto", action="store_true", help="drop your decision on the speaker, who is named by voice again "
                                                        "(the people refused with --not stay refused)")
+    n.add_argument("--models-dir", type=Path, help="where models are kept, for the voiceprints naming needs (default: "
+                                                   "the app's data folder)")
     v = sub.add_parser("voices", help="the voice library: the people whose voices name the speakers")
     actions = v.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="each person, with their samples")
@@ -135,9 +139,9 @@ def parser() -> argparse.ArgumentParser:
                         "20 at most are used, evenly spread")
     a.add_argument("--same-person", action="store_true", help="add it even when it does not sound like NAME's other "
                                                               "samples")
-    a.add_argument("--models-dir", type=Path, help="with --file: where models are kept (default: the app's data "
-                                                   "folder)")
-    r = actions.add_parser("rename", help="rename a person, and write again the projects that name them")
+    a.add_argument("--models-dir", type=Path, help="where models are kept (default: the app's data folder)")
+    r = actions.add_parser("rename", help="rename a person; a project shows the new name the next time name or "
+                                          "transcribe runs on it")
     r.add_argument("old", metavar="OLD")
     r.add_argument("new", metavar="NEW")
     return p
@@ -147,19 +151,19 @@ def check(p: argparse.ArgumentParser, args) -> None:
     """What argparse cannot check alone: the options that go together. A usage error exits with 2."""
     if args.command == "name":
         chosen = (args.person is not None) + (args.refuse is not None) + args.unnamed + args.auto
-        if args.speaker is None and (chosen or args.register or args.same_person):
+        if args.speaker is None and chosen:
             p.error("name: give the speaker B, then NAME, --not NAME, --unnamed or --auto")
         if args.speaker is not None and chosen != 1:
             p.error("name: after the speaker B, give one of NAME, --not NAME, --unnamed and --auto")
-        if args.register and args.person is None:
-            p.error("name: --register goes with a NAME")
+        if args.register and args.speaker is not None and args.person is None:
+            p.error("name: --register goes with a NAME, or with no speaker for every speaker named")
         if args.same_person and not args.register:
             p.error("name: --same-person goes with --register")
     elif args.command == "voices" and args.action == "add":
         if (args.project is None) == (args.file is None):
             p.error("voices add: give --project DIR with --speaker B, or --file VIDEO with --range START-END")
-        if args.project is not None and (args.speaker is None or args.ranges or args.models_dir):
-            p.error("voices add: --project goes with --speaker B, and without --range or --models-dir")
+        if args.project is not None and (args.speaker is None or args.ranges):
+            p.error("voices add: --project goes with --speaker B, and without --range")
         if args.file is not None and (not args.ranges or args.speaker is not None):
             p.error("voices add: --file goes with one --range START-END or more, and without --speaker")
 
@@ -315,7 +319,8 @@ def voices(args, console: Console) -> int:
         for line in library.listing(found, values.voices.same_person_min_score):
             print(line)
     elif args.action == "add" and args.project is not None:
-        pipeline.add_from_project(args.person, args.project, args.speaker, args.same_person, console.report)
+        pipeline.add_from_project(args.person, args.project, args.speaker, args.same_person, console.report,
+                                  args.models_dir or paths.models_dir(), console.progress)
     elif args.action == "add":
         pipeline.add_from_file(args.person, args.file, args.ranges, args.same_person,
                                args.models_dir or paths.models_dir(), console.report)
@@ -328,9 +333,10 @@ def run(args, console: Console) -> int:
     if args.command == "settings":  # needs no engine
         return show_settings(args.source, args.out, console)
     if args.command == "name":  # nor these
-        change = None if args.speaker is None else pipeline.Change(
+        change = None if args.speaker is None and not args.register else pipeline.Change(
             args.speaker, args.person, args.register, args.same_person, args.refuse, args.unnamed, args.auto)
-        pipeline.name_project(args.project, change, console.report)
+        pipeline.name_project(args.project, change, console.report, args.models_dir or paths.models_dir(),
+                              console.progress)
         return 0
     if args.command == "voices":
         return voices(args, console)

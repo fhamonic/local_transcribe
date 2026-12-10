@@ -1,5 +1,6 @@
 """The voice library: its folder, the person files and the reference made per recording, adding a sample (E3, the
-duplicates), renaming, the names allowed, removed.json, the registry, `voices list`'s lines and the lock."""
+duplicates) and samples together (all or nothing), renaming, the names allowed, removed.json, the samples that stand
+for a project's speakers, the registry of earlier builds ignored, `voices list`'s lines and the lock."""
 import json
 import math
 import os
@@ -48,8 +49,7 @@ def test_the_library_is_in_the_data_folder_unless_lt_voices_dir_says(voices, tmp
 def test_reading_no_library_creates_nothing(voices):
     found = library.read()
     assert (found.people, found.removed, found.unreadable) == ([], frozenset(), [])
-    assert not voices.parent.exists() and library.registry() == {}
-    assert not library.register("c" * 32, voices.parent, ["1" * 32], keep=True) and not voices.exists()
+    assert not voices.parent.exists()
     # Nor does a refusal: renaming someone of no library
     with pytest.raises(Refused, match="^Trellum is not in the voice library$"):
         library.rename("Trellum", "Grozzik")
@@ -65,8 +65,10 @@ def test_a_sample_creates_its_person_in_a_file_of_the_users_alone(voices, monkey
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data == {"format": 1, "id": added.person.id, "name": "Zorblat", "created": "2026-12-10",
                     "samples": [new]}
-    assert set(data["samples"][0]) == {"id", "model", "vector", "seconds", "pieces", "added", "recording", "source"}
-    assert len(new["id"]) == 16 and new["model"] == voiceprint.RECIPE and new["vector"][0] == 0.1234568
+    assert set(data["samples"][0]) == {"id", "model", "rules", "vector", "seconds", "pieces", "added", "recording",
+                                       "source"}
+    assert len(new["id"]) == 16 and (new["model"], new["rules"]) == (voiceprint.RECIPE, voiceprint.RULES)
+    assert new["vector"][0] == 0.1234568
     assert len(added.person.id) == 32 and int(added.person.id, 16) >= 0
     assert sorted(p.name for p in voices.iterdir()) == [path.name, "voices.lock"]
     if os.name == "posix":
@@ -274,36 +276,60 @@ def test_of_two_people_of_one_name_the_first_made_is_kept_and_the_other_left_out
                                 f"{first.id}.json: left out" for person in (later, higher)]
 
 
-def test_the_registry_records_a_projects_folder_and_people_only_when_that_changes(voices, tmp_path, monkeypatch):
+def test_samples_added_together_are_checked_in_order_and_written_all_or_none(voices):
     library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
-    project = "c" * 32
-    first, moved, other = tmp_path / "p1", tmp_path / "p2", tmp_path / "p3"
-    # Nobody named and no voiceprints written or reused: not recorded
-    assert not library.register(project, first, [], keep=False) and library.registry() == {}
-    assert library.register(project, first, ["2" * 32, "1" * 32, "2" * 32], keep=False)
-    assert library.registry() == {project: {"folder": str(first), "people": ["1" * 32, "2" * 32]}}
-    written = []
-    with monkeypatch.context() as m:  # not undo(), which would give back an LT_VOICES_DIR of the shell
-        m.setattr(library, "_write", lambda path, text: written.append(path))
-        assert not library.register(project, first, ["1" * 32, "2" * 32], keep=True) and written == []
-    # Moved, and naming nobody now: updated, since it was recorded
-    assert library.register(project, moved, [], keep=False)
-    assert library.register("e" * 32, other, [], keep=True)
-    assert json.loads((voices / "projects.json").read_text()) == {"format": 1, "projects": {
-        project: {"folder": str(moved), "people": []}, "e" * 32: {"folder": str(other), "people": []}}}
-    (voices / "projects.json").write_text("[]")
-    with pytest.raises(ValueError, match="is not the voice library's registry"):
-        library.register(project, first, [], keep=True)
-    # Of a newer version: never written over, whatever it holds
-    newer = json.dumps({"format": 2, "projects": {}, "groups": {}})
-    (voices / "projects.json").write_text(newer)
-    for call in (library.registry, lambda: library.register(project, first, [], keep=True)):
-        with pytest.raises(ValueError, match="projects.json was written by a newer version of local-transcribe$"):
-            call()
-    assert (voices / "projects.json").read_text() == newer
-    (voices / "projects.json").write_text(json.dumps({"projects": {}}))
-    with pytest.raises(ValueError, match="is not the voice library's registry"):
-        library.registry()
+    before = {p.name: p.read_bytes() for p in voices.iterdir()}
+    # The second scores against the person the first makes; the third is under E3 against Zorblat; the fourth is
+    # Zorblat's sample already
+    together = [("Quibbix", sample({1: 1.0}, "r2")), ("quibbix", sample({1: 0.9, 2: math.sqrt(0.19)}, "r3")),
+                ("Zorblat", sample({0: 0.3, 3: math.sqrt(0.91)}, "r4")), ("Vexmorn", sample({0: 1.0}))]
+    with pytest.raises(Refused) as e:
+        library.add_all(together, same_person=False, min_score=0.6)
+    assert e.value.reasons == {
+        2: "this voice scores 0.30 against Zorblat's, under voices.same_person_min_score = 0.6: it may be another "
+           "person's. If it is Zorblat's, add --same-person; if it is someone else's, give another name",
+        3: "this voice is already a sample of Zorblat"}
+    assert str(e.value) == "; ".join(e.value.reasons.values())
+    assert {p.name: p.read_bytes() for p in voices.iterdir()} == before
+    # Only checked: the same reasons, nothing written, the lock not taken
+    with pytest.raises(Refused) as checked:
+        library.add_all(together[:3], same_person=False, min_score=0.6, write=False)
+    assert checked.value.reasons == {2: e.value.reasons[2]}
+    added = library.add_all(together[:3], same_person=True, min_score=0.6)
+    assert [(a.person.name, a.created, a.score and round(a.score, 2), len(a.person.samples)) for a in added] == [
+        ("Quibbix", True, None, 1), ("Quibbix", False, 0.9, 2), ("Zorblat", False, 0.3, 2)]
+    assert [(p.name, len(p.samples)) for p in library.read().people] == [("Quibbix", 2), ("Zorblat", 2)]
+
+
+def test_a_sample_stands_for_a_projects_speaker_only_of_its_recording_label_turns_recipe_rules_and_speech(voices):
+    library.add("Zorblat", sample({0: 1.0}, "r1", "speaker_1", "t1", seconds=10.0), same_person=False, min_score=0.6)
+    library.add("Quibbix", sample({1: 1.0}, "r1", "speaker_2", "t1", seconds=2.5), same_person=False, min_score=0.6)
+    found = library.read().voiceprints("r1", "t1", 2000)
+    assert {label: s["vector"] for label, s in found.items()} == {"speaker_1": vector({0: 1.0}),
+                                                                  "speaker_2": vector({1: 1.0})}
+    assert library.read().voiceprints("r1", "t1", 2500).keys() == {"speaker_1", "speaker_2"}
+    # Less speech than a voiceprint needs now, another recording, other turns
+    assert library.read().voiceprints("r1", "t1", 2501).keys() == {"speaker_1"}
+    assert library.read().voiceprints("r2", "t1", 2000) == {} == library.read().voiceprints("r1", "t2", 2000)
+    # Made under other rules for the pieces (or before they were recorded), or another recipe; or ranges of a file
+    path = voices / f"{library.read().find('Zorblat').id}.json"
+    for change in ({"rules": voiceprint.RULES + 1}, {"rules": None}, {"model": "another/recipe"}):
+        person = json.loads(path.read_text())
+        person["samples"][0] = {k: v for k, v in {**person["samples"][0], **change}.items() if v is not None}
+        path.write_text(json.dumps(person))
+        assert library.read().voiceprints("r1", "t1", 2000).keys() == {"speaker_2"}
+    ranges = {"kind": library.FILE_RANGES, "file": "/v.mp3", "bytes": 1, "ranges_ms": [[0, 5000]]}
+    library.add("Vexmorn", library.sample(vector({2: 1.0}), 5.0, 1, "r1", ranges), same_person=False, min_score=0.6)
+    assert library.read().voiceprints("r1", "t1", 2000).keys() == {"speaker_2"}
+
+
+def test_the_registry_of_earlier_builds_is_ignored_and_not_reported(voices):
+    library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
+    (voices / "projects.json").write_text('{"format": 1, "projects": {}}')
+    found = library.read()
+    assert [p.name for p in found.people] == ["Zorblat"] and found.unreadable == []
+    library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6)
+    assert (voices / "projects.json").read_text() == '{"format": 1, "projects": {}}'
 
 
 def test_voices_list_says_each_persons_samples_and_what_to_look_at(voices):
@@ -348,7 +374,7 @@ def test_a_score_just_under_its_limit_is_shown_under_it(voices):
     assert [library._under(x, 0.6) for x in (0.58, 0.3, 0.59996)] == ["0.58", "0.30", "0.59996"]
 
 
-@pytest.mark.parametrize("write", ["add", "rename", "register"])
+@pytest.mark.parametrize("write", ["add", "rename", "add_all"])
 def test_a_write_waits_for_the_lock_another_holds(voices, monkeypatch, write):
     monkeypatch.setattr(models, "LOCK_POLL_S", 0.01)
     voices.mkdir(parents=True)
@@ -356,10 +382,12 @@ def test_a_write_waits_for_the_lock_another_holds(voices, monkeypatch, write):
         library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
     calls = {"add": lambda on_wait: library.add("Quibbix", sample({1: 1.0}, "r2"), False, 0.6, on_wait=on_wait),
              "rename": lambda on_wait: library.rename("Zorblat", "Vexmorn", on_wait=on_wait),
-             "register": lambda on_wait: library.register("c" * 32, voices.parent, [], True, on_wait=on_wait)}
+             "add_all": lambda on_wait: library.add_all([("Quibbix", sample({1: 1.0}, "r2")),
+                                                         ("Vexmorn", sample({2: 1.0}, "r3"))], False, 0.6,
+                                                        on_wait=on_wait)}
 
     def seen():
-        return [p.name for p in library.read().people], library.registry()
+        return [p.name for p in library.read().people]
     before, waited, done = seen(), threading.Event(), []
     with models.locked(voices / "voices.lock"):
         worker = threading.Thread(target=lambda: done.append(calls[write](waited.set)))

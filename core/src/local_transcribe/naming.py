@@ -33,7 +33,6 @@ class Decision:
     name: str | None = None  # a free name; with `person`, the person's name when the decision was written
     unnamed: bool = False
     refused: tuple[str, ...] = ()  # ids never proposed for it
-    removed: tuple[str, ...] = ()  # ids of its tombstones: never proposed either
 
 
 @dataclass(frozen=True)
@@ -99,9 +98,9 @@ def decide(labels: list[Label], people: list[Person], decisions: dict[str, Decis
     """Each label's outcome, in the order of `labels` (the letters'): PLAN.md 5.3.
 
     1. A label with the user's decision (a person, a free name, unnamed) keeps it; its person counts as assigned.
-    2. Any other label with a vector is compared with the people that have a reference, but those it is not and those
-       of its tombstones: `best` and `second` (0 with one candidate). It passes for its best person when best is
-       name_min_score or more, best - second name_min_lead or more, and its pieces last name_min_speech_ms or more.
+    2. Any other label with a vector is compared with the people that have a reference, but those it is not: `best`
+       and `second` (0 with one candidate). It passes for its best person when best is name_min_score or more,
+       best - second name_min_lead or more, and its pieces last name_min_speech_ms or more.
     3. A person not yet assigned goes to the passing label with the highest score (then the most speech, then the first
        label): one label per person by voice, the one-to-one assignment that maximises the summed cosine.
     4. Another passing label whose person is assigned is named that person too when its cosine with that person's
@@ -132,9 +131,8 @@ def decide(labels: list[Label], people: list[Person], decisions: dict[str, Decis
     for lab in labels:
         if lab.label in out or lab.vector is None:
             continue
-        d = decisions.get(lab.label, Decision())
-        excluded = set(d.refused) | set(d.removed)
-        scores = [(cosine(lab.vector, p.reference), p) for p in candidates if p.id not in excluded]
+        refused = set(decisions.get(lab.label, Decision()).refused)
+        scores = [(cosine(lab.vector, p.reference), p) for p in candidates if p.id not in refused]
         ranked[lab.label] = sorted(scores, key=lambda s: -s[0])  # stable: equal scores keep the library's order
 
     def best(label: str) -> tuple[float | None, float]:

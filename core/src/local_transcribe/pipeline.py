@@ -1,11 +1,10 @@
-"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text; and the
-speakers' voiceprints, in the data folder (PLAN.md 5.5, milestones 1 and 2)."""
+"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text, the speakers
+named by the user or by voice (PLAN.md 5.5, milestones 1 and 2)."""
 import contextlib
 import errno
 import hashlib
 import itertools
 import json
-import math
 import os
 import re
 import secrets
@@ -425,9 +424,6 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
     return diarize.summary(record, reused=not made), record, made, keep, data
 
 
-EMBEDDING_KEYS = ("embedding_model", "embedding_status")  # what the embed step adds to diarization.json
-
-
 class _OnFirstUse:
     """voiceprint.Embedder, made when a label first needs it, with the model `fetch` gives: no model is fetched or
     loaded when no label has speech enough for a voiceprint. `fetching_s` is the time the fetch took."""
@@ -437,6 +433,7 @@ class _OnFirstUse:
 
     def embed(self, pieces: list[bytes]) -> list:
         if self.embedder is None:
+            voiceprint.Embedder.versions()  # without the voices extra, refused before the model is fetched
             t = time.monotonic()
             # Offline, a full disk, a damaged download (requests' errors are OSErrors): the run still ends normally
             try:
@@ -448,130 +445,129 @@ class _OnFirstUse:
         return self.embedder.embed(pieces)
 
 
-def _a_vector(vector) -> bool:
-    return (isinstance(vector, list) and len(vector) == voiceprint.DIM
-            and all(type(x) in (int, float) and math.isfinite(x) for x in vector))
+MADE, FROM_LIBRARY = "made", "from the voice library"  # a label's status in project.json's `voiceprints`
+NOT_THE_AUDIO = ("audio.wav is not the audio the speakers were found in: run local-transcribe transcribe on its video "
+                 "again")
 
 
-def _cached_voiceprints(path: Path, expected: dict, labels) -> tuple[dict, dict] | None:
-    """(the cache entry's record, its {label: entry}) when the file `path` has the key `expected` and an entry for
-    each of `labels`: a voiceprint of DIM finite numbers, or none for a label with little speech."""
-    data = _read_json(path)
-    record, entries = steps.stored(data, "embed"), data.get("labels")
-    if not steps.same(record, expected) or not isinstance(entries, dict):
-        return None
-    for label in labels:
-        entry = entries.get(label)
-        if not isinstance(entry, dict):
-            return None
-        status, vector = entry.get("status"), entry.get("vector")
-        if not (status == voiceprint.LITTLE_SPEECH and vector is None
-                or status == voiceprint.CACHED and _a_vector(vector)):
-            return None
-    return record, entries
+class NotTheAudio(Exception):
+    """audio.wav does not hold the audio the speakers were found in: no voiceprint is made of it."""
 
 
-def _write_voiceprints(path: Path, record: dict, made: dict[str, voiceprint.Voiceprint]) -> None:
-    """Writes the cache entry `path`, data_dir()/vectors/<project id>/<key>.json. On POSIX, whatever the umask, the
-    vectors folder and the project's are the user's alone (0700), and the entry too (0600): voiceprints are
-    biometric."""
-    vectors = path.parent.parent
-    vectors.parent.mkdir(parents=True, exist_ok=True)
-    for folder in (vectors, path.parent):
-        folder.mkdir(mode=0o700, exist_ok=True)  # the mode is masked by the umask, and left alone for a folder there
-        if os.name == "posix" and folder.stat().st_mode & 0o077:
-            with contextlib.suppress(OSError):  # a file system without modes
-                folder.chmod(0o700)
-    write_text(path, json.dumps({"steps": {"embed": record}, "labels": {
-        label: {"vector": None if v.vector is None else [round(x, 7) for x in v.vector], "status": v.status,
-                "pieces": v.pieces_ms, "seconds": v.seconds} for label, v in made.items()}}))
-    if os.name == "posix":
-        with contextlib.suppress(OSError):
-            path.chmod(0o600)
+def _made(wav: Path, turns: dict, labels, embedder, min_speech_ms: int) -> dict[str, dict]:
+    """The voiceprints of `labels`, made from the 16 kHz mono WAV `wav` as voiceprint.label_vectors() makes those of
+    every label of `turns`, diarization.json's overlapping ones, from which each label's clean stretches come: {label:
+    {"vector", "seconds", "pieces", "status"}}, `pieces` counted. The vector is rounded to 7 decimals, as a sample of
+    the voice library is: a voiceprint made again and the one its sample holds are then the same. `embedder` is
+    called only for the labels of `labels` that get a vector."""
+    out = {}
+    with voiceprint.open_wav(wav) as w:
+        n = w.getnframes() // voiceprint.HOP + 1
+        for label, stretches in voiceprint.clean_stretches(turns, n).items():
+            if label not in labels:
+                continue
+            picked = voiceprint.pieces(stretches)
+            frames = sum(b - a for a, b in picked)
+            vector = None
+            if frames * 1000 // voiceprint.FPS >= min_speech_ms:
+                vector = voiceprint.vector_of(embedder.embed(
+                    [voiceprint.read_pcm(w, a * voiceprint.HOP, b * voiceprint.HOP) for a, b in picked]))
+            out[label] = {"vector": None if vector is None else [round(x, 7) for x in vector],
+                          "seconds": frames / voiceprint.FPS, "pieces": len(picked),
+                          "status": voiceprint.LITTLE_SPEECH if vector is None else MADE}
+    return out
 
 
-def _embed(folder: Path, project_id: str, pcm_sha256: str, turns: dict, min_speech_ms: int, redo: bool, fetch,
-           report) -> tuple[dict, dict[str, str], bool, Path]:
-    """The voiceprints of the overlapping `turns`, from their cache entry or made: (the step's record, each label's
-    status, whether they were made, the cache entry). Raises VoicesUnavailable for what ends the step with a
-    warning."""
-    key = steps.embed(pcm_sha256, turns, voiceprint.Embedder.versions(), min_speech_ms)
-    path = paths.data_dir() / "vectors" / project_id / f"{steps.canonical_sha256(key)[:16]}.json"
-    found = None if redo else _cached_voiceprints(path, key, turns)
-    if found is not None:
-        record, entries = found
-        report(f"reusing the voiceprints: same turns, onnxruntime, model and rules ({diarize.speakers(len(turns))}); "
-               "--redo makes them again")
-        return record, {label: entries[label]["status"] for label in turns}, False, path
-    t, embedder = time.monotonic(), _OnFirstUse(fetch)
-    made = voiceprint.label_vectors(folder / diarize.WAV, turns, embedder, min_speech_ms)
-    took = time.monotonic() - t - embedder.fetching_s
-    record = {**key, "seconds": round(took, 1)}
+class _Voiceprints:
+    """The voiceprints of a project's speakers for one command: made from its audio.wav when first asked for, on the
+    CPU, and kept in memory only. Voiceprints are biometric: only those the user registers are kept, in the voice
+    library (PLAN.md 5.5)."""
+
+    def __init__(self, folder: Path, content: dict, recording: str | None, min_speech_ms: int, fetch, report,
+                 checked: bool):
+        """`content`: diarization.json's; `recording`: the PCM sha256 of the audio its speakers were found in, which
+        audio.wav must hold. With `checked`, it is known to (this run's audio step); else it is checked before the
+        first voiceprint is made."""
+        # Not the stored turns, which a hand may change: those nemo-speech's output gives, as _turns_sha256() hashes
+        self.wav, self.turns = folder / diarize.WAV, diarize.turns(content["engine_output"])["diarization"]
+        self.turns_sha256 = steps.canonical_sha256(self.turns)
+        self.recording, self.min_speech_ms, self.report = recording, min_speech_ms, report
+        self.checked = True if checked else None  # None: not known yet
+        self.embedder, self.made, self.seconds = _OnFirstUse(fetch), {}, None  # seconds: None until one is made
+
+    def found(self, voices: library.Library) -> dict[str, dict]:
+        """{label: its sample}, for the labels whose voiceprint the voice library holds (Library.voiceprints())."""
+        if self.recording is None:
+            return {}
+        return {label: s for label, s in voices.voiceprints(self.recording, self.turns_sha256,
+                                                             self.min_speech_ms).items() if label in self.turns}
+
+    def of(self, labels, from_library: int = 0) -> dict[str, dict]:
+        """The voiceprints of `labels` ({label: {"vector", "seconds", "pieces", "status"}}): those not made yet are, in
+        one go, with a line that tells it and how many others come `from_library`. Raises NotTheAudio, or
+        VoicesUnavailable for what keeps voiceprints from being made here."""
+        wanted = [label for label in labels if label not in self.made]
+        if wanted:
+            if self.checked is None:
+                try:
+                    self.checked = media.pcm_sha256(self.wav) == self.recording
+                except (OSError, ValueError):
+                    self.checked = False
+            if not self.checked:
+                raise NotTheAudio(NOT_THE_AUDIO)
+            t, fetching = time.monotonic(), self.embedder.fetching_s
+            made = _made(self.wav, self.turns, wanted, self.embedder, self.min_speech_ms)
+            took = time.monotonic() - t - (self.embedder.fetching_s - fetching)
+            self.made.update(made)
+            self.seconds = (self.seconds or 0.0) + took
+            little = sum(1 for v in made.values() if v["vector"] is None)
+            self.report(f"voiceprints of {diarize.speakers(len(made))} in {took:.1f} s"
+                        + (f" ({little} with too little speech of {'its' if little == 1 else 'their'} own)"
+                           if little else "")
+                        + (f"; {from_library} from the voice library" if from_library else ""))
+        return {label: self.made[label] for label in labels}
+
+
+def _for_naming(prints: _Voiceprints, voices: library.Library, decided: dict | None,
+                warn) -> tuple[dict[str, dict] | None, dict | None]:
+    """The voiceprints naming compares with the voice library, by label, and project.json's `voiceprints` block, None
+    when none was made. Naming needs none, and none is made or read, when the library has no one to compare with (no
+    sample under this version's recipe) or edits.json decides every label. Else every label gets one, since naming
+    also compares the labels the user named with the others (step 4): its sample's when the library has it, else
+    made. Those that cannot be made are warned of, and their labels have none: the library's are still compared."""
+    decisions = edits.decisions(decided)
+    if (not any(p.reference is not None for p in voices.candidates())
+            or all(edits.fixed(decisions.get(label)) for label in prints.turns)):
+        return None, None
+    found = prints.found(voices)
+    vectors = {label: {"vector": s["vector"], "seconds": s["seconds"]} for label, s in found.items()}
+    missing = [label for label in prints.turns if label not in found]
+    if not missing:
+        return vectors, None
     try:
-        _write_voiceprints(path, record, made)
-    except OSError as e:
-        # No path, not even in the error's text: the reason goes to project.json, which never says where the
-        # voiceprints are
-        raise voiceprint.VoicesUnavailable("cannot write the voiceprints' cache in the app's data folder: "
-                                           f"{e.strerror or type(e).__name__}") from e
-    little = sum(1 for v in made.values() if v.vector is None)
-    report(f"voiceprints of {diarize.speakers(len(made))} in {took:.1f} s"
-           + (f" ({little} with too little speech of {'its' if little == 1 else 'their'} own)" if little else ""))
-    return record, {label: v.status for label, v in made.items()}, True, path
-
-
-def _earlier_voiceprints(project_id: str, pcm_sha256: str, turns: dict, min_speech_ms: int,
-                         stored: dict | None) -> tuple[dict, dict, Path] | None:
-    """The voiceprints an earlier run made, which project.json's embed record `stored` names: (that record, its
-    {label: entry}, the cache entry) when its key is the one this run's would be but for the packages' versions (the
-    same audio, turns, model, recipe and rules), and the entry is whole and has that record; else None."""
-    if stored is None:
-        return None
-    expected = steps.embed(pcm_sha256, turns, stored.get("engine"), min_speech_ms)
-    path = _entry_path(project_id, expected)
-    found = _cached_voiceprints(path, expected, turns)
-    return (found[0], found[1], path) if found is not None and found[0] == stored else None
-
-
-def _voiceprints(folder: Path, project_id: str, pcm_sha256: str, content: dict, min_speech_ms: int, redo: bool, fetch,
-                 report, warn, stored: dict | None = None) -> tuple[dict, dict | None, bool, Path | None]:
-    """The embed step, on the CPU, once the speakers step gave diarization.json's `content`: (project.json's
-    `voiceprints` block, the step's record or None when it failed, whether this run made the voiceprints, the cache
-    entry that holds them or None). Voiceprints are biometric: they go to the data folder, under
-    vectors/<project id>/, one file per key, never to the project folder, where diarization.json only gets each label's
-    status. A missing voices extra, a model that cannot be had or read, or a cache that cannot be written leave the
-    run without voiceprints and with a warning; unless the earlier embed record `stored` names voiceprints of these
-    turns made the same way (_earlier_voiceprints()), which are then used, as reused ones: naming needs no extra."""
-    turns = diarize.turns(content["engine_output"])["diarization"]  # not the stored turns, which a hand may change
-    try:
-        record, status, made, entry = _embed(folder, project_id, pcm_sha256, turns, min_speech_ms, redo, fetch, report)
+        made = prints.of(missing, from_library=len(found))
+    except NotTheAudio as e:
+        warn(str(e))
+        return vectors, None
     except voiceprint.VoicesUnavailable as e:
-        earlier = _earlier_voiceprints(project_id, pcm_sha256, turns, min_speech_ms, stored)
-        if earlier is None:
-            warn(f"no voiceprints: {e}")
-            block, record, made, entry, added = {"error": str(e)}, None, False, None, {}
-        else:
-            record, entries, entry = earlier
-            warn(f"no new voiceprints: {e}; those an earlier run made of these speakers are used")
-            status, made = {label: entries[label]["status"] for label in turns}, False
-    if record is not None:
-        block = {"model": voiceprint.RECIPE, "status": status, "reused": not made}
-        added = {"embedding_model": voiceprint.RECIPE, "embedding_status": status}
-    # speaker_embeddings stays null for each label: the vectors are in the cache entry alone
-    data = {**{k: v for k, v in content.items() if k not in EMBEDDING_KEYS}, **added}
-    if data != content:
-        write_json(folder / "diarization.json", data)
-    return block, record, made, entry
+        warn(f"no voiceprints: {e}")
+        return vectors, {"error": str(e)}
+    status = {label: FROM_LIBRARY if label in found else made[label]["status"] for label in prints.turns}
+    return {**vectors, **made}, {"model": voiceprint.RECIPE, "status": status}
 
 
-def _keep_one_voiceprints_entry(entry: Path) -> None:
-    """Removes the project's other cache entries, once project.json names `entry`. One that cannot be removed (held
-    open on Windows) is left for a later run."""
-    with contextlib.suppress(OSError):
-        for path in entry.parent.iterdir():
-            if path != entry:
-                with contextlib.suppress(OSError):
-                    path.unlink()
+def _fetcher(models_dir: Path, report, progress=None):
+    """`fetch(name)`: the path of the model `name` in `models_dir`, downloaded and verified when needed, once per
+    command."""
+    fetched = {}
+
+    def fetch(name: str) -> Path:
+        if name not in fetched:
+            on_progress = progress and (lambda have, total: progress(f"downloading {name}", 100 * have / total))
+            fetched[name] = models.ensure(name, models_dir, on_progress=on_progress, on_wait=lambda: report(
+                f"waiting for another copy of local-transcribe to finish fetching {name}"))
+        return fetched[name]
+    return fetch
 
 
 def _recorded(exports, path: Path):
@@ -930,39 +926,26 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
 
 
 def _turns_sha256(content: dict) -> str:
-    """The diarization edits.json's decisions are about: the canonical sha256 of the overlapping turns
-    diarize.turns() rebuilds from nemo-speech's output, as the embed step's key has it. Not the diarize step's key,
-    which a redo on another device path keeps while the labels change."""
+    """The diarization edits.json's decisions, and the samples the voice library takes from a project's speakers, are
+    about: the canonical sha256 of the overlapping turns diarize.turns() rebuilds from nemo-speech's output. Not the
+    diarize step's key, which a redo on another device path keeps while the labels change."""
     return steps.canonical_sha256(diarize.turns(content["engine_output"])["diarization"])
 
 
 def _carried(decided: dict | None, content: dict, voices: library.Library) -> tuple[dict | None, list[str]]:
-    """edits.carry() of `decided` to diarization.json's `content`: (edits.json's new content, or `decided` itself
-    when unchanged; the lines that tell each move and drop)."""
+    """`decided` without the decisions naming a person removed from the voice library (edits.without()), then carried
+    to diarization.json's `content` (edits.carry()): (edits.json's new content, or `decided` itself when unchanged; the
+    lines that tell each drop and move)."""
     exclusive = content["exclusive_diarization"]
-    return edits.carry(decided, _turns_sha256(content), {label: _in_ms(t) for label, t in exclusive.items()},
-                       speakers.letters(exclusive), lambda i: (p := voices.get(i)) and p.name, voices.removed)
-
-
-def _entry_path(project_id: str, record: dict) -> Path:
-    """The voiceprints' cache entry an embed step's record names."""
-    key = {k: record.get(k) for k in steps.KEY}
-    return paths.data_dir() / "vectors" / project_id / f"{steps.canonical_sha256(key)[:16]}.json"
-
-
-def _voiceprints_of(project_id: str, record: dict | None, labels) -> dict[str, dict] | None:
-    """{label: its cache entry} from the entry the embed step's `record` names, when that entry has this record and an
-    entry for each of `labels`, and the record is of this version's model and recipe; None otherwise: a voiceprint
-    made under another recipe is never compared with the voice library's, nor added to it."""
-    model = record.get("model") if record is not None else None
-    if not isinstance(model, dict) or model.get("name") != voiceprint.MODEL or model.get("recipe") != voiceprint.RECIPE:
-        return None
-    found = _cached_voiceprints(_entry_path(project_id, record), record, labels)
-    return found[1] if found is not None and found[0] == record else None
+    sha, letters = _turns_sha256(content), speakers.letters(exclusive)
+    kept, dropped = edits.without(decided, voices.removed, sha, letters)
+    carried, moved = edits.carry(kept, sha, {label: _in_ms(t) for label, t in exclusive.items()}, letters,
+                                 lambda i: (p := voices.get(i)) and p.name)
+    return carried, dropped + moved
 
 
 def _voices(voices: library.Library, decided: dict | None, vectors: dict[str, dict] | None) -> _Voices:
-    decisions = edits.decisions(decided, voices.removed)
+    decisions = edits.decisions(decided)
     left_out = frozenset(d.person for d in decisions.values() if d.person is not None and voices.get(d.person) is None
                          and voices.may_hold(person=d.person))
     return _Voices(vectors, voices.candidates(), decisions, left_out)
@@ -976,17 +959,6 @@ def _left_out(voices: library.Library) -> list[str]:
             for name in voices.unreadable]
 
 
-def _register(project_id: str, folder: Path, decided: dict | None, outcomes: dict[str, naming.Outcome], keep: bool,
-              warn) -> None:
-    """Records the project in the voice library's registry, with the people its edits.json holds and its exports name
-    (library.register()); a registry that cannot be read or written is warned of."""
-    people = edits.ids(decided) | {o.person for o in outcomes.values() if o.person is not None}
-    try:
-        library.register(project_id, folder, people, keep)
-    except (OSError, ValueError) as e:
-        warn(f"the voice library's registry was not updated: {e}")
-
-
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
                      language: str = "auto", device: str = "auto", report=print, progress=None,
                      redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True) -> Path:
@@ -997,11 +969,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     its decisions are carried, is refused then too when it became unusable meanwhile). The audio, the transcription
     and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
     the speakers cannot be found, the run ends normally without them, with a warning; so does a run that cannot make
-    their voiceprints, which go to the data folder (_voiceprints()). The subtitles and the text (<stem>.txt) name the
-    speakers when two or more have words: by the user's decisions in edits.json, carried to this diarization, else by
-    voice from the voice library, which is read and never created here (_render()). The settings.toml of the data
-    folder, then that of the project folder, change the settings that shape them (settings.load()); each value changed
-    is reported."""
+    the voiceprints naming needs, which are made in memory only (_for_naming()). The subtitles and the text
+    (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to this
+    diarization, else by voice from the voice library, which is read and never created here (_render()). The
+    settings.toml of the data folder, then that of the project folder, change the settings that shape them
+    (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in whisper_models():
@@ -1057,15 +1029,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         seconds["audio"] = round(time.monotonic() - t, 1)
         write_json(project_path, interim)
 
-    fetched = {}
-
-    def fetch(name: str) -> Path:
-        if name not in fetched:
-            on_progress = progress and (lambda have, total: progress(f"downloading {name}", 100 * have / total))
-            fetched[name] = models.ensure(name, models_dir, on_progress=on_progress, on_wait=lambda: report(
-                f"waiting for another copy of local-transcribe to finish fetching {name}"))
-        return fetched[name]
-
+    fetch = _fetcher(models_dir, report, progress)
     warnings = []
 
     def warn(message: str) -> None:
@@ -1122,19 +1086,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             seconds["diarization"] = diarize_record["seconds"]
         elif diarize_record is not None:
             reused.append("diarize")
-    # After both engines have stopped: the voiceprints are made on the CPU
-    voiceprints, embed_record, embedded, entry = None, None, False, None
-    if content is not None:
-        voiceprints, embed_record, embedded, entry = _voiceprints(
-            folder, project["id"], pcm, content, values.voices.min_speech_ms, redo, fetch, report, warn,
-            stored=steps.stored(before, "embed"))
-        if embedded:
-            seconds["voiceprints"] = embed_record["seconds"]
-        elif embed_record is not None:
-            reused.append("embed")
     words = transcript.whisper_words(result)
     # Naming: read without the library's lock, its files being replaced whole. edits.json follows the diarization
-    voices, vectors = library.read(), None
+    voices, vectors, voiceprints = library.read(), None, None
     # Read again: a `name` run while the engines ran may have written decisions, and exports that are then the core's,
     # not edited by hand
     decided = edits.read(folder)
@@ -1149,8 +1103,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             for line in told:
                 report(line)
             decided = carried
-        if voices.people:
-            vectors = _voiceprints_of(project["id"], embed_record, content["diarization"])
+        # After both engines have stopped: the voiceprints are made on the CPU
+        prints = _Voiceprints(folder, content, pcm, values.voices.min_speech_ms, fetch, report, checked=True)
+        vectors, voiceprints = _for_naming(prints, voices, decided, warn)
+        if prints.seconds is not None:
+            seconds["voiceprints"] = round(prints.seconds, 1)
 
     def final(rendered: _Rendered, exports: dict) -> dict:
         said = rendered.said
@@ -1173,27 +1130,18 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
             "exports": exports,
             # A diarization.json that failed this run's key, of other audio say, is never described as this run's
-            "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {}),
-                      **({"embed": embed_record} if embed_record else {})},
+            "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {})},
         }
 
     took = (f" in {record['seconds']:.0f} s ({info.duration_s / max(record['seconds'], 1e-9):.1f}x real time)"
             if made else "")
-    rendered = _render(source, folder, language, words, content, values, _voices(voices, decided, vectors), exports,
-                       warn, report,
-                       record=lambda known: write_json(project_path, {**interim, "exports": known}), final=final,
-                       always=True, took=took)
-    if content is not None:
-        _register(project["id"], folder, decided, rendered.outcomes, keep=entry is not None, warn=warn)
-    # Only now: until project.json names the new results, it names these logs and that cache entry
+    _render(source, folder, language, words, content, values, _voices(voices, decided, vectors), exports, warn, report,
+            record=lambda known: write_json(project_path, {**interim, "exports": known}), final=final, always=True,
+            took=took)
+    # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         _remove_log(log)
-    if entry is not None:
-        _keep_one_voiceprints_entry(entry)
     return subtitles
-
-
-NO_VOICEPRINTS = "no voiceprints for this project: run local-transcribe transcribe on its video to make them"
 
 
 @dataclass(frozen=True)
@@ -1202,8 +1150,8 @@ class Change:
     subtitles show it, or a label. B is `person` (a person of the voice library when the name is one's, else a free
     name), and with `register` that person gets B's voiceprint as a sample (made with them when there is none; E3
     unless `same_person`); or the person `refuse` is never proposed for B; or B stays `unnamed`; or with `auto` B goes
-    back to naming by voice."""
-    speaker: str
+    back to naming by voice. Without a speaker, `register` registers every named speaker (_register_all())."""
+    speaker: str | None
     person: str | None = None
     register: bool = False
     same_person: bool = False
@@ -1231,26 +1179,29 @@ class _Project:
                              + (f": its speakers are {known}" if known else ": it has no speakers"))
         return found
 
-    def vectors(self) -> dict[str, dict] | None:
-        """Each label's voiceprint entry, from the cache entry project.json's embed step names; None when there is
-        none, or it is not that one, or that step was not made of the turns of diarization.json and the audio of the
-        audio step: a run stopped after a new diarization leaves the labels' names on other turns."""
-        record = steps.stored(self.project, "embed")
-        if self.content is None or record is None:
-            return None
-        made_of = record.get("input") if isinstance(record.get("input"), dict) else {}
-        if (made_of.get("turns_sha256") != _turns_sha256(self.content)
-                or made_of.get("pcm_sha256") != self.project["steps"]["audio"]["output"]["pcm_sha256"]):
-            return None
-        return _voiceprints_of(self.project["id"], record, self.content["diarization"])
+    @property
+    def recording(self) -> str | None:
+        """The PCM sha256 of the audio the speakers were found in, as the speakers step's record has it."""
+        made_of = (steps.stored(self.project, "diarize") or {}).get("input")
+        return made_of.get("pcm_sha256") if isinstance(made_of, dict) else None
 
-    def sample(self, label: str, entry: dict) -> dict:
-        """The library sample of `label`'s voiceprint `entry`, of the recording the voiceprints were made of."""
-        source = {"kind": library.PROJECT_SPEAKER, "project_id": self.project["id"], "folder": str(self.folder),
-                  "file": self.project["source"]["path"], "label": label,
-                  "turns_sha256": _turns_sha256(self.content)}
-        return library.sample(entry["vector"], entry["seconds"], len(entry["pieces"]),
-                              steps.stored(self.project, "embed")["input"]["pcm_sha256"], source)
+    def voiceprints(self, values: settings.Settings, fetch, report) -> _Voiceprints:
+        """Its speakers' voiceprints, made from audio.wav once it is known to hold the speakers' audio."""
+        return _Voiceprints(self.folder, self.content, self.recording, values.voices.min_speech_ms, fetch, report,
+                            checked=False)
+
+    def source(self, label: str) -> dict:
+        """Where a sample of `label`'s voice comes from, as the voice library records it."""
+        return {"kind": library.PROJECT_SPEAKER, "project_id": self.project["id"], "folder": str(self.folder),
+                "file": self.project["source"]["path"], "label": label, "turns_sha256": _turns_sha256(self.content)}
+
+    def holder(self, voices: library.Library, label: str) -> library.Person | None:
+        """The person whose sample `label`'s voice is already, whatever made it."""
+        return library.holder(voices, {"recording": self.recording, "source": self.source(label)})
+
+    def sample(self, label: str, made: dict) -> dict:
+        """The library sample of `label`'s voiceprint `made` (_Voiceprints.of())."""
+        return library.sample(made["vector"], made["seconds"], made["pieces"], self.recording, self.source(label))
 
 
 def _opened(folder: Path) -> _Project:
@@ -1317,20 +1268,17 @@ def _plain_name(name: str, system: type[PurePath] = type(PurePath())) -> bool:
     return not issubclass(system, PureWindowsPath) or not _NOT_IN_WINDOWS_NAMES.search(name)
 
 
-def _speakers_of(project: dict) -> set[str]:
-    """The person ids project.json's `speakers` name."""
-    found = project.get("speakers") if isinstance(project.get("speakers"), list) else []
-    return {s["person"] for s in found if isinstance(s, dict) and isinstance(s.get("person"), str)}
-
-
-def name_project(folder: Path, change: Change | None = None, report=print) -> None:
+def name_project(folder: Path, change: Change | None = None, report=print, models_dir: Path | None = None,
+                 progress=None) -> None:
     """`name`: names the speakers of the project in `folder` again with the voice library, the settings and edits.json
     (carried to the diarization, as transcribe_video() does), after `change` if given, and renders it (_render())
-    without the source video, ffmpeg, an engine or the voices extra: from whisper.json, diarization.json and the
-    voiceprints' cache entry project.json's embed step names. Without that entry, the user's decisions still apply,
-    and naming by voice is skipped with a line that says so. Only project.json's `speakers`, `questions`, `settings`
-    and `exports` are rewritten; it, transcript.json, the subtitles and the text are written only when they change.
-    Refusals raise ValueError (library.Refused for the library's) before anything is written."""
+    without the source video, ffmpeg or an engine: from whisper.json and diarization.json, and the voiceprints naming
+    needs (_for_naming()), the library's samples of its speakers or made from audio.wav with the voices extra and the
+    model in `models_dir` (paths.models_dir() by default), as transcribe_video() makes them. When audio.wav is not
+    the speakers' audio, none is made, which a line says, and the user's decisions still apply. Only project.json's
+    `speakers`, `questions`, `settings` and `exports` are rewritten; it, transcript.json, the subtitles and the text
+    are written only when they change. Refusals raise ValueError (library.Refused for the library's) before anything
+    is written."""
     folder = Path(os.path.abspath(folder))
     opened = _opened(folder)
     p, content = opened.project, opened.content
@@ -1366,35 +1314,34 @@ def name_project(folder: Path, change: Change | None = None, report=print) -> No
             warnings.append(message)
             report(f"warning: {message}")
 
-    new, told, vectors = decided, [], None
+    new, told, vectors, prints = decided, [], None, None
     if content is not None:
         for line in _left_out(voices):
             warn(line)
         new, told = _carried(decided, content, voices)
-        vectors = opened.vectors()
-    if change is not None:
-        new = _changed(opened, new, change, voices, vectors, values, report)
+        prints = opened.voiceprints(values, _fetcher(models_dir or paths.models_dir(), report, progress), report)
+    if change is not None and change.speaker is None:
+        new = _register_all(opened, new, voices, prints, values, change.same_person, report, warn)
+    elif change is not None:
+        new = _changed(opened, new, change, voices, prints, values, report)
     # A choice that changes nothing makes no file
     if new != decided and (decided is not None or edits.has_decisions(new)):
         write_json(folder / edits.FILE, new)
     for line in told:
         report(line)
-    voices = library.read() if change is not None and change.register else voices
-    if content is not None and vectors is None and voices.people:
-        report(NO_VOICEPRINTS)
-    project_path = folder / "project.json"
-    rendered = _render(source, folder, p["language"], words, content, values,
-                       _voices(voices, new, vectors if voices.people else None), p.get("exports"), warn, report,
-                       record=lambda known: write_json(project_path, {**p, "exports": known}),
-                       final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
-                                                 "settings": asdict(values), "exports": exports},
-                       always=False)
     if content is not None:
-        _register(p["id"], folder, new, rendered.outcomes, keep=vectors is not None, warn=warn)
+        voices = library.read() if change is not None and change.register else voices
+        vectors, _ = _for_naming(prints, voices, new, warn)
+    project_path = folder / "project.json"
+    _render(source, folder, p["language"], words, content, values, _voices(voices, new, vectors), p.get("exports"),
+            warn, report, record=lambda known: write_json(project_path, {**p, "exports": known}),
+            final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
+                                      "settings": asdict(values), "exports": exports},
+            always=False)
 
 
-def _changed(opened: _Project, decided: dict | None, change: Change, voices: library.Library,
-             vectors: dict[str, dict] | None, values: settings.Settings, report) -> dict:
+def _changed(opened: _Project, decided: dict | None, change: Change, voices: library.Library, prints: _Voiceprints,
+             values: settings.Settings, report) -> dict:
     """edits.json's content with `change` made; with `register`, the sample added to the library first, once the
     project folder is known to be writable. A name that is no person's, while the library leaves out a file that may
     be theirs (Library.may_hold()), is warned of."""
@@ -1413,17 +1360,14 @@ def _changed(opened: _Project, decided: dict | None, change: Change, voices: lib
         return edits.automatic(decided, sha, label, turns)
     person = voices.find(change.person)
     if change.register:
-        entry = (vectors or {}).get(label)
-        if entry is None:
-            raise ValueError(f"{letter} has no voiceprint to register: {NO_VOICEPRINTS}")
-        if entry.get("vector") is None:
-            raise ValueError(f"{letter} has no voiceprint to register: too little speech of its own")
+        library.checked_name(change.person)
         if not _writable(opened.folder):
             raise ValueError(f"{opened.folder} is not writable: {letter} cannot be named there, so its voiceprint is "
                              "not stored")
-        added = library.add(change.person, opened.sample(label, entry), change.same_person,
+        made = _to_add(opened, label, voices, prints, "register")
+        added = library.add(change.person, opened.sample(label, made), change.same_person,
                             values.voices.same_person_min_score)
-        _added(added, f"{letter}'s voiceprint", report)
+        _added([(added, f"{letter}'s voiceprint")], report)
         person = added.person
     if person is not None:
         return edits.decided(decided, sha, label, turns, person=person.id, name=person.name)
@@ -1435,32 +1379,109 @@ def _changed(opened: _Project, decided: dict | None, change: Change, voices: lib
     return edits.decided(decided, sha, label, turns, name=name)
 
 
-def _added(added: library.Added, what: str, report) -> None:
-    """Tells that the voiceprint `what` was stored: Q1's line first."""
+def _to_add(opened: _Project, label: str, voices: library.Library, prints: _Voiceprints, verb: str) -> dict:
+    """`label`'s voiceprint, made to be added to the voice library. Refused (`verb`, "register" or "add", says what
+    for) when it is a sample already, before anything is made; when it cannot be made; and when its label has too
+    little speech of its own."""
+    other = opened.holder(voices, label)
+    if other is not None:
+        raise library.Refused(f"this voice is already a sample of {other.name}")
+    letter = opened.letters[label]
+    try:
+        made = prints.of([label])[label]
+    except (NotTheAudio, voiceprint.VoicesUnavailable) as e:
+        raise ValueError(f"{letter} has no voiceprint to {verb}: {e}") from None
+    if made["vector"] is None:
+        raise ValueError(f"{letter} has no voiceprint to {verb}: too little speech of its own")
+    return made
+
+
+def _register_all(opened: _Project, decided: dict | None, voices: library.Library, prints: _Voiceprints,
+                  values: settings.Settings, same_person: bool, report, warn) -> dict | None:
+    """`name PROJECT --register`: the voiceprint of every speaker named, by the user (a person of the voice library,
+    or a free name, who becomes one) or by voice, added as a sample of that person, then the user's decision. A
+    speaker not named, whose voice is a sample already, or with too little speech of its own is left out, a line
+    telling each. All or nothing: every voiceprint is made and every sample checked (library.add_all()) before anything
+    is written, and one refused refuses all, giving every reason. Returns edits.json's new content."""
+    letters, sha = opened.letters, _turns_sha256(opened.content)
+    vectors, _ = _for_naming(prints, voices, decided, warn)
+    outcomes = _outcomes(opened.content, values, _voices(voices, decided, vectors))
+    decisions = edits.decisions(decided)
+    named, refused = {}, {}  # by label: the name its voice goes under; why it cannot
+    for label, o in outcomes.items():
+        d, other = decisions.get(label), opened.holder(voices, label)
+        free = d is not None and d.person is None and d.name is not None
+        if o.person is None and not free:
+            report(f"{letters[label]} is not registered: it is not named")
+        elif o.unknown:
+            refused[label] = (f"{o.name} {_not_in_the_library(bool(voices.may_hold(person=o.person)))}: name "
+                              f"{letters[label]} again, then register it")
+        elif other is not None:
+            report(f"{letters[label]} is not registered: its voice is already a sample of {other.name}")
+        else:
+            named[label] = o.name
+    if not named and not refused:
+        return decided
+    if not _writable(opened.folder):
+        raise ValueError(f"{opened.folder} is not writable: its speakers cannot be named there, so their voiceprints "
+                         "are not stored")
+    try:
+        made = prints.of(list(named))
+    except (NotTheAudio, voiceprint.VoicesUnavailable) as e:
+        raise ValueError(f"the voiceprints to register cannot be made: {e}") from None
+    for label in [label for label in named if made[label]["vector"] is None]:
+        report(f"{letters[label]} is not registered: too little speech of its own")
+        del named[label]
+    added = []
+    if named:
+        try:
+            added = library.add_all([(name, opened.sample(label, made[label])) for label, name in named.items()],
+                                    same_person, values.voices.same_person_min_score, write=not refused)
+        except library.Refused as e:
+            refused.update((list(named)[k], why) for k, why in e.reasons.items())
+    if refused:
+        raise library.Refused("no voice is registered:" + "".join(
+            f"\n  {letter}: {refused[label]}" for label, letter in letters.items() if label in refused))
+    if not added:
+        return decided
+    _added([(a, f"{letters[label]}'s voiceprint") for label, a in zip(named, added)], report)
+    new = decided
+    for label, a in zip(named, added):
+        new = edits.decided(new, sha, label, _in_ms(opened.content["exclusive_diarization"][label]),
+                            person=a.person.id, name=a.person.name)
+    return new
+
+
+def _added(added: list[tuple[library.Added, str]], report) -> None:
+    """Tells that each voiceprint was stored, with `what` it is: Q1's line first, once."""
     report(library.CONSENT)
-    how = ("new in the voice library" if added.created else
-           f"{added.score:.2f} against {added.person.name}'s voice" if added.score is not None else
-           f"{len(added.person.samples)} samples")
-    report(f"{what} is now a sample of {added.person.name} ({how})")
+    for a, what in added:
+        how = ("new in the voice library" if a.created else
+               f"{a.score:.2f} against {a.person.name}'s voice" if a.score is not None else
+               f"{len(a.person.samples)} samples")
+        report(f"{what} is now a sample of {a.person.name} ({how})")
 
 
-def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, report=print) -> None:
-    """`voices add NAME --project DIR --speaker B`: B's voiceprint, from the project's cache entry, as a sample of
-    NAME. Refused when the user decided B is someone else (or unnamed; a person the library does not hold, the
-    refusal then giving the `name --register` that does it, or naming the files left out they may be in), when B has
-    no voiceprint, or when it is a sample already. The project's files are left as they are."""
+def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, report=print,
+                     models_dir: Path | None = None, progress=None) -> None:
+    """`voices add NAME --project DIR --speaker B`: B's voiceprint, made from the project's audio.wav with the model in
+    `models_dir` (paths.models_dir() by default), as a sample of NAME. Refused when the user decided B is someone else
+    (or unnamed; a person the library does not hold, the refusal then giving the `name --register` that does it, or
+    naming the files left out they may be in), when B's voice is a sample already, and when B has no voiceprint. The
+    project's files are left as they are."""
     folder = Path(os.path.abspath(folder))
     opened = _opened(folder)
     if opened.content is None:
         raise ValueError(f"{folder} has no speakers: run local-transcribe transcribe on its video with speakers")
     label = opened.label(speaker)
     letter = opened.letters[label]
-    values = settings.load(paths.data_dir() / settings.FILE).settings
+    # The project's settings too, as `name` takes them: its voiceprints are those `name` would make
+    values = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE).settings
     voices = library.read()
     decided = edits.read(folder)
-    decision = edits.decisions(_carried(decided, opened.content, voices)[0], voices.removed).get(label)
+    decision = edits.decisions(_carried(decided, opened.content, voices)[0]).get(label)
     target = voices.find(name)
-    if decision is not None and (decision.person is not None or decision.name is not None or decision.unnamed):
+    if edits.fixed(decision):
         same = (decision.person == target.id if decision.person is not None and target is not None
                 else decision.person is None and decision.name is not None
                 and library.key(decision.name) == library.key(name))
@@ -1478,18 +1499,13 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
             was = "kept unnamed" if decision.unnamed and decision.person is None and decision.name is None else (
                 f"named {known.name if known else decision.name}")
             raise ValueError(f"{letter} is {was} in {folder}: its voice is not {name}'s")
-    vectors = opened.vectors()
-    entry = (vectors or {}).get(label)
-    if entry is None:
-        raise ValueError(f"{letter} has no voiceprint to add: {NO_VOICEPRINTS}")
-    if entry.get("vector") is None:
-        raise ValueError(f"{letter} has no voiceprint to add: too little speech of its own")
-    added = library.add(name, opened.sample(label, entry), same_person, values.voices.same_person_min_score)
-    _added(added, f"the voiceprint of {letter} in {folder}", report)
+    library.checked_name(name)
+    prints = opened.voiceprints(values, _fetcher(models_dir or paths.models_dir(), report, progress), report)
+    made = _to_add(opened, label, voices, prints, "add")
+    added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
+    _added([(added, f"the voiceprint of {letter} in {folder}")], report)
     report(f"to name it there: local-transcribe name {shell_word(str(folder))} {letter} "
            f"{shell_word(added.person.name)}")
-    with contextlib.suppress(OSError, ValueError):  # the sample is added: the registry is the next run's to update
-        library.register(opened.project["id"], folder, edits.ids(decided) | _speakers_of(opened.project), True)
 
 
 MIN_RANGE_MS, SHORT_RANGE_MS = voiceprint.MIN_STRETCH * 1000 // voiceprint.FPS, 3000
@@ -1542,36 +1558,13 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
               "ranges_ms": [list(r) for r in ranges]}
     added = library.add(name, library.sample(vector, speech_ms / 1000, len(picked), recording, source), same_person,
                         values.voices.same_person_min_score)
-    _added(added, f"the voiceprint of {video.name} at "
-                  f"{', '.join(f'{library._clock(a)}-{library._clock(b)}' for a, b in ranges)}", report)
+    _added([(added, f"the voiceprint of {video.name} at "
+                    f"{', '.join(f'{library._clock(a)}-{library._clock(b)}' for a, b in ranges)}")], report)
 
 
 def rename_person(old: str, new: str, report=print) -> None:
-    """`voices rename OLD NEW`; then every project of the registry that names that person and is reachable (its
-    folder there, with that project's id) is rendered again; those that are not are listed. When NEW is the name
-    already, they are rendered all the same: that finishes a rename that was stopped."""
+    """`voices rename OLD NEW`: the person's file alone. A project names them anew the next time `name` or
+    `transcribe` runs on it."""
     before, after = library.rename(old, new)
-    report(f"renamed {before.name} to {after.name}")
-    try:
-        registered = library.registry()
-    except ValueError as e:
-        report(f"warning: the projects that name {after.name} were not written again: {e}")
-        return
-    done, unreachable = 0, []
-    for project_id, entry in registered.items():
-        if not isinstance(entry, dict) or after.id not in (entry.get("people") or []):
-            continue
-        folder = Path(str(entry.get("folder")))
-        if _read_json(folder / "project.json").get("id") != project_id:
-            unreachable.append(folder)
-            continue
-        report(f"rendering {folder} again")
-        try:
-            name_project(folder, report=report)
-            done += 1
-        except (OSError, ValueError) as e:
-            report(f"warning: {folder} was not rendered again: {e}")
-            unreachable.append(folder)
-    report(f"{done} {'project' if done == 1 else 'projects'} rendered again" + (
-        f"; not reachable, to render with local-transcribe name when it is: {'; '.join(map(str, unreachable))}"
-        if unreachable else ""))
+    report(f"renamed {before.name} to {after.name}; a project shows the new name the next time local-transcribe name "
+           "or transcribe runs on it")

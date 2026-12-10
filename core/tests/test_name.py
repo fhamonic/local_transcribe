@@ -1,12 +1,13 @@
 """`name` and the voice library's commands on a project folder: rendering again without the video or the engines (no
 file changed when nothing changes), two labels of one name, registering a voice then naming it by voice in a second
-project transcribed, the questions and their commands, decisions carried to another diarization, a missing
-voiceprints entry or one not made of the folder's turns and audio under this recipe, exports edited by hand, a name
-the library does not know, files of the library that cannot be read, files that are not those project.json names, what
-is given instead of a project folder, a project folder that cannot be written, `voices add` from a project and from a
-file, `voices list` and `voices rename`, a project made on another system, a run without the voices extra, and a
-`name` run during a transcription. One project is made per session by a whole run with the fake engines and the
-stand-in Embedder, and copied for each test with its data folder."""
+project transcribed, registering every named speaker at once, the questions and their commands, decisions carried to
+another diarization, an audio.wav that is not the speakers' audio, a sample that stands for a speaker of other turns
+or rules, exports edited by hand, a name the library does not know or a person removed from it, files of the library
+that cannot be read, files that are not those project.json names, what is given instead of a project folder, a project
+folder that cannot be written, `voices add` from a project and from a file, `voices list` and `voices rename`, a project
+made on another system, registered speakers named without the voices extra, and a `name` run during a transcription.
+One project is made per session by a whole run with the fake engines, and copied for each test; `name` makes its
+voiceprints with the stand-in Embedder."""
 import argparse
 import json
 import math
@@ -21,9 +22,10 @@ import pytest
 
 from conftest import NO_EXTRA, ffmpeg_or_skip
 from local_transcribe import (cli, diarize, edits, library, media, models, naming, pipeline, settings, speakers, srt,
-                              steps, transcript, voiceprint)
+                              transcript, voiceprint)
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
+from test_voiceprint import REAL_EMBEDDER, wav_bytes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CONSENT = "a voiceprint is biometric data: register someone's voice only with their agreement"
@@ -32,8 +34,8 @@ CONSENT = "a voiceprint is biometric data: register someone's voice only with th
 
 @pytest.fixture(scope="session")
 def prebuilt(tmp_path_factory) -> Path:
-    """A folder holding a project made by a whole run, videos/talk.mp3.transcript, its video and its data folder
-    (data/, with the voiceprints' cache entry)."""
+    """A folder holding a project made by a whole run, videos/talk.mp3.transcript, its video, and the run's data
+    folder, data/."""
     if sys.platform == "win32":
         pytest.skip("the fake server is started through its shebang")
     ffmpeg_or_skip()
@@ -44,13 +46,12 @@ def prebuilt(tmp_path_factory) -> Path:
 
 
 @pytest.fixture
-def made(prebuilt, tmp_path, monkeypatch) -> Path:
-    """A copy of the prebuilt project and of its data folder, which LT_DATA_DIR names."""
+def made(prebuilt, stand_in, tmp_path) -> Path:
+    """A copy of the prebuilt project, whose voiceprints the stand-in Embedder makes (stand_in); and an empty data
+    folder, which LT_DATA_DIR names."""
     folder = tmp_path / "talk.mp3.transcript"
     shutil.copytree(prebuilt / "videos/talk.mp3.transcript", folder)
-    shutil.copytree(prebuilt / "data", tmp_path / "data")
-    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("LT_VOICES_DIR", raising=False)
+    (tmp_path / "data").mkdir()
     return folder
 
 
@@ -60,9 +61,11 @@ def state(folder: Path) -> dict:
 
 
 def command(capsys, *args) -> tuple[int, list[str]]:
-    """cli.main(args): its exit code and the lines it wrote to stderr."""
+    """cli.main(args): its exit code and the lines it wrote to stderr, the time a line of voiceprints made gives as
+    T."""
     code = cli.main([str(a) for a in args])
-    return code, capsys.readouterr().err.splitlines()
+    return code, [re.sub(r"^(voiceprints of .+ in )\d+\.\d s", r"\1T s", line)
+                  for line in capsys.readouterr().err.splitlines()]
 
 
 def read(path: Path) -> str:
@@ -73,34 +76,37 @@ def files_line(folder: Path) -> str:
     return f"14 words, 6 sentences; subtitles: {folder / 'talk.srt'}; text: {folder / 'talk.txt'}"
 
 
-def entry_vectors(folder: Path) -> dict:
-    """The voiceprints of the project in `folder`, from its cache entry."""
-    p = project(folder)
-    return pipeline._voiceprints_of(p["id"], p["steps"]["embed"], ["speaker_1", "speaker_2"])
+def voiceprints(folder: Path) -> dict:
+    """The voiceprints of the project in `folder`, as `name` makes them."""
+    turns = diarize.turns(json.loads(read(folder / "diarization.json"))["engine_output"])["diarization"]
+    return pipeline._made(folder / "audio.wav", turns, list(turns), stand_in_embedder([])(None), 2000)
 
 
-def test_name_right_after_transcribe_changes_no_file_and_says_nothing_new(made, prebuilt, capsys, tmp_path):
-    # Without a voice library or edits.json, transcribe made Milestone 2's exports and created neither
+def turns_sha256(folder: Path) -> str:
+    return pipeline._turns_sha256(json.loads(read(folder / "diarization.json")))
+
+
+ONE, TWO = "voiceprints of 1 speaker in T s", "voiceprints of 2 speakers in T s"
+A_TURNS, B_TURNS = [[0, 2000], [4000, 6000], [8000, 10000]], [[2000, 4000], [6000, 8000], [10000, 11000]]
+
+
+def test_name_right_after_transcribe_changes_no_file_and_says_nothing_new(made, prebuilt, capsys, tmp_path, stand_in):
+    # Without a voice library or edits.json, transcribe made Milestone 2's exports, created neither, and kept nothing
+    # in the data folder but nemo-speech's (empty) download folder: no voiceprint was made
     assert (read(made / "talk.srt"), read(made / "talk.txt")) == (SPEAKERS_SRT, SPEAKERS_TEXT)
-    assert not (prebuilt / "data/voices").exists() and not (made / "edits.json").exists()
+    assert [p.name for p in (prebuilt / "data").iterdir()] == ["engines"] and not (made / "edits.json").exists()
     before = state(made)
     assert command(capsys, "name", made) == (0, [files_line(made)])
     assert state(made) == before and not (tmp_path / "data/voices").exists()
     # A choice that changes nothing makes no edits.json
     assert command(capsys, "name", made, "A", "--auto") == (0, [files_line(made)])
     assert state(made) == before
-    # An empty voice library: still nothing new said, nothing in the project folder changed; the project, whose
-    # voiceprints are there, is registered naming nobody
+    # An empty voice library, with the registry of an earlier build: still nothing new said, nothing changed, and no
+    # voiceprint made
     (tmp_path / "data/voices").mkdir()
+    (tmp_path / "data/voices/projects.json").write_text("[]", encoding="utf-8")
     assert command(capsys, "name", made) == (0, [files_line(made)])
-    assert state(made) == before
-    assert library.registry() == {project(made)["id"]: {"folder": str(made), "people": []}}
-    # A registry that cannot be read is warned of, after the result
-    registry = tmp_path / "data/voices/projects.json"
-    registry.write_text("[]", encoding="utf-8")
-    assert command(capsys, "name", made) == (0, [files_line(made), "warning: the voice library's registry was not "
-                                                 f"updated: {registry} is not the voice library's registry"])
-    assert state(made) == before
+    assert state(made) == before and stand_in == []
 
 
 def test_two_labels_of_one_name_are_one_speaker_in_the_exports_and_transcript_json_keeps_them(made, capsys):
@@ -135,35 +141,37 @@ def test_a_registered_voice_names_its_speaker_by_voice_in_another_project_transc
     # The stand-in's speakers have under 10 s of pieces: named by voice from 2 s here
     data = tmp_path / "data/settings.toml"
     data.write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
-    code, err = command(capsys, "name", made, "a", "Zorblat", "--register")
+    code, err = command(capsys, "name", made, "a", "Zorblat", "--register", "--models-dir", tmp_path / "models here")
     assert code == 0, err
-    assert err == [f"setting voices.name_min_speech_ms = 2000, from {data}", CONSENT,
-                   "A's voiceprint is now a sample of Zorblat (new in the voice library)", files_line(made)]
+    # A's voiceprint is made to be stored; then B's, naming comparing it with Zorblat
+    assert err == [f"setting voices.name_min_speech_ms = 2000, from {data}", ONE, CONSENT,
+                   "A's voiceprint is now a sample of Zorblat (new in the voice library)",
+                   f"{ONE}; 1 from the voice library", files_line(made)]
+    assert (tmp_path / "models here" / voiceprint.MODEL).is_file()
     (person,) = library.read().people
     (sample,) = person.samples
-    p, vectors = project(made), entry_vectors(made)
+    p, vectors = project(made), voiceprints(made)
     assert sample["vector"] == vectors["speaker_1"]["vector"] and sample["recording"] == p["steps"]["audio"]["output"][
-        "pcm_sha256"]
-    assert (sample["seconds"], sample["pieces"]) == (vectors["speaker_1"]["seconds"], 3)
+        "pcm_sha256"] == p["steps"]["diarize"]["input"]["pcm_sha256"]
+    assert (sample["seconds"], sample["pieces"], sample["rules"]) == (vectors["speaker_1"]["seconds"], 3,
+                                                                      voiceprint.RULES)
     assert sample["source"] == {"kind": "project-speaker", "project_id": p["id"], "folder": str(made),
-                                "file": p["source"]["path"], "label": "speaker_1",
-                                "turns_sha256": p["steps"]["embed"]["input"]["turns_sha256"]}
+                                "file": p["source"]["path"], "label": "speaker_1", "turns_sha256": turns_sha256(made)}
     assert json.loads(read(made / "edits.json"))["speakers"]["labels"] == {
-        "speaker_1": {"person": person.id, "name": "Zorblat", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]}}
+        "speaker_1": {"person": person.id, "name": "Zorblat", "turns": A_TURNS}}
     assert read(made / "talk.srt").startswith("1\n00:00:00,000 --> 00:00:01,570\nZorblat: And so, my\n\n")
-    assert library.registry() == {p["id"]: {"folder": str(made), "people": [person.id]}}
     assert [(s["name"], s["by"]) for s in p["speakers"]] == [("Zorblat", "you"), ("Speaker B", None)]
-    assert p["settings"]["voices"]["name_min_speech_ms"] == 2000
-    # A second project of the video, with an id and voiceprints of its own, transcribed again: all reused. Its
-    # edits.json names B, but for an earlier diarization, in which B's turns were speaker_7's
+    assert p["settings"]["voices"]["name_min_speech_ms"] == 2000 and "voiceprints" not in p["seconds"]
+    # Kept nowhere but in the library
+    assert sorted(path.name for path in (tmp_path / "data").iterdir()) == ["settings.toml", "voices"]
+    # A second project of the video, with an id of its own, transcribed again: A, whose voiceprint is a sample, is
+    # taken from the library, B's made. Its edits.json names B, but for an earlier diarization, in which B's turns were
+    # speaker_7's
     second = tmp_path / "second"
     shutil.copytree(prebuilt / "videos/talk.mp3.transcript", second)
-    other = "e" * 32
-    pipeline.write_json(second / "project.json", {**project(second), "id": other})
-    shutil.copytree(tmp_path / "data/vectors" / p["id"], tmp_path / "data/vectors" / other)
-    b_turns = [[2000, 4000], [6000, 8000], [10000, 11000]]
+    pipeline.write_json(second / "project.json", {**project(second), "id": "e" * 32})
     pipeline.write_json(second / "edits.json", {"format": 1, "speakers": {
-        "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": b_turns}}, "removed": []}})
+        "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": B_TURNS}}}})
     # A removed.json that cannot be read is warned of: the people it removes may be named again
     removed = tmp_path / "data/voices/removed.json"
     removed.write_text("{", encoding="utf-8")
@@ -171,25 +179,101 @@ def test_a_registered_voice_names_its_speaker_by_voice_in_another_project_transc
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     run(out=second, source=prebuilt / "videos/talk.mp3")
     q = project(second)
-    assert q["reused"] == ["audio", "transcribe", "diarize", "embed"]
+    assert q["reused"] == ["audio", "transcribe", "diarize"] and len(run.embedded) == 1
     assert f"warning: {removed} {REMOVED_UNREAD}" in run.messages
-    assert run.messages[-3:] == [
-        "the speaker named Trellum on an earlier diarization is now B, which holds 100% of that speech",
-        "named by voice: A Zorblat (1.00)", files_line(second)]
+    assert run.messages[-4] == ("the speaker named Trellum on an earlier diarization is now B, which holds 100% of "
+                                "that speech")
+    assert re.fullmatch(r"voiceprints of 1 speaker in \d+\.\d s; 1 from the voice library", run.messages[-3])
+    assert run.messages[-2:] == ["named by voice: A Zorblat (1.00)", files_line(second)]
+    assert q["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.FROM_LIBRARY,
+                                                                       "speaker_2": pipeline.MADE}}
     assert json.loads(read(second / "edits.json")) == {"format": 1, "speakers": {
-        "turns_sha256": q["steps"]["embed"]["input"]["turns_sha256"],
-        "labels": {"speaker_2": {"name": "Trellum", "turns": b_turns}}, "removed": []}}
+        "turns_sha256": turns_sha256(second), "labels": {"speaker_2": {"name": "Trellum", "turns": B_TURNS}}}}
     assert [(s["name"], s["person"], s["by"]) for s in q["speakers"]] == [("Zorblat", person.id, "voice"),
                                                                           ("Trellum", None, "you")]
     assert q["speakers"][0]["score"] == 1.0 and q["questions"] == []
     assert read(second / "talk.srt") == read(made / "talk.srt").replace("Speaker B", "Trellum")
-    assert library.registry() == {p["id"]: {"folder": str(made), "people": [person.id]},
-                                  other: {"folder": str(second), "people": [person.id]}}
-    # Registered once: the same speaker again is refused, nothing written
-    before = (state(tmp_path / "data/voices"), state(second))
+    # `name` right after, with that library: the same voiceprints, the same names, no file changed
+    before = state(second)
+    assert command(capsys, "name", second)[0] == 0 and state(second) == before
+    # Registered once: the same speaker again is refused before a voiceprint is made, nothing written
+    before, calls = (state(tmp_path / "data/voices"), state(second)), len(run.embedded)
     code, err = command(capsys, "name", second, "A", "Zorblat", "--register")
-    assert (code, err[-1]) == (1, "error: this voice is already a sample of Zorblat")
+    assert (code, err[-1]) == (1, "error: this voice is already a sample of Zorblat") and len(run.embedded) == calls
     assert (state(tmp_path / "data/voices"), state(second)) == before
+
+
+def test_name_register_registers_every_speaker_named_all_or_nothing(made, prebuilt, capsys, tmp_path, monkeypatch,
+                                                                      stand_in):
+    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
+
+    def name(*args) -> tuple[int, list[str]]:
+        """`name`'s exit code and lines, but the setting's."""
+        code, err = command(capsys, "name", *args)
+        return code, err[1:]
+    assert name(made)[0] == 0  # project.json records the setting
+    # Nobody named: nothing to register, nothing made or written
+    before = state(made)
+    assert name(made, "--register")[1] == [
+        "A is not registered: it is not named", "B is not registered: it is not named", files_line(made)]
+    assert state(made) == before and not (tmp_path / "data/voices").exists() and stand_in == []
+    # A named a person B's voice scores 0.3 against, under same_person_min_score, and B a person the library does not
+    # know: refused, every reason given, nothing written
+    vectors = voiceprints(made)
+    quibbix = person_scoring("Quibbix", vectors["speaker_2"]["vector"], 0.3, axis=1)
+    sha = turns_sha256(made)
+    pipeline.write_json(made / "edits.json", edits.decided(edits.decided(
+        None, sha, "speaker_1", A_TURNS, person=quibbix.id, name="Quibbix"), sha, "speaker_2", B_TURNS,
+        person="f" * 32, name="Grozzik"))
+    before = (state(made), state(tmp_path / "data/voices"))
+    code, err = name(made, "--register")
+    a_score = naming.cosine(vectors["speaker_1"]["vector"], quibbix.reference())
+    assert (code, err[-3:]) == (1, [
+        "error: no voice is registered:",
+        f"  A: this voice scores {library._under(a_score, 0.6)} against Quibbix's, under voices.same_person_min_score "
+        "= 0.6: it may be another person's. If it is Quibbix's, add --same-person; if it is someone else's, give "
+        "another name",
+        "  B: Grozzik is not in the voice library: name B again, then register it"])
+    assert (state(made), state(tmp_path / "data/voices")) == before
+    # A named a free name, which becomes a person, and B that person: B under same_person_min_score again
+    assert name(made, "A", "Zorblat")[0] == name(made, "B", "Quibbix")[0] == 0
+    before = (state(made), state(tmp_path / "data/voices"))
+    assert name(made, "--register") == (1, [TWO, "error: no voice is registered:", (
+        "  B: this voice scores 0.30 against Quibbix's, under voices.same_person_min_score = 0.6: it may be another "
+        "person's. If it is Quibbix's, add --same-person; if it is someone else's, give another name")])
+    assert (state(made), state(tmp_path / "data/voices")) == before
+    # With --same-person: from more speech than B has of its own (5 s), A alone, B left out
+    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\nmin_speech_ms = 5500\n",
+                                                 encoding="utf-8")
+    code, err = command(capsys, "name", made, "--register", "--same-person")
+    assert (code, [line for line in err if not line.startswith("setting ")]) == (0, [
+        "voiceprints of 2 speakers in T s (1 with too little speech of its own)",
+        "B is not registered: too little speech of its own", CONSENT,
+        "A's voiceprint is now a sample of Zorblat (new in the voice library)", files_line(made)])
+    # Then B, Q1's line again
+    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
+    code, err = name(made, "--register", "--same-person")
+    assert (code, err) == (0, ["A is not registered: its voice is already a sample of Zorblat", ONE, CONSENT,
+                               "B's voiceprint is now a sample of Quibbix (0.30 against Quibbix's voice)",
+                               files_line(made)])
+    zorblat = library.read().find("Zorblat")
+    assert json.loads(read(made / "edits.json"))["speakers"]["labels"] == {
+        "speaker_1": {"person": zorblat.id, "name": "Zorblat", "turns": A_TURNS},
+        "speaker_2": {"person": quibbix.id, "name": "Quibbix", "turns": B_TURNS}}
+    assert name(made, "--register") == (0, [
+        "A is not registered: its voice is already a sample of Zorblat",
+        "B is not registered: its voice is already a sample of Quibbix", files_line(made)])
+    # Another project of the video, both its speakers registered: named by voice with no voiceprint made, without the
+    # voices extra and without audio.wav
+    second = tmp_path / "second"
+    shutil.copytree(prebuilt / "videos/talk.mp3.transcript", second)
+    (second / "audio.wav").unlink()
+    monkeypatch.setattr(voiceprint, "Embedder", None)
+    for module, _ in voiceprint.PACKAGES:
+        monkeypatch.setitem(sys.modules, module, None)
+    b_score = naming.cosine(vectors["speaker_2"]["vector"], library.read().find("Quibbix").reference())
+    assert name(second) == (0, [
+        f"named by voice: A Zorblat (1.00), B Quibbix ({pipeline._beside(b_score, 0.6)})", files_line(second)])
 
 
 REMOVED_UNREAD = "cannot be read: people removed from the voice library may be named again until it is corrected"
@@ -212,12 +296,12 @@ def person_scoring(name: str, vector: list[float], score: float, axis: int = 0) 
 
 
 def test_a_question_says_its_score_and_the_commands_that_answer_it(made, capsys):
-    vectors = entry_vectors(made)
+    vectors = voiceprints(made)
     quibbix = person_scoring("Quibbix", vectors["speaker_1"]["vector"], 0.55)
     code, err = command(capsys, "name", made)
     assert code == 0
-    assert err == [f'A: is this Quibbix? (0.55); if so: local-transcribe name "{made}" A "Quibbix", if not: '
-                   f'local-transcribe name "{made}" A --not "Quibbix"', files_line(made)]
+    assert err == [TWO, f'A: is this Quibbix? (0.55); if so: local-transcribe name "{made}" A "Quibbix", if not: '
+                        f'local-transcribe name "{made}" A --not "Quibbix"', files_line(made)]
     p = project(made)
     assert p["questions"] == [{"label": "speaker_1", "letter": "A", "ask": {
         "people": [quibbix.id], "names": ["Quibbix"], "scores": [0.55], "too": False, "twin": None}}]
@@ -226,8 +310,6 @@ def test_a_question_says_its_score_and_the_commands_that_answer_it(made, capsys)
     p = project(made)
     assert p["questions"] == [] and p["speakers"][0]["score"] is None
     assert json.loads(read(made / "edits.json"))["speakers"]["labels"]["speaker_1"]["not"] == [quibbix.id]
-    # The registry lists the people edits.json holds, a refusal's too
-    assert library.registry() == {p["id"]: {"folder": str(made), "people": [quibbix.id]}}
     # Naming A that person takes back the refusal; --auto then leaves no decision, and the question comes back
     assert command(capsys, "name", made, "A", "Quibbix")[0] == 0
     assert [(s["name"], s["person"], s["by"]) for s in project(made)["speakers"]][0] == ("Quibbix", quibbix.id, "you")
@@ -311,77 +393,82 @@ def test_decisions_follow_the_speakers_to_another_diarization_and_are_told(made,
     # Written for a diarization where A's turns were speaker_9's
     earlier = {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
         "speaker_9": {"name": "Trellum", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]},
-        "speaker_8": {"name": "Plorvic", "turns": [[20000, 30000]]}}, "removed": []}}
+        "speaker_8": {"name": "Plorvic", "turns": [[20000, 30000]]}}}}
     pipeline.write_json(made / "edits.json", earlier)
     code, err = command(capsys, "name", made)
     assert code == 0
     assert err == ["the speaker named Trellum on an earlier diarization is now A, which holds 100% of that speech",
                    "Plorvic's speaker of an earlier diarization is no longer found: name it again", files_line(made)]
-    sha = project(made)["steps"]["embed"]["input"]["turns_sha256"]
-    assert json.loads(read(made / "edits.json")) == {"format": 1, "speakers": {"turns_sha256": sha, "labels": {
-        "speaker_1": {"name": "Trellum", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]}}, "removed": []}}
+    assert json.loads(read(made / "edits.json")) == {"format": 1, "speakers": {"turns_sha256": turns_sha256(made),
+                                                                            "labels": {"speaker_1": {
+        "name": "Trellum", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]}}}}
     assert "Trellum: And so, my" in read(made / "talk.srt")
     # Told once: the next run has nothing to carry
     assert command(capsys, "name", made)[1] == [files_line(made)]
 
 
-def test_without_its_voiceprints_entry_decisions_still_apply_and_nothing_is_registered(made, capsys, tmp_path):
-    vector = entry_vectors(made)["speaker_1"]["vector"]
-    # An entry whose record is not the one project.json names is none; without a voice library, nothing new is said
-    p = project(made)
-    path = pipeline._entry_path(p["id"], p["steps"]["embed"])
-    data = json.loads(read(path))
-    data["steps"]["embed"]["seconds"] += 1
-    path.write_text(json.dumps(data), encoding="utf-8")
+@pytest.mark.parametrize("audio", ["other samples", "gone"])
+def test_when_audio_wav_is_not_the_speakers_audio_naming_by_voice_is_said_to_need_it_and_decisions_still_apply(
+        made, capsys, tmp_path, stand_in, audio):
+    vector = voiceprints(made)["speaker_1"]["vector"]
+    if audio == "gone":
+        (made / "audio.wav").unlink()
+    else:
+        (made / "audio.wav").write_bytes(wav_bytes(11.0))
+    # Nothing said without a voice library: no voiceprint is needed
     assert command(capsys, "name", made) == (0, [files_line(made)])
     person_scoring("Quibbix", vector, 0.9)
-    assert command(capsys, "name", made) == (0, [pipeline.NO_VOICEPRINTS, files_line(made)])
-    shutil.rmtree(tmp_path / "data/vectors")
-    code, err = command(capsys, "name", made)
-    assert (code, err) == (0, [pipeline.NO_VOICEPRINTS, files_line(made)])
-    assert pipeline.NO_VOICEPRINTS == ("no voiceprints for this project: run local-transcribe transcribe on its "
-                                       "video to make them")
+    assert command(capsys, "name", made) == (0, [f"warning: {pipeline.NOT_THE_AUDIO}", files_line(made)])
     before = state(made)
-    code, err = command(capsys, "name", made, "B", "Zorblat", "--register")
-    assert (code, err[-1]) == (1, f"error: B has no voiceprint to register: {pipeline.NO_VOICEPRINTS}")
-    assert state(made) == before and [p.name for p in library.read().people] == ["Quibbix"]
-    assert command(capsys, "name", made, "B", "Trellum")[0] == 0
+    for args, verb in ((["name", made, "B", "Zorblat", "--register"], "register"),
+                       (["voices", "add", "Zorblat", "--project", made, "--speaker", "B"], "add")):
+        code, err = command(capsys, *args)
+        assert (code, err[-1]) == (1, f"error: B has no voiceprint to {verb}: {pipeline.NOT_THE_AUDIO}")
+    assert state(made) == before and [p.name for p in library.read().people] == ["Quibbix"] and stand_in == []
+    assert command(capsys, "name", made, "B", "Trellum") == (0, [f"warning: {pipeline.NOT_THE_AUDIO}",
+                                                                 files_line(made)])
     assert "Speaker A: And so, my" in read(made / "talk.srt") and "Trellum: fellow" in read(made / "talk.srt")
-    assert library.registry() == {}
+    before = state(made)
+    assert command(capsys, "name", made, "--register") == (1, [
+        f"warning: {pipeline.NOT_THE_AUDIO}", "A is not registered: it is not named",
+        f"error: the voiceprints to register cannot be made: {pipeline.NOT_THE_AUDIO}"])
+    assert state(made) == before and [p.name for p in library.read().people] == ["Quibbix"] and stand_in == []
 
 
-REGISTER_A = f"error: A has no voiceprint to register: {pipeline.NO_VOICEPRINTS}"
-
-
-def test_voiceprints_not_made_of_the_turns_and_audio_the_folder_holds_are_none(made, capsys, tmp_path):
-    entry = pipeline._opened(made).vectors()["speaker_1"]
-    # A redo stopped after its new diarization: the entry's labels, on each other's turns
-    written = (made / "diarization.json").read_bytes()
-    data = json.loads(written)
+def test_a_sample_stands_for_its_speaker_only_of_the_same_turns_and_rules_and_is_made_again_otherwise(
+        made, prebuilt, capsys, tmp_path, stand_in):
+    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
+    assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
+    second = tmp_path / "second"
+    shutil.copytree(prebuilt / "videos/talk.mp3.transcript", second)
+    calls = len(stand_in)
+    assert command(capsys, "name", second)[1][-3:] == [f"{ONE}; 1 from the voice library",
+                                                        "named by voice: A Zorblat (1.00)", files_line(second)]
+    assert len(stand_in) == calls + 1
+    # Made under other rules for the pieces, or with none recorded (an earlier build's): A's is made again
+    (zorblat,) = library.read().people
+    path = tmp_path / f"data/voices/{zorblat.id}.json"
+    for rules in (voiceprint.RULES + 1, None):
+        sample = {k: v for k, v in {**zorblat.samples[0], "rules": rules}.items() if v is not None}
+        path.write_text(json.dumps({**zorblat.content(), "samples": [sample]}), encoding="utf-8")
+        assert command(capsys, "name", second)[1][-3:] == [TWO, "named by voice: A Zorblat (1.00)", files_line(second)]
+    path.write_text(json.dumps(zorblat.content()), encoding="utf-8")
+    # A diarization made again whose labels came out the other way round: speaker_1 has other turns, so A, now
+    # speaker_2, is made again, and named all the same
+    data = json.loads(read(second / "diarization.json"))
     for segment in data["engine_output"]["segments"]:
         segment["speaker"] = 3 - segment["speaker"]
-    pipeline.write_json(made / "diarization.json", data)
-    before = state(made)
-    assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [REGISTER_A])
-    assert state(made) == before and not (tmp_path / "data/voices").exists()
-    (made / "diarization.json").write_bytes(written)
-    # A run stopped after the audio of another video; a sample is of the recording its voiceprint was made of
-    p = project(made)
-    audio = p["steps"]["audio"]
-    pipeline.write_json(made / "project.json", {**p, "steps": {**p["steps"], "audio": {
-        **audio, "output": {**audio["output"], "pcm_sha256": "0" * 64}}}})
-    code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "A")
-    assert (code, err[-1]) == (1, f"error: A has no voiceprint to add: {pipeline.NO_VOICEPRINTS}")
-    assert pipeline._opened(made).sample("speaker_1", entry)["recording"] == p["steps"]["embed"]["input"]["pcm_sha256"]
-
-
-def test_voiceprints_made_under_another_model_or_recipe_are_none(made, capsys, tmp_path, monkeypatch):
-    for name, value in (("RECIPE", "another-model/another-fbank/1"), ("MODEL", "another-model")):
-        with monkeypatch.context() as m:
-            m.setattr(voiceprint, name, value)
-            assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [REGISTER_A])
-    assert not (tmp_path / "data/voices").exists()
-    assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
+    pipeline.write_json(second / "diarization.json", data)
+    assert command(capsys, "name", second)[1][-3:] == [TWO, "named by voice: A Zorblat (1.00)", files_line(second)]
+    assert project(second)["speakers"][0]["label"] == "speaker_2"
+    # Nor is it a sample of that speaker already: `name --register` registers it, named by voice, as the user's
+    code, err = command(capsys, "name", second, "--register")
+    assert (code, err[1:]) == (0, [TWO, "B is not registered: it is not named", CONSENT,
+                                   "A's voiceprint is now a sample of Zorblat (1.00 against Zorblat's voice)",
+                                   files_line(second)])
+    assert len(library.read().people[0].samples) == 2
+    assert json.loads(read(second / "edits.json"))["speakers"]["labels"] == {
+        "speaker_2": {"person": zorblat.id, "name": "Zorblat", "turns": A_TURNS}}
 
 
 def test_subtitles_edited_by_hand_are_kept_and_the_names_go_beside_them(made, capsys):
@@ -398,13 +485,12 @@ def test_subtitles_edited_by_hand_are_kept_and_the_names_go_beside_them(made, ca
     assert command(capsys, "name", made)[0] == 0 and state(made) == before
 
 
-def test_a_person_the_library_does_not_know_keeps_the_name_written_and_edits_json_stays(made, capsys, tmp_path,
-                                                                                         monkeypatch):
+def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_removed_from_it_loses_it(made, capsys,
+                                                                                                    tmp_path,
+                                                                                                    monkeypatch):
     monkeypatch.setenv("LT_VOICES_DIR", str(tmp_path / "empty"))
-    unknown = {"format": 1, "speakers": {"turns_sha256": project(made)["steps"]["embed"]["input"]["turns_sha256"],
-                                       "labels": {"speaker_2": {"person": "f" * 32, "name": "Grozzik",
-                                                                "turns": [[2000, 4000], [6000, 8000], [10000, 11000]]}},
-                                       "removed": []}}
+    unknown = {"format": 1, "speakers": {"turns_sha256": turns_sha256(made), "labels": {
+        "speaker_2": {"person": "f" * 32, "name": "Grozzik", "turns": B_TURNS}}}}
     pipeline.write_json(made / "edits.json", unknown)
     written = (made / "edits.json").read_bytes()
     code, err = command(capsys, "name", made)
@@ -415,23 +501,29 @@ def test_a_person_the_library_does_not_know_keeps_the_name_written_and_edits_jso
         f"error: B is named Grozzik in {made}, a voice not in this voice library; to register B's voice as Quibbix's "
         f'and name B so there: local-transcribe name "{made}" B "Quibbix" --register'])
     assert not (tmp_path / "empty").exists()
-    # Removed from the library: the decision is ignored, and left for `voices remove` to clean
+    # Removed from the library: the decision is dropped, its name never shown; the person leaves the refusals too
     (tmp_path / "empty").mkdir()
     removed = tmp_path / "empty/removed.json"
     removed.write_text(json.dumps({"format": 1, "removed": [{"id": "f" * 32, "date": "2026-12-10"}]}))
-    assert command(capsys, "name", made) == (0, [files_line(made)])
-    assert (made / "edits.json").read_bytes() == written and "Speaker B: fellow" in read(made / "talk.srt")
-    # Carried from an earlier diarization, the decision is told as a removed voice's, its name never shown
-    b_turns = unknown["speakers"]["labels"]["speaker_2"]["turns"]
-    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
-        "speaker_9": {"person": "f" * 32, "name": "Grozzik", "turns": b_turns},
-        "speaker_8": {"person": "f" * 32, "name": "Grozzik", "turns": [[500000, 600000]]}}, "removed": []}})
+    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": turns_sha256(made), "labels": {
+        "speaker_1": {"not": ["f" * 32], "turns": A_TURNS}, "speaker_2": unknown["speakers"]["labels"]["speaker_2"]}}})
     assert command(capsys, "name", made) == (0, [
-        "the speaker of a removed voice on an earlier diarization is now B, which holds 100% of that speech",
-        "the speaker of a removed voice on an earlier diarization is no longer found: its decision is dropped",
+        "B was named a person since removed from the voice library: that name is dropped", files_line(made)])
+    assert json.loads(read(made / "edits.json")) == {"format": 1, "speakers": {"turns_sha256": turns_sha256(made),
+                                                                              "labels": {}}}
+    assert read(made / "talk.srt") == SPEAKERS_SRT
+    # Told once; from an earlier diarization, without a letter
+    assert command(capsys, "name", made) == (0, [files_line(made)])
+    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
+        "speaker_9": {"person": "f" * 32, "name": "Grozzik", "turns": B_TURNS},
+        "speaker_8": {"name": "Trellum", "turns": B_TURNS}}}})
+    assert command(capsys, "name", made) == (0, [
+        "a speaker of an earlier diarization was named a person since removed from the voice library: that name is "
+        "dropped", "the speaker named Trellum on an earlier diarization is now B, which holds 100% of that speech",
         files_line(made)])
-    # A removed.json that cannot be read is warned of: the removed person's name comes back. Neither it nor a file
-    # that is no person's may hold Grozzik, or a person --not names
+    # A removed.json that cannot be read is warned of: the removed person's name stays. Neither it nor a file that is
+    # no person's may hold Grozzik, or a person --not names
+    pipeline.write_json(made / "edits.json", unknown)
     removed.write_text("{", encoding="utf-8")
     notes = tmp_path / "empty/notes.json"
     notes.write_text("{}", encoding="utf-8")
@@ -479,8 +571,10 @@ def test_a_persons_file_the_library_cannot_read_is_warned_of_and_its_name_may_be
     (["B"], "after the speaker B, give one of NAME, --not NAME, --unnamed and --auto"),
     (["B", "Zorblat", "--unnamed"], "after the speaker B, give one of NAME"),
     (["--unnamed"], "give the speaker B, then NAME, --not NAME, --unnamed or --auto"),
-    (["B", "--not", "Zorblat", "--register"], "--register goes with a NAME"),
+    (["B", "--not", "Zorblat", "--register"], "--register goes with a NAME, or with no speaker for every speaker "
+                                               "named"),
     (["B", "Zorblat", "--same-person"], "--same-person goes with --register"),
+    (["--same-person"], "--same-person goes with --register"),
 ])
 def test_name_options_that_do_not_go_together_are_usage_errors(tmp_path, capsys, args, message):
     with pytest.raises(SystemExit) as e:  # before the folder is looked at: there is none
@@ -491,9 +585,8 @@ def test_name_options_that_do_not_go_together_are_usage_errors(tmp_path, capsys,
 @pytest.mark.parametrize("args, message", [
     ([], "give --project DIR with --speaker B, or --file VIDEO with --range START-END"),
     (["--project", "p", "--speaker", "B", "--file", "v.mp3", "--range", "1-5"], "give --project DIR with --speaker B"),
-    (["--project", "p"], "--project goes with --speaker B, and without --range or --models-dir"),
-    (["--project", "p", "--speaker", "B", "--range", "1-5"], "--project goes with --speaker B"),
-    (["--project", "p", "--speaker", "B", "--models-dir", "m"], "--project goes with --speaker B"),
+    (["--project", "p"], "--project goes with --speaker B, and without --range"),
+    (["--project", "p", "--speaker", "B", "--range", "1-5"], "--project goes with --speaker B, and without --range"),
     (["--file", "v.mp3"], "--file goes with one --range START-END or more, and without --speaker"),
     (["--file", "v.mp3", "--range", "1-5", "--speaker", "B"], "--file goes with one --range START-END or more"),
 ])
@@ -525,12 +618,8 @@ def test_a_range_is_start_end_each_in_hours_minutes_seconds_and_milliseconds():
     (["B", "Zorblat", "--register"], None),
 ])
 def test_what_name_refuses_it_says_and_writes_nothing(made, capsys, tmp_path, args, message):
-    if message is None:  # B's voiceprint lost: too little speech of its own
-        p = project(made)
-        path = pipeline._entry_path(p["id"], p["steps"]["embed"])
-        data = json.loads(read(path))
-        data["labels"]["speaker_2"].update(vector=None, status=voiceprint.LITTLE_SPEECH)
-        path.write_text(json.dumps(data), encoding="utf-8")
+    if message is None:  # B has 5 s of speech of its own, A 6 s
+        (tmp_path / "data/settings.toml").write_text("[voices]\nmin_speech_ms = 5500\n", encoding="utf-8")
         message = "B has no voiceprint to register: too little speech of its own"
     before = state(made)
     code, err = command(capsys, "name", made, *args)
@@ -605,72 +694,72 @@ def test_files_that_are_not_those_project_json_names_or_cannot_be_used_are_refus
     assert state(made) == before
 
 
-def test_voices_add_from_a_project_leaves_its_files_and_says_how_to_name_it_there(made, capsys, tmp_path):
+def test_voices_add_from_a_project_leaves_its_files_and_says_how_to_name_it_there(made, capsys, tmp_path, stand_in):
     # A is named Quibbix by voice
     (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
-    quibbix = person_scoring("Quibbix", entry_vectors(made)["speaker_1"]["vector"], 0.9)
-    sha = project(made)["steps"]["embed"]["input"]["turns_sha256"]
+    quibbix = person_scoring("Quibbix", voiceprints(made)["speaker_1"]["vector"], 0.9)
+    sha = turns_sha256(made)
     b_named = edits.decided(None, sha, "speaker_2", [[0, 1]], name="Trellum")
     # Refused for a speaker the user named otherwise or kept unnamed, also in an edits.json of an earlier diarization
     earlier = {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
-        "speaker_9": {"name": "Plorvic", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]}}, "removed": []}}
+        "speaker_9": {"name": "Plorvic", "turns": A_TURNS}}}}
     for written, speaker, was in ((b_named, "B", "named Trellum"), (earlier, "A", "named Plorvic"),
                                   (edits.decided(None, sha, "speaker_2", [[0, 1]], unnamed=True), "B", "kept unnamed")):
         pipeline.write_json(made / "edits.json", written)
         code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", speaker)
         assert (code, err[-1]) == (1, f"error: {speaker} is {was} in {made}: its voice is not Zorblat's")
+    assert stand_in == []
     pipeline.write_json(made / "edits.json", b_named)
     assert command(capsys, "name", made)[0] == 0 and project(made)["speakers"][0]["person"] == quibbix.id
-    (tmp_path / "data/voices/projects.json").unlink()  # `voices add` registers the project itself
     before = state(made)
-    code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "A")
+    code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "A", "--models-dir",
+                        tmp_path / "models here")
     assert code == 0
-    assert err == [CONSENT, f"the voiceprint of A in {made} is now a sample of Zorblat (new in the voice library)",
+    assert err == [ONE, CONSENT, f"the voiceprint of A in {made} is now a sample of Zorblat (new in the voice library)",
                    f'to name it there: local-transcribe name "{made}" A "Zorblat"']
-    assert state(made) == before
-    # Registered with the people its exports name
-    assert library.registry() == {project(made)["id"]: {"folder": str(made), "people": [quibbix.id]}}
+    assert state(made) == before and (tmp_path / "models here" / voiceprint.MODEL).is_file()
+    calls = len(stand_in)
     code, err = command(capsys, "voices", "add", "Vexmorn", "--project", made, "--speaker", "a")
-    assert (code, err[-1]) == (1, "error: this voice is already a sample of Zorblat")
+    assert (code, err[-1]) == (1, "error: this voice is already a sample of Zorblat") and len(stand_in) == calls
+    # Without a voiceprint: too little speech of its own (B has 5 s, under the project's own setting, as `name` reads
+    # it), or an audio.wav that is not the speakers' audio
+    (tmp_path / "data/settings.toml").unlink()
+    (made / "settings.toml").write_text("[voices]\nmin_speech_ms = 5500\n", encoding="utf-8")
+    code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
+    assert (code, err[-1]) == (1, "error: B has no voiceprint to add: too little speech of its own")
+    (made / "settings.toml").unlink()
+    wav = (made / "audio.wav").read_bytes()
+    (made / "audio.wav").write_bytes(wav_bytes(11.0))
+    code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
+    assert (code, err[-1]) == (1, f"error: B has no voiceprint to add: {pipeline.NOT_THE_AUDIO}")
+    (made / "audio.wav").write_bytes(wav)
     # The free name the user gave B is the name it may be added under
     assert command(capsys, "voices", "add", "trellum", "--project", made, "--speaker", "B")[0] == 0
     assert [(p.name, len(p.samples)) for p in library.read().people] == [("Quibbix", 1), ("trellum", 1),
                                                                          ("Zorblat", 1)]
-    # Without a voiceprint: too little speech of its own, or no voiceprints entry
-    p = project(made)
-    path = pipeline._entry_path(p["id"], p["steps"]["embed"])
-    data = json.loads(read(path))
-    data["labels"]["speaker_2"].update(vector=None, status=voiceprint.LITTLE_SPEECH)
-    path.write_text(json.dumps(data), encoding="utf-8")
-    code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
-    assert (code, err[-1]) == (1, "error: B has no voiceprint to add: too little speech of its own")
-    shutil.rmtree(tmp_path / "data/vectors")
-    code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
-    assert (code, err[-1]) == (1, f"error: B has no voiceprint to add: {pipeline.NO_VOICEPRINTS}")
 
 
 def test_voices_add_from_a_project_takes_a_speaker_the_user_named_a_person_as_that_persons_voice_only(made, capsys,
                                                                                                        tmp_path):
     # Both close to B's voice: only the user's decision tells them apart
-    b = entry_vectors(made)["speaker_2"]["vector"]
+    b = voiceprints(made)["speaker_2"]["vector"]
     quibbix = person_scoring("Quibbix", b, 0.9, axis=1)
     person_scoring("Zorblat", b, 0.9, axis=2)
-    sha = project(made)["steps"]["embed"]["input"]["turns_sha256"]
-    pipeline.write_json(made / "edits.json", edits.decided(None, sha, "speaker_2", [[0, 1]], person=quibbix.id,
-                                                           name="Quibbix"))
+    pipeline.write_json(made / "edits.json", edits.decided(None, turns_sha256(made), "speaker_2", [[0, 1]],
+                                                           person=quibbix.id, name="Quibbix"))
     before = (state(made), state(tmp_path / "data/voices"))
     assert command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "B") == (1, [
         f"error: B is named Quibbix in {made}: its voice is not Zorblat's"])
     assert (state(made), state(tmp_path / "data/voices")) == before
     assert command(capsys, "voices", "add", "quibbix", "--project", made, "--speaker", "B") == (0, [
-        CONSENT, f"the voiceprint of B in {made} is now a sample of Quibbix (0.90 against Quibbix's voice)",
+        ONE, CONSENT, f"the voiceprint of B in {made} is now a sample of Quibbix (0.90 against Quibbix's voice)",
         f'to name it there: local-transcribe name "{made}" B "Quibbix"'])
     assert [(p.name, len(p.samples)) for p in library.read().people] == [("Quibbix", 2), ("Zorblat", 1)]
 
 
 def test_a_voice_under_same_person_min_score_against_the_person_named_is_added_only_with_same_person(made, capsys,
                                                                                                      tmp_path):
-    person_scoring("Quibbix", entry_vectors(made)["speaker_1"]["vector"], 0.3)
+    person_scoring("Quibbix", voiceprints(made)["speaker_1"]["vector"], 0.3)
     before = (state(made), state(tmp_path / "data/voices"))
     for args in (["name", made, "A", "Quibbix", "--register"],
                  ["voices", "add", "Quibbix", "--project", made, "--speaker", "A"]):
@@ -685,9 +774,9 @@ def test_a_voice_under_same_person_min_score_against_the_person_named_is_added_o
 
 @pytest.fixture
 def stand_in(monkeypatch, tmp_path):
-    """voices add --file with the stand-in Embedder, a models.ensure that downloads nothing, and a data folder of the
-    test's own, which holds the models' folder: tmp_path/data, which LT_DATA_DIR names. What writes there first makes
-    it; `made` copies the prebuilt one there."""
+    """The stand-in Embedder, which gets the pieces of each embed() call it returns, a models.ensure that downloads
+    nothing, and a data folder of the test's own, which holds the models' folder: tmp_path/data, which LT_DATA_DIR
+    names. What writes there first makes it; `made` makes it."""
     ffmpeg_or_skip()
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     # paths.models_dir() takes LT_MODELS_DIR first: one exported for the engine tests would get ensure's file
@@ -797,55 +886,29 @@ def test_voices_add_from_a_file_refuses_a_name_or_a_run_without_the_voices_extra
     assert code == 1 and err[-1].startswith(f"error: {NO_EXTRA} (no numpy)")
 
 
-def test_voices_list_and_rename_which_writes_again_the_projects_that_name_the_person(made, capsys, tmp_path):
+RENAMED = "; a project shows the new name the next time local-transcribe name or transcribe runs on it"
+
+
+def test_voices_list_and_rename_which_renames_the_persons_file_alone(made, capsys, tmp_path):
     assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
     person = library.read().people[0]
-    library.register("f" * 32, tmp_path / "gone", [person.id], keep=True)
-    # A project there that names someone else is left as it is
-    (tmp_path / "other").mkdir()
-    pipeline.write_json(tmp_path / "other/project.json", {"id": "e" * 32})
-    library.register("e" * 32, tmp_path / "other", [], keep=True)
     assert cli.main(["voices", "list"]) == 0
     assert capsys.readouterr().out.splitlines() == [f"Zorblat: 1 sample from 1 recording, "
                                                     f"{person.samples[0]['seconds']:.1f} s of speech"]
-    code, err = command(capsys, "voices", "rename", "zorblat", "Vexmorn")
-    assert code == 0
-    assert err == ["renamed Zorblat to Vexmorn", f"rendering {made} again", files_line(made),
-                   f"1 project rendered again; not reachable, to render with local-transcribe name when it is: "
-                   f"{tmp_path / 'gone'}"]
+    before = state(made)
+    assert command(capsys, "voices", "rename", "zorblat", "Vexmorn") == (0, [f"renamed Zorblat to Vexmorn{RENAMED}"])
+    assert state(made) == before
+    # The project shows it once named again; edits.json keeps the name it was written with
+    assert command(capsys, "name", made)[0] == 0
     assert read(made / "talk.srt") == SPEAKERS_SRT.replace("Speaker A", "Vexmorn")
     assert json.loads(read(made / "edits.json"))["speakers"]["labels"]["speaker_1"]["name"] == "Zorblat"
     assert command(capsys, "voices", "rename", "Trellum", "Grozzik")[1] == [
         "error: Trellum is not in the voice library"]
-    # A rename stopped before the projects were written again: renaming to the same name writes them, and not the
-    # person's file
-    library.rename("Vexmorn", "Plindra")
+    # To the name it has: the person's file is not written again
     path = tmp_path / f"data/voices/{person.id}.json"
     written = (path.read_bytes(), path.stat().st_mtime_ns)
-    assert command(capsys, "voices", "rename", "Plindra", "Plindra") == (0, [
-        "renamed Plindra to Plindra", f"rendering {made} again", files_line(made),
-        f"1 project rendered again; not reachable, to render with local-transcribe name when it is: "
-        f"{tmp_path / 'gone'}"])
-    assert read(made / "talk.srt") == SPEAKERS_SRT.replace("Speaker A", "Plindra")
+    assert command(capsys, "voices", "rename", "Vexmorn", "Vexmorn") == (0, [f"renamed Vexmorn to Vexmorn{RENAMED}"])
     assert (path.read_bytes(), path.stat().st_mtime_ns) == written
-
-
-def test_voices_rename_goes_on_past_a_project_it_cannot_render_and_lists_it(made, capsys, tmp_path):
-    assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
-    # Registered after it: a copy with an id and voiceprints of its own
-    second, other = tmp_path / "second", "e" * 32
-    shutil.copytree(made, second)
-    pipeline.write_json(second / "project.json", {**project(second), "id": other})
-    shutil.copytree(tmp_path / "data/vectors" / project(made)["id"], tmp_path / "data/vectors" / other)
-    assert command(capsys, "name", second)[0] == 0
-    whisper = json.loads(read(made / "whisper.json"))
-    pipeline.write_json(made / "whisper.json", {**whisper, "segments": [*whisper["segments"], 5]})
-    broken = BROKEN_WHISPER.format(made / "whisper.json") + ": run local-transcribe transcribe on its video again"
-    assert command(capsys, "voices", "rename", "Zorblat", "Quibbix") == (0, [
-        "renamed Zorblat to Quibbix", f"rendering {made} again", f"warning: {made} was not rendered again: {broken}",
-        f"rendering {second} again", files_line(second),
-        f"1 project rendered again; not reachable, to render with local-transcribe name when it is: {made}"])
-    assert read(second / "talk.srt") == SPEAKERS_SRT.replace("Speaker A", "Quibbix")
 
 
 def test_a_name_of_60_characters_longer_than_a_line_gets_a_cue_with_the_first_word_and_the_rest_follows():
@@ -955,64 +1018,36 @@ def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_wri
     assert state(made) == before and not (tmp_path / "data/voices").exists()
 
 
-def test_without_the_voices_extra_a_run_names_by_voice_with_the_voiceprints_an_earlier_run_made(made, prebuilt, capsys,
-                                                                                                tmp_path, monkeypatch):
-    # A voice library naming nobody yet: transcribe, which reuses the voiceprints, registers the project all the same
-    (tmp_path / "data/voices").mkdir()
+def test_without_the_voices_extra_registered_speakers_are_named_by_voice_and_the_others_said_to_need_it(
+        made, prebuilt, capsys, tmp_path, monkeypatch):
+    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
+    assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
+    second = tmp_path / "second"
+    shutil.copytree(prebuilt / "videos/talk.mp3.transcript", second)
+
+    def without_the_extra(m) -> None:
+        m.setattr(voiceprint, "Embedder", REAL_EMBEDDER)
+        for module, _ in voiceprint.PACKAGES:
+            m.setitem(sys.modules, module, None)
+    # B is to be made: warned of, and A named all the same
+    with monkeypatch.context() as m:
+        without_the_extra(m)
+        code, err = command(capsys, "name", second)
+    assert code == 0 and err[-2:] == ["named by voice: A Zorblat (1.00)", files_line(second)]
+    assert err[-3].startswith(f"warning: no voiceprints: {NO_EXTRA} (no numpy): ")
+    # Both registered: `transcribe`, then `name` without audio.wav, name the second project whole, none made
+    assert command(capsys, "name", made, "B", "Trellum", "--register")[0] == 0
     run = Run(tmp_path / "engines", monkeypatch)
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
-    run(out=made, source=prebuilt / "videos/talk.mp3")
-    p = project(made)
-    assert library.registry() == {p["id"]: {"folder": str(made), "people": []}}
-    zorblat = person_scoring("Zorblat", entry_vectors(made)["speaker_1"]["vector"], 0.9)
-    (tmp_path / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
-
-    def missing():
-        raise voiceprint.VoicesUnavailable(f"{NO_EXTRA} (no numpy)")
-    monkeypatch.setattr(voiceprint.Embedder, "versions", staticmethod(missing))
-    run.messages[:] = []
-    run(out=made, source=prebuilt / "videos/talk.mp3")
-    assert run.messages[-3:] == [f"warning: no new voiceprints: {NO_EXTRA} (no numpy); those an earlier run made of "
-                                 "these speakers are used", "named by voice: A Zorblat (0.90)", files_line(made)]
-    q = project(made)
-    assert q["steps"]["embed"] == p["steps"]["embed"] and q["reused"] == ["audio", "transcribe", "diarize", "embed"]
-    assert q["voiceprints"] == {**p["voiceprints"], "reused": True}
-    assert json.loads(read(made / "diarization.json"))["embedding_status"] == p["voiceprints"]["status"]
-    assert (q["speakers"][0]["person"], q["speakers"][0]["by"]) == (zorblat.id, "voice")
-    assert library.registry() == {p["id"]: {"folder": str(made), "people": [zorblat.id]}}
-    # project.json still names them, for `name`
-    assert command(capsys, "name", made)[1][-2:] == ["named by voice: A Zorblat (0.90)", files_line(made)]
-
-
-def test_without_the_voices_extra_the_voiceprints_an_earlier_run_made_are_used_only_for_these_turns_and_least_speech(
-        tmp_path, monkeypatch):
-    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
-    segments = [{"start": 0.0, "end": 2.0, "speaker": 1}, {"start": 2.0, "end": 4.0, "speaker": 2},
-                {"start": 4.0, "end": 6.0, "speaker": 1}]
-    turns = diarize.turns({"segments": segments})["diarization"]
-    project_id, pcm = "a" * 32, "0" * 64
-    key = steps.embed(pcm, turns, {"onnxruntime": "1.0"}, 2000)
-    path = pipeline._entry_path(project_id, key)
-    pipeline._write_voiceprints(path, {**key, "seconds": 0.1}, {
-        label: voiceprint.Voiceprint(unit({n: 1.0}), voiceprint.CACHED, [[0, 2000]], 2.0)
-        for n, label in enumerate(turns)})
-    stored = json.loads(read(path))["steps"]["embed"]  # as project.json holds it
-
-    def missing():
-        raise voiceprint.VoicesUnavailable(f"{NO_EXTRA} (no numpy)")
-    monkeypatch.setattr(voiceprint.Embedder, "versions", staticmethod(missing))
-
-    def run(segments: list[dict], min_speech_ms: int) -> tuple[dict | None, list[str]]:
-        warned = []
-        record = pipeline._voiceprints(tmp_path, project_id, pcm, {"engine_output": {"segments": segments}},
-                                       min_speech_ms, False, None, print, warned.append, stored=stored)[1]
-        return record, warned
-    assert run(segments, 2000) == (stored, [f"no new voiceprints: {NO_EXTRA} (no numpy); those an earlier run made "
-                                            "of these speakers are used"])
-    # Another least speech, or the labels on each other's turns (a diarization made again): those are not of them
-    swapped = [{**s, "speaker": 3 - s["speaker"]} for s in segments]
-    for given, min_speech_ms in ((segments, 3000), (swapped, 2000)):
-        assert run(given, min_speech_ms) == (None, [f"no voiceprints: {NO_EXTRA} (no numpy)"])
+    without_the_extra(monkeypatch)
+    run(out=second, source=prebuilt / "videos/talk.mp3")
+    named = "named by voice: A Zorblat (1.00), B Trellum (1.00)"
+    assert run.messages[-2:] == [named, files_line(second)] and project(second)["voiceprints"] is None
+    assert not [m for m in run.messages if m.startswith(("voiceprints of", "warning: no voiceprints"))]
+    (second / "audio.wav").unlink()
+    before = state(second)
+    code, err = command(capsys, "name", second)
+    assert (code, err[-2:]) == (0, [named, files_line(second)]) and state(second) == before
 
 
 def test_a_name_run_during_a_transcription_is_neither_undone_nor_taken_for_hand_edits(made, prebuilt, tmp_path,
@@ -1020,7 +1055,7 @@ def test_a_name_run_during_a_transcription_is_neither_undone_nor_taken_for_hand_
     # edits.json about an earlier diarization, where B's turns were speaker_7's: the transcription carries it
     a_turns, b_turns = [[0, 2000], [4000, 6000], [8000, 10000]], [[2000, 4000], [6000, 8000], [10000, 11000]]
     pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {
-        "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": b_turns}}, "removed": []}})
+        "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": b_turns}}}})
     run = Run(tmp_path / "engines", monkeypatch)
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     speakers_step, said, written = pipeline._speakers, [], []

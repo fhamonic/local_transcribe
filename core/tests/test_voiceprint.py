@@ -1,11 +1,10 @@
 """Voiceprints: the pieces of speech each label's voiceprint is made from, the WAV reader, the vector of the
-embeddings, and with the voices extra the features and the Embedder's failures; then the embed step alone
-(pipeline._voiceprints) on a synthetic audio.wav with test_pipeline.py's stand-in Embedder, for its cache, its reuse
-and its failures, and in whole runs for its place among the steps and what the project folder holds."""
+embeddings, and with the voices extra the features and the Embedder's failures; then the voiceprints naming needs, made
+in memory (pipeline._Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in Embedder, or
+taken from the voice library, and their failures; and in whole runs, their place among the steps, a run without the
+voices extra, and that no file holds them."""
 import io
-import json
 import math
-import os
 import random
 import re
 import struct
@@ -18,10 +17,9 @@ import pytest
 import requests
 
 from conftest import NO_EXTRA, voices_extra_or_skip
-from local_transcribe import cli, diarize, media, models, pipeline, settings, steps, voiceprint
+from local_transcribe import cli, diarize, library, media, models, pipeline, settings, steps, voiceprint
 from local_transcribe.voiceprint import CACHED, LITTLE_SPEECH
-from test_pipeline import (STAND_IN_VERSIONS, Stopped, project, run, stand_in_embedder, stand_in_row,  # noqa: F401
-                           stopped_at, voiceprints_entries)  # run: the fixture
+from test_pipeline import (diarization_json, project, run, stand_in_embedder, stand_in_row)  # noqa: F401  run
 
 REAL_EMBEDDER = voiceprint.Embedder  # before any test stands in for it
 # How a missing package of the voices extra is told to be installed
@@ -356,14 +354,29 @@ def test_a_model_file_onnxruntime_cannot_read_is_said(tmp_path):
         voiceprint.Embedder(tmp_path / "gone.onnx")
 
 
-# The step alone
+# Made when naming needs them: pipeline._Voiceprints and _for_naming
 
 SEGMENTS = [[0.0, 4.0, 1], [3.5, 8.0, 2], [8.0, 9.5, 3], [9.5, 12.0, 1]]  # speaker_3: 1.5 s alone
+LABELS = ["speaker_1", "speaker_2", "speaker_3"]
+RANGES = {"kind": library.FILE_RANGES, "file": "/v.mp3", "bytes": 1, "ranges_ms": [[0, 30000]]}
+
+
+def unit(axis: int) -> list[float]:
+    return [1.0 if i == axis else 0.0 for i in range(voiceprint.DIM)]
+
+
+def people(*named: tuple[str, list[dict]]) -> library.Library:
+    """A voice library of the people `named`, (name, samples) each, read from no folder."""
+    return library.Library(Path("voices"), [library.Person(f"{n:032x}", name, "2026-12-10", samples)
+                                            for n, (name, samples) in enumerate(named, 1)], frozenset(), [])
+
+
+ELSEWHERE = people(("Zorblat", [library.sample(unit(200), 30.0, 3, "elsewhere", RANGES)]))  # someone to compare with
 
 
 class Step:
-    """pipeline._voiceprints on a project folder holding 12 s of noise as audio.wav and the diarization.json of
-    SEGMENTS, the stand-in Embedder making the voiceprints; LT_DATA_DIR in tmp_path."""
+    """A project folder holding 12 s of noise as audio.wav and the diarization of SEGMENTS, whose voiceprints
+    pipeline._Voiceprints makes with the stand-in Embedder; LT_DATA_DIR in tmp_path."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
@@ -375,10 +388,9 @@ class Step:
         derived = diarize.turns(output)
         self.content = {**derived, "speaker_embeddings": {label: None for label in derived["diarization"]},
                         "engine_output": output}
-        pipeline.write_json(self.folder / "diarization.json", self.content)
+        self.sha = steps.canonical_sha256(derived["diarization"])
         self.embedded, self.fetched, self.messages, self.warnings = [], [], [], []
         monkeypatch.setattr(voiceprint, "Embedder", stand_in_embedder(self.embedded))
-        self.id = "0123456789abcdef" * 2
 
     def fetch(self, name: str) -> Path:
         self.fetched.append(name)
@@ -387,18 +399,19 @@ class Step:
         path.touch()
         return path
 
-    def __call__(self, min_speech_ms: int = 2000, redo: bool = False, fetch=None) -> tuple:
-        """_voiceprints()'s (block, record, made, entry); `warnings` holds this call's, `content` diarization.json's
-        after it, as the next run reads it."""
-        self.warnings = []
-        out = pipeline._voiceprints(self.folder, self.id, self.pcm, self.content, min_speech_ms, redo,
-                                    fetch or self.fetch, self.messages.append, self.warnings.append)
-        self.content = json.loads((self.folder / "diarization.json").read_text(encoding="utf-8"))
-        return out
+    def prints(self, min_speech_ms: int = 2000, fetch=None, checked: bool = True) -> pipeline._Voiceprints:
+        return pipeline._Voiceprints(self.folder, self.content, self.pcm, min_speech_ms, fetch or self.fetch,
+                                     self.messages.append, checked)
 
-    def entries(self) -> list[Path]:
-        cache = self.tmp / "data/vectors" / self.id
-        return sorted(cache.iterdir()) if cache.is_dir() else []
+    def naming(self, voices: library.Library, decided: dict | None = None, **options) -> tuple:
+        """_for_naming()'s (voiceprints, block); `warnings` holds this call's."""
+        self.warnings = []
+        return pipeline._for_naming(self.prints(**options), voices, decided, self.warnings.append)
+
+    def sample(self, label: str, made: dict) -> dict:
+        """The library's sample of `label`'s voiceprint `made`, as `name --register` takes it."""
+        return library.sample(made["vector"], made["seconds"], made["pieces"], self.pcm,
+                              {"kind": library.PROJECT_SPEAKER, "label": label, "turns_sha256": self.sha})
 
 
 @pytest.fixture
@@ -406,113 +419,149 @@ def step(tmp_path, monkeypatch):
     return Step(tmp_path, monkeypatch)
 
 
-STATUS = {"speaker_1": CACHED, "speaker_2": CACHED, "speaker_3": LITTLE_SPEECH}
+def rounded(v: voiceprint.Voiceprint) -> dict:
+    """label_vectors()'s voiceprint as _Voiceprints gives it."""
+    return {"vector": None if v.vector is None else [round(x, 7) for x in v.vector], "seconds": v.seconds,
+            "pieces": len(v.pieces_ms), "status": pipeline.MADE if v.vector is not None else LITTLE_SPEECH}
 
 
-def test_the_step_makes_the_voiceprints_into_the_data_folder_then_reuses_them(step, monkeypatch):
-    block, record, made, entry = step()
-    assert (block, made, step.warnings) == ({"model": voiceprint.RECIPE, "status": STATUS, "reused": False}, True, [])
+def test_voiceprints_are_made_as_label_vectors_makes_them_kept_in_memory_and_made_once(step):
+    prints = step.prints()
+    made = prints.of(LABELS)
     turns = diarize.turns(step.content["engine_output"])["diarization"]
-    # The key, each part as it is: the audio and the turns, the packages, the model and how its input is made, the
-    # rules and the setting
-    assert record == {
-        "input": {"pcm_sha256": step.pcm, "turns_sha256": steps.canonical_sha256(turns)}, "engine": STAND_IN_VERSIONS,
-        "model": {"name": "wespeaker-resnet34-lm", "sha256": WESPEAKER_SHA256, "recipe": voiceprint.RECIPE},
-        "parameters": {"rules": 1, "min_speech_ms": 2000}, "seconds": record["seconds"]}
-    key = {k: record[k] for k in steps.KEY}
-    assert entry == step.tmp / "data/vectors" / step.id / f"{steps.canonical_sha256(key)[:16]}.json"
-    assert step.entries() == [entry] and step.fetched == [voiceprint.MODEL]
-    assert step.messages == [f"voiceprints of 3 speakers in {record['seconds']:.1f} s (1 with too little speech of "
-                             "its own)"]
-    cached = json.loads(entry.read_text(encoding="utf-8"))
-    assert cached["steps"] == {"embed": record} and list(cached["labels"]) == ["speaker_1", "speaker_2", "speaker_3"]
-    for label, v in cached["labels"].items():
-        assert v["status"] == STATUS[label] and (v["vector"] is None) == (label == "speaker_3")
-    assert cached["labels"]["speaker_3"] == {"vector": None, "status": LITTLE_SPEECH, "pieces": [[8000, 9500]],
-                                             "seconds": 1.5}
-    # speaker_1 alone from 0 to 3.5 s and from 9.5 s to the end; rounded to 7 decimals, not fewer
-    assert cached["labels"]["speaker_1"]["pieces"] == [[0, 3500], [9500, 12000]]
-    vector = cached["labels"]["speaker_1"]["vector"]
+    assert made == {label: rounded(v) for label, v in voiceprint.label_vectors(
+        step.folder / "audio.wav", turns, Embedded(), 2000).items()}
+    assert made["speaker_3"] == {"vector": None, "seconds": 1.5, "pieces": 1, "status": LITTLE_SPEECH}
+    # speaker_1 alone from 0 to 3.5 s and from 9.5 s to the end; rounded to 7 decimals as a sample is, not fewer
+    assert (made["speaker_1"]["seconds"], made["speaker_1"]["pieces"]) == (6.0, 2)
+    vector = made["speaker_1"]["vector"]
     assert all(round(x, 7) == x for x in vector) and any(round(x, 6) != x for x in vector)
-    # diarization.json: each label's status, its vectors still null
-    assert step.content["embedding_model"] == voiceprint.RECIPE and step.content["embedding_status"] == STATUS
-    assert step.content["speaker_embeddings"] == {label: None for label in STATUS}
-    calls, written, write_text = len(step.embedded), [], pipeline.write_text
-    monkeypatch.setattr(pipeline, "write_text", lambda path, text: (written.append(path.name), write_text(path, text)))
-    step.messages[:] = []
-    assert step() == ({"model": voiceprint.RECIPE, "status": STATUS, "reused": True}, record, False, entry)
-    assert len(step.embedded) == calls and step.fetched == [voiceprint.MODEL]
-    assert step.messages == ["reusing the voiceprints: same turns, onnxruntime, model and rules (3 speakers); --redo "
-                             "makes them again"]
-    assert written == []  # diarization.json, unchanged, is not written again; nor is the cache entry
-    block, again, made, same = step(redo=True)
-    assert (made, same, block["reused"], len(step.embedded)) == (True, entry, False, 2 * calls)
+    assert step.fetched == [voiceprint.MODEL] and len(step.embedded) == 2
+    assert step.messages == [f"voiceprints of 3 speakers in {prints.seconds:.1f} s (1 with too little speech of its "
+                             "own)"]
+    # Nothing is written: neither in the data folder nor anywhere else
+    assert sorted(path.relative_to(step.tmp).as_posix() for path in step.tmp.rglob("*")) == [
+        "models", f"models/{voiceprint.MODEL}", "project", "project/audio.wav"]
+    # Asked again, whole or in part: neither made nor told again
+    assert prints.of(["speaker_2"]) == {"speaker_2": made["speaker_2"]} and prints.of(LABELS) == made
+    assert len(step.embedded) == 2 and len(step.messages) == 1
+    # Some labels alone: the others are not embedded
+    step.embedded.clear()
+    assert step.prints().of(["speaker_2", "speaker_3"]) == {label: made[label] for label in ("speaker_2", "speaker_3")}
+    assert len(step.embedded) == 1
+
+
+def test_some_labels_are_made_as_those_of_every_label_are_on_random_turns(tmp_path):
+    wav = tmp_path / "audio.wav"
+    wav.write_bytes(wav_bytes(20.0, seed=3))
+    rng = random.Random(7)
+    for _ in range(25):
+        turns = {f"speaker_{n}": sorted([a, a + rng.uniform(0.3, 5.0)] for a in (rng.uniform(0, 21) for _ in range(
+            rng.randint(1, 5)))) for n in range(1, rng.randint(3, 6))}
+        every = pipeline._made(wav, turns, list(turns), Embedded(), 1000)
+        assert every == {label: rounded(v) for label, v in voiceprint.label_vectors(wav, turns, Embedded(),
+                                                                                    1000).items()}
+        some = rng.sample(sorted(turns), rng.randint(1, len(turns) - 1))
+        embedder = Embedded()
+        assert pipeline._made(wav, turns, some, embedder, 1000) == {label: every[label] for label in some}
+        assert len(embedder.calls) == sum(1 for label in some if every[label]["vector"] is not None)
 
 
 def test_the_turns_are_those_nemo_speechs_output_gives_not_the_stored_ones(step):
-    _, record, _, entry = step()
+    made = step.prints().of(LABELS)
     step.content["diarization"]["speaker_3"] = [[0.0, 12.0]]  # edited by hand: everyone would be overlapped
-    block, again, made, same = step()
-    assert (again, made, same, block["status"]) == (record, False, entry, STATUS)
+    prints = step.prints()
+    assert prints.of(LABELS) == made and prints.turns_sha256 == step.sha == pipeline._turns_sha256(step.content)
 
 
-@pytest.mark.parametrize("damage", ["not JSON", "a label missing", "a vector short", "a NaN", "a true", "another key",
-                                    "a vector for little speech", "a vector long", "labels not an object",
-                                    "a label not an object"])
-def test_a_cache_entry_that_is_not_whole_is_made_again(step, damage):
-    _, record, _, entry = step()
-    cached = json.loads(entry.read_text(encoding="utf-8"))
-    labels = cached["labels"]
-    if damage == "a label missing":
-        del labels["speaker_2"]
-    elif damage == "a vector short":
-        labels["speaker_1"]["vector"].pop()
-    elif damage == "a NaN":
-        labels["speaker_1"]["vector"][5] = math.nan
-    elif damage == "a true":
-        labels["speaker_1"]["vector"][5] = True
-    elif damage == "another key":
-        cached["steps"]["embed"]["parameters"]["min_speech_ms"] = 1000
-    elif damage == "a vector for little speech":
-        labels["speaker_3"]["vector"] = labels["speaker_1"]["vector"]
-    elif damage == "a vector long":
-        labels["speaker_1"]["vector"].append(0.5)
-    elif damage == "labels not an object":
-        cached["labels"] = []
-    elif damage == "a label not an object":
-        labels["speaker_1"] = CACHED
-    entry.write_text("{" if damage == "not JSON" else json.dumps(cached), encoding="utf-8")
-    calls = len(step.embedded)
-    block, again, made, same = step()
-    assert made and same == entry and len(step.embedded) > calls and block["status"] == STATUS
-    assert json.loads(entry.read_text(encoding="utf-8"))["steps"]["embed"]["input"] == record["input"]
+@pytest.mark.parametrize("audio", ["other samples", "gone", "not a WAV"])
+def test_audio_wav_is_checked_to_hold_the_speakers_audio_before_a_voiceprint_is_made_of_it(step, audio):
+    wav = step.folder / "audio.wav"
+    if audio == "gone":
+        wav.unlink()
+    else:
+        wav.write_bytes(wav_bytes(12.0, seed=2) if audio == "other samples" else b"not a WAV")
+    prints = step.prints(checked=False)
+    with pytest.raises(pipeline.NotTheAudio, match=f"^{re.escape(pipeline.NOT_THE_AUDIO)}$"):
+        prints.of(["speaker_1"])
+    # Checked once a command: put back, audio.wav is read again by the next
+    wav.write_bytes(wav_bytes(12.0))
+    with pytest.raises(pipeline.NotTheAudio):
+        prints.of(["speaker_1"])
+    assert step.embedded == [] == step.fetched
+    assert pipeline.NOT_THE_AUDIO == ("audio.wav is not the audio the speakers were found in: run local-transcribe "
+                                      "transcribe on its video again")
+    assert step.prints(checked=False).of(["speaker_1"])["speaker_1"]["status"] == pipeline.MADE
 
 
-def test_another_least_speech_is_another_key_and_entry(step):
-    *_, entry = step()
-    block, record, made, other = step(min_speech_ms=1000)
-    assert made and other != entry and step.entries() == sorted([entry, other])
-    assert record["parameters"] == {"rules": voiceprint.RULES, "min_speech_ms": 1000}
-    assert block["status"] == {**STATUS, "speaker_3": CACHED} == step.content["embedding_status"]
+def decisions(**labels: dict) -> dict:
+    return {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
+        label: {**entry, "turns": [[0, 1000]]} for label, entry in labels.items()}}}
 
 
-def failed(step, reason: str) -> None:
-    """The step that failed with `reason`, as a run tells it, after a first call that made the voiceprints: none,
-    diarization.json without their keys, the earlier cache entry left alone."""
-    assert step.warnings == [f"no voiceprints: {reason}"]
-    assert not set(pipeline.EMBEDDING_KEYS) & set(step.content)
-    assert len(step.entries()) == 1
+def test_naming_needs_voiceprints_with_someone_to_compare_with_and_a_label_the_user_left_to_it(step):
+    assert step.naming(people()) == (None, None)
+    # A person without a sample of this version's recipe is no one to compare with
+    older = library.sample(unit(200), 30.0, 3, "elsewhere", RANGES)
+    assert step.naming(people(("Zorblat", [{**older, "model": "another/recipe"}]))) == (None, None)
+    every = decisions(speaker_1={"person": "1" * 32, "name": "Zorblat"}, speaker_2={"name": "Trellum"},
+                      speaker_3={"unnamed": True})
+    assert step.naming(ELSEWHERE, every) == (None, None)
+    assert step.embedded == [] == step.fetched and step.messages == []
+    # A refusal decides nothing: every label gets one, those the user named too, which naming compares (twins)
+    refused = decisions(speaker_1={"person": "1" * 32, "name": "Zorblat"}, speaker_2={"name": "Trellum"},
+                        speaker_3={"not": ["1" * 32]})
+    vectors, block = step.naming(ELSEWHERE, refused)
+    assert sorted(vectors) == LABELS and step.warnings == []
+    assert block == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.MADE, "speaker_2": pipeline.MADE,
+                                                           "speaker_3": LITTLE_SPEECH}}
 
 
-def test_without_the_voices_extra_the_step_warns_and_diarization_json_loses_the_status(step, monkeypatch):
-    step()
+def test_a_label_whose_voiceprint_is_a_sample_is_taken_from_the_library_and_the_others_made(step, monkeypatch):
+    made = step.prints(min_speech_ms=1000).of(LABELS)  # each label's, from 1 s of pieces: speaker_3 too
+    step.embedded.clear()
+    step.messages.clear()
+    one = people(("Quibbix", [step.sample("speaker_1", made["speaker_1"])]))
+    vectors, block = step.naming(one, min_speech_ms=1000)
+    assert vectors == {"speaker_1": {"vector": made["speaker_1"]["vector"], "seconds": 6.0},
+                       "speaker_2": made["speaker_2"], "speaker_3": made["speaker_3"]}
+    assert len(step.embedded) == 2 and block["status"] == {
+        "speaker_1": pipeline.FROM_LIBRARY, "speaker_2": pipeline.MADE, "speaker_3": pipeline.MADE}
+    assert step.messages[0].startswith("voiceprints of 2 speakers in ") and step.messages[0].endswith(
+        " s; 1 from the voice library")
+    # Every label a sample: nothing is made, read or fetched; no audio.wav, no voices extra, no model
+    every = people(*((name, [step.sample(label, made[label])]) for label, name in zip(
+        LABELS, ("Quibbix", "Trellum", "Vexmorn"))))
+    (step.folder / "audio.wav").unlink()
+
+    def never(*args):
+        raise AssertionError("no voiceprint is made")
+    monkeypatch.setattr(voiceprint, "Embedder", never)
+    step.messages.clear()
+    vectors, block = step.naming(every, min_speech_ms=1000, fetch=never, checked=False)
+    assert block is None and step.messages == [] and step.warnings == []
+    assert vectors == {label: {"vector": made[label]["vector"], "seconds": made[label]["seconds"]} for label in LABELS}
+    # A sample of less speech than a voiceprint needs now stands for none: that label's is to be made, here of an
+    # audio.wav that is gone, which is warned of; the library's are still compared
+    vectors, block = step.naming(every, min_speech_ms=1600, fetch=never, checked=False)
+    assert sorted(vectors) == ["speaker_1", "speaker_2"] and block is None
+    assert step.warnings == [pipeline.NOT_THE_AUDIO] and step.messages == []
+
+
+def failed(step, block: dict, reason: str) -> None:
+    """Naming's voiceprints that could not be made, with `reason`, as a run tells it."""
+    assert block == {"error": reason} and step.warnings == [f"no voiceprints: {reason}"]
+
+
+def test_without_the_voices_extra_naming_warns_fetches_nothing_and_still_compares_the_librarys(step, monkeypatch):
+    made = step.prints().of(LABELS)
+    step.fetched.clear()
     monkeypatch.setattr(voiceprint, "Embedder", REAL_EMBEDDER)
     for module, _ in voiceprint.PACKAGES:
         monkeypatch.setitem(sys.modules, module, None)
-    block, record, made, entry = step()
-    reason = f"{NO_EXTRA} (no numpy): {HINT}"
-    assert (block, record, made, entry) == ({"error": reason}, None, False, None)
-    failed(step, reason)
+    vectors, block = step.naming(people(("Quibbix", [step.sample("speaker_1", made["speaker_1"])])))
+    failed(step, block, f"{NO_EXTRA} (no numpy): {HINT}")
+    assert sorted(vectors) == ["speaker_1"] and step.fetched == []
 
 
 STOPPED = "voxceleb_resnet34_LM.onnx: the download stopped at 0.0 MB of 26.5 MB (offline); run again to resume it"
@@ -520,57 +569,23 @@ STOPPED = "voxceleb_resnet34_LM.onnx: the download stopped at 0.0 MB of 26.5 MB 
 
 @pytest.mark.parametrize("error", [RuntimeError(STOPPED), requests.ConnectionError("Max retries exceeded"),
                                    PermissionError(13, "Permission denied")], ids=["stopped", "requests", "a folder"])
-def test_a_model_that_cannot_be_fetched_ends_the_step_with_a_warning(step, error):
-    step()
-
+def test_a_model_that_cannot_be_fetched_is_warned_of(step, error):
     def offline(name):
         raise error
-    block, record, made, entry = step(min_speech_ms=1000, fetch=offline)
-    assert (record, made, entry) == (None, False, None)
-    failed(step, block["error"])
-    assert block["error"] == f"cannot fetch {voiceprint.MODEL}: {error}"
+    vectors, block = step.naming(ELSEWHERE, fetch=offline)
+    failed(step, block, f"cannot fetch {voiceprint.MODEL}: {error}")
+    assert vectors == {}
 
 
-def test_a_model_onnxruntime_cannot_read_ends_the_step_with_a_warning(step, monkeypatch):
+def test_a_model_onnxruntime_cannot_read_is_warned_of(step, monkeypatch):
     voices_extra_or_skip()
-    step()
     monkeypatch.setattr(voiceprint, "Embedder", REAL_EMBEDDER)
-    block, *_ = step(min_speech_ms=1000)  # the stand-in's fetch gives an empty file
-    failed(step, block["error"])
+    vectors, block = step.naming(ELSEWHERE)  # the stand-in's fetch gives an empty file
+    failed(step, block, block["error"])
     assert block["error"].startswith(f"onnxruntime cannot read {step.tmp / 'models' / voiceprint.MODEL}: ")
 
 
-def test_a_cache_that_cannot_be_written_ends_the_step_with_a_warning_that_names_no_path(step):
-    (step.tmp / "data").mkdir()
-    (step.tmp / "data/vectors").write_text("a file where the cache's folder goes")
-    block, record, made, entry = step()
-    assert (record, made, entry) == (None, False, None) and len(step.embedded) == 2  # made, then not written
-    reason = block["error"]
-    assert reason.startswith("cannot write the voiceprints' cache in the app's data folder: ")
-    assert step.warnings == [f"no voiceprints: {reason}"]
-    # The reason goes to project.json: neither the data folder, the project's id nor the entry's name
-    assert [part for part in ("/", "\\", step.id, ".json") if part in reason] == []
-    assert not set(pipeline.EMBEDDING_KEYS) & set(step.content)
-
-
-def test_the_cache_is_the_users_alone_whatever_the_umask(step):
-    """Voiceprints are biometric: on POSIX the vectors folder and the project's are 0700 and the entry 0600, under a
-    umask that lets others read, and for a vectors folder made before that others could read."""
-    vectors = step.tmp / "data/vectors"
-    vectors.mkdir(parents=True)
-    vectors.chmod(0o755)
-    umask = os.umask(0o022)
-    try:
-        *_, entry = step()
-    finally:
-        os.umask(umask)
-    assert step.entries() == [entry]
-    if os.name == "posix":  # elsewhere the data folder is the user's alone already
-        assert [oct(path.stat().st_mode & 0o777) for path in (vectors, entry.parent, entry)] == ["0o700", "0o700",
-                                                                                                 "0o600"]
-
-
-def test_the_steps_time_leaves_out_the_models_fetch_and_is_in_tenths(step, monkeypatch):
+def test_the_time_leaves_out_the_models_fetch_and_is_in_tenths(step, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(pipeline, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
 
@@ -583,44 +598,28 @@ def test_the_steps_time_leaves_out_the_models_fetch_and_is_in_tenths(step, monke
     def download(name):
         clock[0] += 50.0
         return step.fetch(name)
-    *_, record, made, entry = step(fetch=download)
-    assert made and record["seconds"] == 0.1  # the two labels' 0.1234 s, without the download's 50 s
+    prints = step.prints(fetch=download)
+    prints.of(LABELS)
+    assert prints.seconds == pytest.approx(0.1234)  # the two labels', without the download's 50 s
     assert step.messages == ["voiceprints of 3 speakers in 0.1 s (1 with too little speech of its own)"]
 
 
-def test_another_fault_of_the_step_ends_the_run(step, monkeypatch):
-    """Only what the step expects to fail ends it with a warning: a bug still shows its traceback."""
+def test_another_fault_ends_the_run(step, monkeypatch):
+    """Only what keeps voiceprints from being made here is warned of: a bug still shows its traceback."""
     monkeypatch.setattr(voiceprint, "vector_of", lambda rows: 1 / 0)
     with pytest.raises(ZeroDivisionError):
-        step()
-
-
-def test_an_earlier_entry_that_cannot_be_removed_is_left_for_a_later_run(tmp_path, monkeypatch):
-    kept, held, gone = (tmp_path / f"{name}.json" for name in ("kept", "held", "gone"))
-    for path in (kept, held, gone):
-        path.write_text("{}")
-    unlink = Path.unlink
-
-    def held_open(self, missing_ok=False):
-        if self == held:
-            raise PermissionError(13, "in use by another program", str(self))
-        unlink(self, missing_ok=missing_ok)
-    monkeypatch.setattr(Path, "unlink", held_open)
-    # Listed first, as some file systems list it: the entries after it are removed all the same
-    iterdir = Path.iterdir
-    monkeypatch.setattr(Path, "iterdir", lambda self: iter(sorted(iterdir(self), key=lambda path: path != held)))
-    pipeline._keep_one_voiceprints_entry(kept)
-    assert sorted(tmp_path.iterdir()) == [held, kept]
+        step.naming(ELSEWHERE)
 
 
 def test_no_model_is_fetched_when_no_label_has_speech_enough(step):
-    block, record, made, entry = step(min_speech_ms=60000)
-    assert made and step.fetched == [] and step.embedded == [] and set(block["status"].values()) == {LITTLE_SPEECH}
-    assert step.messages == [f"voiceprints of 3 speakers in {record['seconds']:.1f} s (3 with too little speech of "
-                             "their own)"]
+    prints = step.prints(min_speech_ms=60000)
+    assert {label: v["status"] for label, v in prints.of(LABELS).items()} == dict.fromkeys(LABELS, LITTLE_SPEECH)
+    assert step.fetched == [] and step.embedded == []
+    assert step.messages == [f"voiceprints of 3 speakers in {prints.seconds:.1f} s (3 with too little speech of their "
+                             "own)"]
 
 
-# The step in whole runs
+# In whole runs
 
 def strings(vector: list[float]) -> set[bytes]:
     """How each value of `vector` would be written, in JSON or in a text; but those too short to tell apart from other
@@ -633,79 +632,86 @@ def numbers(path: Path) -> set[bytes]:
     return set(re.findall(rb"-?\d+\.\d+(?:e-?\d+)?", path.read_bytes()))
 
 
-def test_voiceprints_are_made_after_the_speakers_reused_and_never_in_the_project_folder(run):
+def test_a_run_makes_voiceprints_after_the_speakers_only_for_naming_never_keeps_them_and_takes_registered_ones(
+        run, monkeypatch):
     folder = run()
     p = project(folder)
-    (entry,) = voiceprints_entries(run, folder)
-    cached = json.loads(entry.read_text(encoding="utf-8"))
-    record = cached["steps"]["embed"]
-    assert p["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": CACHED, "speaker_2": CACHED},
-                                "reused": False}
-    assert p["steps"]["embed"] == record and p["seconds"]["voiceprints"] == record["seconds"]
+    # No voice library: none made, none fetched, nothing said
+    assert p["voiceprints"] is None and "voiceprints" not in p["seconds"] and run.embedded == []
+    assert voiceprint.MODEL not in run.fetched and not [m for m in run.messages if m.startswith("voiceprints of")]
+    (run.tmp / "data/settings.toml").write_text("[voices]\nname_min_speech_ms = 2000\n", encoding="utf-8")
+    library.add("Zorblat", library.sample(unit(200), 30.0, 3, "elsewhere", RANGES), False, 0.6)
+    run.messages[:] = []
+    run()
+    p = project(folder)
+    assert p["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.MADE,
+                                                                       "speaker_2": pipeline.MADE}}
+    assert "embed" not in p["steps"] and p["reused"] == ["audio", "transcribe", "diarize"]
     assert list(p).index("voiceprints") == list(p).index("diarization") + 1
     # After the speakers' line
-    at = next(n for n, m in enumerate(run.messages) if m.startswith("2 speakers in "))
-    assert run.messages[at + 1] == f"voiceprints of 2 speakers in {record['seconds']:.1f} s"
-    # The data folder holds the vectors; no file of the project folder holds any of their values
-    vectors = [v["vector"] for v in cached["labels"].values()]
-    assert all(len(v) == voiceprint.DIM for v in vectors) and entry.parent.parent == run.tmp / "data/vectors"
-    # Also as made, before rounding, and each piece's own row
-    turns = diarize.turns(json.loads((folder / "diarization.json").read_text())["engine_output"])["diarization"]
-    made = voiceprint.label_vectors(folder / "audio.wav", turns, Embedded(), 2000)
+    at = next(n for n, m in enumerate(run.messages) if m.startswith("reusing diarization.json: "))
+    assert run.messages[at + 1] == f"voiceprints of 2 speakers in {p['seconds']['voiceprints']:.1f} s"
+    # No file holds any of their values, as made or each piece's row: the project folder, the data folder, the library
+    turns = diarize.turns(diarization_json(folder)["engine_output"])["diarization"]
+    made = pipeline._made(folder / "audio.wav", turns, list(turns), Embedded(), 2000)
     rows = [stand_in_row(pcm) for pieces in run.embedded for pcm in pieces]
-    values = set().union(*map(strings, vectors + [v.vector for v in made.values()] + rows))
-    files = [path for path in folder.rglob("*") if path.is_file()]
+    exact = voiceprint.label_vectors(folder / "audio.wav", turns, Embedded(), 2000)
+    values = set().union(*map(strings, [v["vector"] for v in made.values()] + [v.vector for v in exact.values()]
+                              + rows))
+    files = [path for path in run.tmp.rglob("*") if path.is_file()]
     assert {"project.json", "diarization.json", "nemo-speech.log"} < {path.name for path in files}
-    assert len(values) > 2000
-    assert [path for path in files if values & numbers(path)] == [] and values & numbers(entry)
-    run.messages[:] = []
-    embedded, fetched = len(run.embedded), list(run.fetched)
+    assert len(values) > 2000 and [path for path in files if values & numbers(path)] == []
+    assert not (run.tmp / "data/vectors").exists()
+    # Each run makes them again, the same
+    calls = len(run.embedded)
+    run()
+    assert project(folder)["voiceprints"] == p["voiceprints"] and len(run.embedded) == 2 * calls
+    # A label registered (its voiceprint a sample): taken from the library, the other made
+    pcm, sha = p["steps"]["audio"]["output"]["pcm_sha256"], steps.canonical_sha256(turns)
+
+    def register(label: str, name: str) -> None:
+        source = {"kind": library.PROJECT_SPEAKER, "label": label, "turns_sha256": sha}
+        library.add(name, library.sample(made[label]["vector"], made[label]["seconds"], made[label]["pieces"], pcm,
+                                         source), False, 0.6)
+    register("speaker_1", "Quibbix")
+    run.messages[:], calls = [], len(run.embedded)
+    run()
+    assert len(run.embedded) == calls + 1 and run.messages[at + 1].startswith("voiceprints of 1 speaker in ")
+    assert run.messages[at + 1].endswith(" s; 1 from the voice library")
+    assert project(folder)["voiceprints"]["status"] == {"speaker_1": pipeline.FROM_LIBRARY, "speaker_2": pipeline.MADE}
+    # Both: none made, nor the model fetched or loaded
+    register("speaker_2", "Vexmorn")
+    monkeypatch.setattr(voiceprint, "Embedder", None)
+    run.messages[:], fetched = [], list(run.fetched)
     run()
     p = project(folder)
-    assert p["voiceprints"]["reused"] is True and p["reused"] == ["audio", "transcribe", "diarize", "embed"]
-    assert run.messages[3] == ("reusing the voiceprints: same turns, onnxruntime, model and rules (2 speakers); --redo "
-                               "makes them again")
-    assert (len(run.embedded), run.fetched, voiceprints_entries(run, folder)) == (embedded, fetched, [entry])
-    # Without the step, the entry stays for a later run
-    run(speakers=False)
-    p = project(folder)
-    assert p["voiceprints"] is None and "embed" not in p["steps"] and voiceprints_entries(run, folder) == [entry]
+    assert p["voiceprints"] is None and "voiceprints" not in p["seconds"] and run.fetched == fetched
+    assert [(s["name"], s["by"], s["score"]) for s in p["speakers"]] == [("Quibbix", "voice", 1.0),
+                                                                       ("Vexmorn", "voice", 1.0)]
+    assert run.messages[-2] == "named by voice: A Quibbix (1.00), B Vexmorn (1.00)"
 
 
-def test_a_new_key_leaves_one_entry_once_project_json_names_it_and_both_after_a_stop(run):
-    folder = run()
-    (first,) = voiceprints_entries(run, folder)
-    data = run.tmp / "data/settings.toml"
-    data.write_text("[voices]\nmin_speech_ms = 1000\n", encoding="utf-8")
-    # Stopped at the last write of project.json: the subtitles and the text are unchanged, so after the transcript
-    # nothing else writes it
-    with stopped_at("project.json", written=False, after="transcript.json"), pytest.raises(Stopped):
-        run()
-    entries = voiceprints_entries(run, folder)
-    assert len(entries) == 2 and first in entries
-    # project.json still names the first entry's key
-    assert steps.canonical_sha256({k: v for k, v in project(folder)["steps"]["embed"].items() if k in steps.KEY}
-                                  )[:16] == first.stem
-    run()
-    (second,) = voiceprints_entries(run, folder)
-    assert second != first and project(folder)["steps"]["embed"]["parameters"]["min_speech_ms"] == 1000
-
-
-def test_without_the_voices_extra_the_command_ends_normally_with_one_warning(run, monkeypatch, capsys):
+def test_without_the_voices_extra_a_run_ends_normally_with_one_warning_when_naming_needs_voiceprints(run, monkeypatch,
+                                                                                                   capsys):
     monkeypatch.setattr(voiceprint, "Embedder", REAL_EMBEDDER)
     for module, _ in voiceprint.PACKAGES:
         monkeypatch.setitem(sys.modules, module, None)
-    code = cli.main(["transcribe", str(run.source), "--whisper-server", str(run.server), "--nemo-speech", str(run.nemo),
-                     "--models-dir", str(run.tmp / "models")])
+    args = ["transcribe", str(run.source), "--whisper-server", str(run.server), "--nemo-speech", str(run.nemo),
+            "--models-dir", str(run.tmp / "models")]
+    folder = run.source.parent / "talk.mp3.transcript"
+    # No voice library: no voiceprint is needed, nor the extra
+    code = cli.main(args)
+    err = capsys.readouterr().err
+    assert code == 0 and "warning" not in err and project(folder)["voiceprints"] is None
+    library.add("Zorblat", library.sample(unit(200), 30.0, 3, "elsewhere", RANGES), False, 0.6)
+    code = cli.main(args)
     err = capsys.readouterr().err
     assert code == 0, err
-    folder = run.source.parent / "talk.mp3.transcript"
     p = project(folder)
     reason = f"{NO_EXTRA} (no numpy): {HINT}"
     assert [line for line in err.splitlines() if "warning" in line] == [f"warning: no voiceprints: {reason}"]
     assert p["voiceprints"] == {"error": reason} and p["warnings"] == [f"no voiceprints: {reason}"]
-    assert "embed" not in p["steps"] and p["diarization"]["labels"] == 2 and voiceprint.MODEL not in run.fetched
-    assert p["reused"] == [] and "voiceprints" not in p["seconds"]  # neither reused nor made
+    assert p["diarization"]["labels"] == 2 and voiceprint.MODEL not in run.fetched and "voiceprints" not in p["seconds"]
     for name in ("talk.srt", "talk.txt", "transcript.json"):
         assert (folder / name).is_file()
     assert not (run.tmp / "data/vectors").exists()

@@ -1,8 +1,8 @@
 """The voice library (PLAN.md 5.5), in paths.voices_dir(): one file per person, <id>.json, with the voiceprints of the
-samples of their voice; projects.json, the registry of the project folders whose voiceprints or names it may have to
-clean; removed.json, the ids of the people removed (written by `voices remove`), never shown or proposed again. Read
-without its lock, since every file is replaced whole; written under it. Pure Python: reading the library and naming
-with it need nothing of the voices extra. Voiceprints are biometric: the folder and its files are the user's alone."""
+samples of their voice; removed.json, the ids of the people removed (written by `voices remove`), never shown or
+proposed again. It is the only place voiceprints are kept. Read without its lock, since every file is replaced whole;
+written under it. Pure Python: reading the library and naming with it need nothing of the voices extra. Voiceprints are
+biometric: the folder and its files are the user's alone."""
 import contextlib
 import datetime
 import json
@@ -17,7 +17,9 @@ from pathlib import Path
 from local_transcribe import models, naming, paths, voiceprint
 
 FORMAT = 1
-REGISTRY, REMOVED, LOCK = "projects.json", "removed.json", "voices.lock"
+REMOVED, LOCK = "removed.json", "voices.lock"
+# Earlier builds, never released, wrote a registry of projects here: it is skipped, not reported as a file left out
+OLD_REGISTRY = "projects.json"
 MAX_NAME = 60  # characters
 CONSENT = "a voiceprint is biometric data: register someone's voice only with their agreement"
 PROJECT_SPEAKER, FILE_RANGES = "project-speaker", "file-ranges"  # the kinds of a sample's source
@@ -26,7 +28,12 @@ NOT_A_PERSONS = "is not named as a person's file is (32 hexadecimal digits, then
 
 
 class Refused(ValueError):
-    """What a library command cannot do, and why; nothing was written."""
+    """What a library command cannot do, and why; nothing was written. For samples added together (add_all()),
+    `reasons` holds why each one refused is, by its place among them."""
+
+    def __init__(self, message: str, reasons: dict[int, str] | None = None):
+        super().__init__(message)
+        self.reasons = reasons or {}
 
 
 def key(name: str) -> str:
@@ -127,6 +134,22 @@ class Library:
         """The people as naming takes them, each with its reference (None: never a candidate)."""
         return [naming.Person(p.id, p.name, p.reference()) for p in self.people]
 
+    def voiceprints(self, recording: str, turns_sha256: str, min_speech_ms: int) -> dict[str, dict]:
+        """{label: its sample} for a project's speakers whose voiceprint is a sample here and is the one this version
+        would make of them: of the recording whose PCM has the sha256 `recording`, of the label and the turns
+        (`turns_sha256`) its source names, made under this version's recipe and rules for the pieces, from
+        `min_speech_ms` of pieces or more."""
+        found = {}
+        for person in self.people:
+            for s in person.samples:
+                source = s.get("source")
+                if (usable(s) and s.get("rules") == voiceprint.RULES and s.get("recording") == recording
+                        and isinstance(source, dict) and source.get("kind") == PROJECT_SPEAKER
+                        and source.get("turns_sha256") == turns_sha256 and isinstance(source.get("label"), str)
+                        and type(s.get("seconds")) in (int, float) and round(s["seconds"] * 1000) >= min_speech_ms):
+                    found.setdefault(source["label"], s)
+        return found
+
 
 def _person(path: Path) -> Person | None:
     try:
@@ -163,7 +186,7 @@ def read(folder: Path | None = None) -> Library:
         return Library(folder, [], frozenset(), [])
     removed, left_out, reasons, misnamed, people = _removed(folder), [], {}, {}, []
     for path in sorted(folder.glob("*.json")):
-        if path.name in (REGISTRY, REMOVED):
+        if path.name in (OLD_REGISTRY, REMOVED):
             continue
         if not _PERSON.fullmatch(path.name):
             reasons[path.name] = NOT_A_PERSONS
@@ -223,10 +246,12 @@ def today() -> str:
 
 
 def sample(vector: list[float], seconds: float, pieces: int, recording: str, source: dict) -> dict:
-    """A sample as a person's file holds it: `vector` made under this version's recipe, from `pieces` pieces lasting
-    `seconds` in all, of the audio whose PCM has the sha256 `recording`; `source`, where it comes from."""
-    return {"id": secrets.token_hex(8), "model": voiceprint.RECIPE, "vector": [round(x, 7) for x in vector],
-            "seconds": seconds, "pieces": pieces, "added": today(), "recording": recording, "source": source}
+    """A sample as a person's file holds it: `vector` made under this version's recipe and rules for the pieces, from
+    `pieces` pieces lasting `seconds` in all, of the audio whose PCM has the sha256 `recording`; `source`, where it
+    comes from."""
+    return {"id": secrets.token_hex(8), "model": voiceprint.RECIPE, "rules": voiceprint.RULES,
+            "vector": [round(x, 7) for x in vector], "seconds": seconds, "pieces": pieces, "added": today(),
+            "recording": recording, "source": source}
 
 
 def _same_source(a: dict, b: dict) -> bool:
@@ -261,35 +286,69 @@ class Added:
 
 def add(name: str, new: dict, same_person: bool, min_score: float, folder: Path | None = None,
         on_wait=None) -> Added:
-    """Adds the sample `new` to the person named `name`, made when there is none. Refused, with nothing written, when
-    `name` is not a name a person may have, when a person already has that sample, when `name` is a person whose
-    reference the sample scores under `min_score` against (E3), unless `same_person`, or when `name` would be a new
-    person while a file they may be in is left out (Library.may_hold())."""
+    """Adds the sample `new` to the person named `name`, made when there is none: add_all() of that one sample."""
+    return add_all([(name, new)], same_person, min_score, folder, on_wait)[0]
+
+
+def add_all(samples: list[tuple[str, dict]], same_person: bool, min_score: float, folder: Path | None = None,
+            on_wait=None, write: bool = True) -> list[Added]:
+    """Adds each sample `new` of `samples`, (name, new) pairs, to the person named `name`, made when there is none, in
+    order and as one change: each is checked against the library as the samples before it leave it, and when one is
+    refused nothing is written, and Refused gives every reason. Refused when `name` is not a name a person may have,
+    when a person already has that sample, when `name` is a person whose reference the sample scores under
+    `min_score` against (E3), unless `same_person`, or when `name` would be a new person while a file they may be in
+    is left out (Library.may_hold()). With `write` False, only the checks are made, without the lock."""
+    reasons, names = {}, []
     # Before the lock, which makes the library's folder: a name refused creates no library
-    checked = checked_name(name)
-    with locked(folder, on_wait) as folder:
+    for k, (name, _) in enumerate(samples):
+        try:
+            names.append(checked_name(name))
+        except Refused as e:
+            reasons[k] = str(e)
+    if reasons:
+        raise _refused(reasons)
+    folder = paths.voices_dir() if folder is None else folder
+    with locked(folder, on_wait) if write else contextlib.nullcontext():
         library = read(folder)
-        other = holder(library, new)
-        if other is not None:
-            raise Refused(f"this voice is already a sample of {other.name}")
-        person, score = library.find(name), None
-        created = person is None
-        if created:
-            left_out = library.may_hold(checked)
-            if left_out:
-                what = "a file that may be a person's" if len(left_out) == 1 else "files that may be people's"
-                raise Refused(f"{checked} would be new in the voice library, which leaves out {what}: "
-                              f"{to_correct(library, left_out)}")
-            person = Person(secrets.token_hex(16), checked, today())
-        elif (ref := person.reference()) is not None and usable(new):
-            score = naming.cosine(new["vector"], ref)
-            if score < min_score and not same_person:
-                raise Refused(f"this voice scores {_under(score, min_score)} against {person.name}'s, under voices."
-                              f"same_person_min_score = {min_score}: it may be another person's. If it is "
-                              f"{person.name}'s, add --same-person; if it is someone else's, give another name")
-        added = Person(person.id, person.name, person.created, [*person.samples, new])
-        _write_person(folder, added)
-    return Added(added, created, score)
+        changed, added = {}, []  # changed: by id, each person as the samples so far leave them
+        for k, ((_, new), name) in enumerate(zip(samples, names)):
+            other = next((p for p in [*changed.values(), *library.people] if any(_same_source(s, new)
+                                                                                 for s in p.samples)), None)
+            if other is not None:
+                reasons[k] = f"this voice is already a sample of {other.name}"
+                continue
+            found = library.find(name)
+            person = changed.get(found.id, found) if found is not None else next(
+                (p for p in changed.values() if key(p.name) == key(name)), None)
+            score, created = None, person is None
+            if created:
+                left_out = library.may_hold(name)
+                if left_out:
+                    what = "a file that may be a person's" if len(left_out) == 1 else "files that may be people's"
+                    reasons[k] = (f"{name} would be new in the voice library, which leaves out {what}: "
+                                  f"{to_correct(library, left_out)}")
+                    continue
+                person = Person(secrets.token_hex(16), name, today())
+            elif (ref := person.reference()) is not None and usable(new):
+                score = naming.cosine(new["vector"], ref)
+                if score < min_score and not same_person:
+                    reasons[k] = (f"this voice scores {_under(score, min_score)} against {person.name}'s, under voices."
+                                  f"same_person_min_score = {min_score}: it may be another person's. If it is "
+                                  f"{person.name}'s, add --same-person; if it is someone else's, give another name")
+                    continue
+            person = Person(person.id, person.name, person.created, [*person.samples, new])
+            changed[person.id] = person
+            added.append(Added(person, created, score))
+        if reasons:
+            raise _refused(reasons)
+        if write:
+            for person in changed.values():
+                _write_person(folder, person)
+    return added
+
+
+def _refused(reasons: dict[int, str]) -> Refused:
+    return Refused("; ".join(reasons[k] for k in sorted(reasons)), reasons)
 
 
 def rename(old: str, new: str, folder: Path | None = None, on_wait=None) -> tuple[Person, Person]:
@@ -311,45 +370,6 @@ def rename(old: str, new: str, folder: Path | None = None, on_wait=None) -> tupl
         if renamed != person:
             _write_person(folder, renamed)
     return person, renamed
-
-
-def registry(folder: Path | None = None) -> dict:
-    """projects.json's `projects`, {project id: {"folder", "people"}}; {} when there is none. Raises ValueError for one
-    that cannot be read, or is of another format (a newer version's), which register() then leaves as it is."""
-    folder = paths.voices_dir() if folder is None else folder
-    path = folder / REGISTRY
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as e:
-        raise ValueError(f"{path} cannot be read: {e}") from e
-    if not isinstance(data, dict):
-        raise ValueError(f"{path} is not the voice library's registry")
-    if type(data.get("format")) is int and data["format"] > FORMAT:
-        raise ValueError(f"{path} was written by a newer version of local-transcribe")
-    if data.get("format") != FORMAT or not isinstance(data.get("projects"), dict):
-        raise ValueError(f"{path} is not the voice library's registry")
-    return data["projects"]
-
-
-def register(project_id: str, project_folder: Path, people, keep: bool, folder: Path | None = None,
-             on_wait=None) -> bool:
-    """Records the project `project_id` in the registry, with its folder and the ids of the `people` it names or its
-    edits.json holds, when the library's folder is there; written only when that changes. A project that names nobody
-    is recorded only with `keep` (its voiceprints were written or reused), or when it was already. Whether it was
-    written."""
-    folder = paths.voices_dir() if folder is None else folder
-    if not folder.is_dir():
-        return False
-    entry = {"folder": str(project_folder), "people": sorted(set(people))}
-    with locked(folder, on_wait):
-        projects = registry(folder)
-        if projects.get(project_id) == entry or not (keep or entry["people"] or project_id in projects):
-            return False
-        _write(folder / REGISTRY, json.dumps({"format": FORMAT, "projects": {**projects, project_id: entry}},
-                                             ensure_ascii=False, indent=1))
-    return True
 
 
 def _clock(ms: int) -> str:

@@ -110,7 +110,7 @@ paragraph_max_ms = 60000
 # speaker with 3.1 s, who gets one at 2000, scored 0.258 against their own voice as another engine
 # (pyannote) measured it, where speakers with 10 s or more scored from 0.941 to 0.996. Raising it
 # leaves more speakers without a voiceprint; lowering it gives one to speakers with less speech,
-# less reliable. A change makes the voiceprints again on the next run. From 1000 to 60000.
+# less reliable. A change applies from the next run. From 1000 to 60000.
 min_speech_ms = 2000
 
 # A speaker is named by voice, as a person of the voice library, when their voiceprint scores this

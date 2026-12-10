@@ -1,5 +1,5 @@
 """Naming by voice (naming.decide): each outcome at its edges, the lead, the speech floor, one label per person, twins,
-the user's decisions and refusals, tombstones, the people never compared, and an id the library does not know. The
+the user's decisions and refusals, the people never compared, and an id the library does not know. The
 vectors are built so that each cosine is the one written: a label's component on a person's axis."""
 import math
 from dataclasses import replace
@@ -218,13 +218,12 @@ def test_a_person_the_user_named_is_assigned_and_a_label_that_passes_for_them_is
     assert named(decide([a, b, c], decisions=both)["speaker_C"]) == ("Zorblat", X.id, "voice")
 
 
-def test_a_refused_person_and_a_tombstoned_one_are_never_proposed_for_that_label():
+def test_a_refused_person_is_never_proposed_for_that_label():
     a = label("A", {1: 0.78, 2: 0.6})
-    for decision in (Decision(refused=(X.id,)), Decision(removed=(X.id,))):
-        out = decide([a], decisions={"speaker_A": decision})["speaker_A"]
-        assert named(out) == ("Quibbix", Y.id, "voice") and out.score == pytest.approx(0.6)
+    out = decide([a], decisions={"speaker_A": Decision(refused=(X.id,))})["speaker_A"]
+    assert named(out) == ("Quibbix", Y.id, "voice") and out.score == pytest.approx(0.6)
     # Refusing both: no candidate left over the ask floor
-    out = decide([a], decisions={"speaker_A": Decision(refused=(X.id,), removed=(Y.id,))})["speaker_A"]
+    out = decide([a], decisions={"speaker_A": Decision(refused=(X.id, Y.id))})["speaker_A"]
     assert (out.by, out.ask) == (None, None)
     # A refusal on another label changes nothing here
     assert decide([a], decisions={"speaker_B": Decision(refused=(X.id,))})["speaker_A"].person == X.id

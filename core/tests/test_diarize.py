@@ -14,12 +14,12 @@ import pytest
 import requests
 
 import fake_nemo_speech
-from local_transcribe import cli, diarize, media, models, nemo, pipeline, srt, steps, supervisor, voiceprint, vulkan
+from local_transcribe import cli, diarize, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
 from local_transcribe.speakers import attach
 from local_transcribe.transcript import Word, sentences
 from test_pipeline import (A, B, GPUS, M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Stopped,
                            changed_manifest, diarization_json, gpus, project, replace_with_a_tone, run,  # noqa: F401
-                           stopped_at, voiceprints_entries)  # run: the fixture
+                           stopped_at)  # run: the fixture
 from test_supervisor import gone
 
 
@@ -297,7 +297,7 @@ def test_words_follow_the_turns_a_reused_diarization_json_is_given_again(run):
     run.messages[:] = []
     run()
     p = project(folder)
-    assert p["reused"] == ["audio", "transcribe", "diarize", "embed"] and p["diarization"]["reused"] is True
+    assert p["reused"] == ["audio", "transcribe", "diarize"] and p["diarization"]["reused"] is True
     assert run.messages[2].startswith("reusing diarization.json: ")
     assert diarization_json(folder) == made and transcript_json(folder) == first
 
@@ -373,14 +373,12 @@ def test_speakers_are_found_after_the_transcription_and_before_the_transcript(ru
     written = []
     real = pipeline.write_text
     monkeypatch.setattr(pipeline, "write_text", lambda path, text: (written.append(path.name), real(path, text))[1])
-    (entry,) = voiceprints_entries(run, run())
-    # diarization.json again once the voiceprints, in their cache entry, give its labels' status
-    assert [name for name in written if name != "project.json"] == ["whisper.json", "diarization.json", entry.name,
-                                                                     "diarization.json", "transcript.json", "talk.srt",
-                                                                     "talk.txt"]
+    run()
+    assert [name for name in written if name != "project.json"] == ["whisper.json", "diarization.json",
+                                                                     "transcript.json", "talk.srt", "talk.txt"]
     assert written[-1] == "project.json"
-    # Fetched lazily, once the transcription is done
-    assert run.fetched == ["silero-v6.2.0", "large-v3", nemo.MODEL, voiceprint.MODEL]
+    # Fetched lazily, once the transcription is done; without a voice library, no voiceprint is made
+    assert run.fetched == ["silero-v6.2.0", "large-v3", nemo.MODEL]
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a file name that is not UTF-8")
@@ -438,7 +436,7 @@ def test_a_second_run_neither_lists_nor_runs_nemo_speech_and_redo_does(run):
     run()
     assert run.nemo_runs() == ran and run.fetched == fetched and diarization_json(folder) == made
     p = project(folder)
-    assert p["reused"] == ["audio", "transcribe", "diarize", "embed"] and p["diarization"]["reused"] is True
+    assert p["reused"] == ["audio", "transcribe", "diarize"] and p["diarization"]["reused"] is True
     assert "diarization" not in p["seconds"] and p["steps"]["diarize"] == made["steps"]["diarize"]
     run(redo=True)
     assert [r["run"] for r in run.nemo_runs()[len(ran):]] == ["version", "doctor", "diarize"]
