@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import diarize, nemo, paths, pipeline, proc, settings, supervisor, vulkan, whisper
+from local_transcribe import diarize, nemo, paths, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings")
@@ -67,8 +67,8 @@ def parser() -> argparse.ArgumentParser:
                                                        "the GPU model, then replaced by the CPU model's); needed after "
                                                        "replacing the video with another file of the same name, size "
                                                        "and modification time")
-    d = sub.add_parser("devices", help="the GPUs whisper-server can use, in the order --device gpu:N counts them, and "
-                                       "where speakers are found for each")
+    d = sub.add_parser("devices", help="the GPUs whisper-server can use, in the order --device gpu:N counts them, "
+                                       "where speakers are found for each, and whether voiceprints can be made")
     d.add_argument("--whisper-server", help="path of the whisper-server binary")
     d.add_argument("--nemo-speech", help="path of the nemo-speech binary")
     s = sub.add_parser("settings", help="write a settings file to edit, for every video or for one, unless there is "
@@ -173,6 +173,15 @@ def speaker_devices(binary: Path | None, whisper_gpus: list[vulkan.Device], cons
         print("no discrete GPU for nemo-speech: by default speakers are found on the CPU")
 
 
+def voiceprints_line() -> str:
+    """Whether voiceprints can be made, on the CPU, and with which onnxruntime; or why not."""
+    try:
+        versions = voiceprint.Embedder.versions()
+    except voiceprint.VoicesUnavailable as e:
+        return f"voiceprints: {e}"
+    return f"voiceprints: on the CPU, with onnxruntime {versions['onnxruntime']}"
+
+
 def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
     """`settings`: writes the template of the data folder's settings.toml, or with `source` that of its project folder
     (project_folder(), which may refuse it), unless the file is there; then prints the settings in effect for every
@@ -219,6 +228,7 @@ def run(args, console: Console) -> int:
         if not any(not attempts[0].device.integrated for attempts in gpus):
             print("no discrete GPU: by default transcription runs on the CPU")
         speaker_devices(nemo_bin, [attempts[0].device for attempts in gpus], console)
+        print(voiceprints_line())
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
                               args.language, args.device, report=console.report, progress=console.progress,

@@ -1,11 +1,12 @@
 """Step records (PLAN.md 5.5): what a step's output was made from, stored with the output under "steps". A step is
 done again unless the record it would write has the key of the stored one. The rest of a record tells what happened
 (the device, the language found) and is never compared."""
+import hashlib
 import json
 import re
 from pathlib import Path
 
-from local_transcribe import media, models, whisper
+from local_transcribe import media, models, voiceprint, whisper
 
 KEY = ("input", "engine", "model", "parameters")
 
@@ -80,3 +81,19 @@ def diarize(pcm_sha256: str, engine: dict, model: str, preset: str) -> dict:
             "engine": engine,
             "model": {"name": model, "sha256": models.manifest()[model]["sha256"]},
             "parameters": {"preset": preset}}
+
+
+def canonical_sha256(data) -> str:
+    """The sha256 of `data` as JSON with sorted keys and no spaces: the same data gives the same hash."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def embed(pcm_sha256: str, turns: dict, engine: dict, min_speech_ms: int) -> dict:
+    """The voiceprints' key: the audio, and the overlapping `turns` diarize.turns() rebuilds from nemo-speech's output,
+    by the sha256 of their canonical JSON; `engine`, voiceprint.Embedder.versions(); the model and how its input is
+    made (voiceprint.RECIPE); the rules that choose the pieces and the least speech a voiceprint needs."""
+    return {"input": {"pcm_sha256": pcm_sha256, "turns_sha256": canonical_sha256(turns)},
+            "engine": engine,
+            "model": {"name": voiceprint.MODEL, "sha256": models.manifest()[voiceprint.MODEL]["sha256"],
+                      "recipe": voiceprint.RECIPE},
+            "parameters": {"rules": voiceprint.RULES, "min_speech_ms": min_speech_ms}}

@@ -1,10 +1,11 @@
-"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text (PLAN.md
-5.5, milestones 1 and 2)."""
+"""A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text; and the
+speakers' voiceprints, in the data folder (PLAN.md 5.5, milestones 1 and 2)."""
 import contextlib
 import errno
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import secrets
@@ -17,7 +18,7 @@ from pathlib import Path
 import requests
 
 from local_transcribe import (__version__, diarize, media, models, nemo, paths, proc, settings, speakers, srt, steps,
-                              supervisor, text, transcript, vulkan, whisper)
+                              supervisor, text, transcript, voiceprint, vulkan, whisper)
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -408,6 +409,135 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
     return diarize.summary(record, reused=not made), record, made, keep, data
 
 
+EMBEDDING_KEYS = ("embedding_model", "embedding_status")  # what the embed step adds to diarization.json
+
+
+class _OnFirstUse:
+    """voiceprint.Embedder, made when a label first needs it, with the model `fetch` gives: no model is fetched or
+    loaded when no label has speech enough for a voiceprint. `fetching_s` is the time the fetch took."""
+
+    def __init__(self, fetch):
+        self.fetch, self.embedder, self.fetching_s = fetch, None, 0.0
+
+    def embed(self, pieces: list[bytes]) -> list:
+        if self.embedder is None:
+            t = time.monotonic()
+            # Offline, a full disk, a damaged download (requests' errors are OSErrors): the run still ends normally
+            try:
+                model = self.fetch(voiceprint.MODEL)
+            except (RuntimeError, OSError) as e:
+                raise voiceprint.VoicesUnavailable(f"cannot fetch {voiceprint.MODEL}: {e}") from e
+            self.fetching_s = time.monotonic() - t
+            self.embedder = voiceprint.Embedder(model)
+        return self.embedder.embed(pieces)
+
+
+def _a_vector(vector) -> bool:
+    return (isinstance(vector, list) and len(vector) == voiceprint.DIM
+            and all(type(x) in (int, float) and math.isfinite(x) for x in vector))
+
+
+def _cached_voiceprints(path: Path, expected: dict, labels) -> tuple[dict, dict] | None:
+    """(the cache entry's record, its {label: entry}) when the file `path` has the key `expected` and an entry for
+    each of `labels`: a voiceprint of DIM finite numbers, or none for a label with little speech."""
+    data = _read_json(path)
+    record, entries = steps.stored(data, "embed"), data.get("labels")
+    if not steps.same(record, expected) or not isinstance(entries, dict):
+        return None
+    for label in labels:
+        entry = entries.get(label)
+        if not isinstance(entry, dict):
+            return None
+        status, vector = entry.get("status"), entry.get("vector")
+        if not (status == voiceprint.LITTLE_SPEECH and vector is None
+                or status == voiceprint.CACHED and _a_vector(vector)):
+            return None
+    return record, entries
+
+
+def _write_voiceprints(path: Path, record: dict, made: dict[str, voiceprint.Voiceprint]) -> None:
+    """Writes the cache entry `path`, data_dir()/vectors/<project id>/<key>.json. On POSIX, whatever the umask, the
+    vectors folder and the project's are the user's alone (0700), and the entry too (0600): voiceprints are
+    biometric."""
+    vectors = path.parent.parent
+    vectors.parent.mkdir(parents=True, exist_ok=True)
+    for folder in (vectors, path.parent):
+        folder.mkdir(mode=0o700, exist_ok=True)  # the mode is masked by the umask, and left alone for a folder there
+        if os.name == "posix" and folder.stat().st_mode & 0o077:
+            with contextlib.suppress(OSError):  # a file system without modes
+                folder.chmod(0o700)
+    write_text(path, json.dumps({"steps": {"embed": record}, "labels": {
+        label: {"vector": None if v.vector is None else [round(x, 7) for x in v.vector], "status": v.status,
+                "pieces": v.pieces_ms, "seconds": v.seconds} for label, v in made.items()}}))
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
+
+
+def _embed(folder: Path, project_id: str, pcm_sha256: str, turns: dict, min_speech_ms: int, redo: bool, fetch,
+           report) -> tuple[dict, dict[str, str], bool, Path]:
+    """The voiceprints of the overlapping `turns`, from their cache entry or made: (the step's record, each label's
+    status, whether they were made, the cache entry). Raises VoicesUnavailable for what ends the step with a
+    warning."""
+    key = steps.embed(pcm_sha256, turns, voiceprint.Embedder.versions(), min_speech_ms)
+    path = paths.data_dir() / "vectors" / project_id / f"{steps.canonical_sha256(key)[:16]}.json"
+    found = None if redo else _cached_voiceprints(path, key, turns)
+    if found is not None:
+        record, entries = found
+        report(f"reusing the voiceprints: same turns, onnxruntime, model and rules ({diarize.speakers(len(turns))}); "
+               "--redo makes them again")
+        return record, {label: entries[label]["status"] for label in turns}, False, path
+    t, embedder = time.monotonic(), _OnFirstUse(fetch)
+    made = voiceprint.label_vectors(folder / diarize.WAV, turns, embedder, min_speech_ms)
+    took = time.monotonic() - t - embedder.fetching_s
+    record = {**key, "seconds": round(took, 1)}
+    try:
+        _write_voiceprints(path, record, made)
+    except OSError as e:
+        # No path, not even in the error's text: the reason goes to project.json, which never says where the
+        # voiceprints are
+        raise voiceprint.VoicesUnavailable("cannot write the voiceprints' cache in the app's data folder: "
+                                           f"{e.strerror or type(e).__name__}") from e
+    little = sum(1 for v in made.values() if v.vector is None)
+    report(f"voiceprints of {diarize.speakers(len(made))} in {took:.1f} s"
+           + (f" ({little} with too little speech of {'its' if little == 1 else 'their'} own)" if little else ""))
+    return record, {label: v.status for label, v in made.items()}, True, path
+
+
+def _voiceprints(folder: Path, project_id: str, pcm_sha256: str, content: dict, min_speech_ms: int, redo: bool, fetch,
+                 report, warn) -> tuple[dict, dict | None, bool, Path | None]:
+    """The embed step, on the CPU, once the speakers step gave diarization.json's `content`: (project.json's
+    `voiceprints` block, the step's record or None when it failed, whether this run made the voiceprints, the cache
+    entry that holds them or None). Voiceprints are biometric: they go to the data folder, under
+    vectors/<project id>/, one file per key, never to the project folder, where diarization.json only gets each label's
+    status. A missing voices extra, a model that cannot be had or read, or a cache that cannot be written leave the
+    run without voiceprints and with a warning."""
+    turns = diarize.turns(content["engine_output"])["diarization"]  # not the stored turns, which a hand may change
+    try:
+        record, status, made, entry = _embed(folder, project_id, pcm_sha256, turns, min_speech_ms, redo, fetch, report)
+    except voiceprint.VoicesUnavailable as e:
+        warn(f"no voiceprints: {e}")
+        block, record, made, entry, added = {"error": str(e)}, None, False, None, {}
+    else:
+        block = {"model": voiceprint.RECIPE, "status": status, "reused": not made}
+        added = {"embedding_model": voiceprint.RECIPE, "embedding_status": status}
+    # speaker_embeddings stays null for each label: the vectors are in the cache entry alone
+    data = {**{k: v for k, v in content.items() if k not in EMBEDDING_KEYS}, **added}
+    if data != content:
+        write_json(folder / "diarization.json", data)
+    return block, record, made, entry
+
+
+def _keep_one_voiceprints_entry(entry: Path) -> None:
+    """Removes the project's other cache entries, once project.json names `entry`. One that cannot be removed (held
+    open on Windows) is left for a later run."""
+    with contextlib.suppress(OSError):
+        for path in entry.parent.iterdir():
+            if path != entry:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+
+
 def _recorded(exports, path: Path):
     """`path`'s entry in project.json's `exports`. A source typed in another case on a disk that ignores case names
     the subtitles in that case too: the entry of the same file then counts."""
@@ -596,8 +726,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
     transcription. Everything that can be refused is checked before anything is written. The audio, the transcription
     and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
-    the speakers cannot be found, the run ends normally without them, with a warning. The subtitles and the text
-    (<stem>.txt) name the speakers when two or more have words. The settings.toml of the data folder, then that of the
+    the speakers cannot be found, the run ends normally without them, with a warning; so does a run that cannot make
+    their voiceprints, which go to the data folder (_voiceprints()). The subtitles and the text (<stem>.txt) name the
+    speakers when two or more have words. The settings.toml of the data folder, then that of the
     project folder, change the settings that shape them (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
@@ -714,6 +845,15 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             seconds["diarization"] = diarize_record["seconds"]
         elif diarize_record is not None:
             reused.append("diarize")
+    # After both engines have stopped: the voiceprints are made on the CPU
+    voiceprints, embed_record, embedded, entry = None, None, False, None
+    if content is not None:
+        voiceprints, embed_record, embedded, entry = _voiceprints(
+            folder, project["id"], pcm, content, values.voices.min_speech_ms, redo, fetch, report, warn)
+        if embedded:
+            seconds["voiceprints"] = embed_record["seconds"]
+        elif embed_record is not None:
+            reused.append("embed")
     words = transcript.whisper_words(result)
     said = _said(words, content, values)
     if said.attachment is not None:
@@ -735,6 +875,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "model": record["model"]["name"],
         "engine": record["device"],
         "diarization": diarization,
+        "voiceprints": voiceprints,
         "speakers": _project_speakers(said),
         "attach": said.attachment.counts if said.attachment is not None else None,
         "settings": asdict(values),  # here only: until this write, project.json describes the folder's earlier result
@@ -743,11 +884,14 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},
         "exports": exported.entries,
         # A diarization.json that failed this run's key, of other audio say, is never described as this run's
-        "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {})},
+        "steps": {"audio": audio, "transcribe": record, **({"diarize": diarize_record} if diarize_record else {}),
+                  **({"embed": embed_record} if embed_record else {})},
     })
-    # Only now: until project.json names the new results, it names these logs
+    # Only now: until project.json names the new results, it names these logs and that cache entry
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         _remove_log(log)
+    if entry is not None:
+        _keep_one_voiceprints_entry(entry)
     # The files that hold this run's output: the subtitles may have gone to their copy with the speakers
     files = "; ".join(f"{what}: {held}" if held else f"{what}: none written ({path} kept)"
                       for what, held, path in (("subtitles", exported.subtitles, subtitles),

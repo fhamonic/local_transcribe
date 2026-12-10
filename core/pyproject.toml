@@ -11,6 +11,8 @@ dependencies = ["requests>=2.31", "tomli>=1.1; python_version < \"3.11\""]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+# Voiceprints (voiceprint.py). Of the packages onnxruntime declares, it needs only numpy: it may be installed --no-deps
+voices = ["numpy>=2,<3", "onnxruntime>=1.23,<1.24", "kaldi-native-fbank>=1.23"]
 
 [project.scripts]
 local-transcribe = "local_transcribe.cli:main"
@@ -24,5 +26,5 @@ local_transcribe = ["models.json", "settings.toml", "licences/*.txt"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "engine: runs a real engine: whisper-server (set LT_WHISPER_SERVER and LT_MODELS_DIR) or nemo-speech (set LT_NEMO_SPEECH and LT_MODELS_DIR); LT_REQUIRE_ENGINE=1, or a list such as whisper,nemo, turns a skip into a failure",
+    "engine: runs a real engine: whisper-server (set LT_WHISPER_SERVER and LT_MODELS_DIR), nemo-speech (set LT_NEMO_SPEECH and LT_MODELS_DIR) or WeSpeaker (install the voices extra; LT_MODELS_DIR holds its model); LT_REQUIRE_ENGINE=1, or a list such as whisper,nemo,voices, turns a skip into a failure",
 ]

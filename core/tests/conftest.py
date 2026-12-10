@@ -3,12 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import media
+from local_transcribe import media, voiceprint
 
 ENGINE_MODEL = "ggml-large-v3-turbo-q8_0.bin"  # the smallest model the app uses: keeps the engine tests short
 VAD_MODEL = "ggml-silero-v6.2.0.bin"
 NEMO_MODEL = "Nemotron-3-Diarization.q8_0.gguf"
-ENGINES = ("whisper", "nemo")  # the names LT_REQUIRE_ENGINE takes
+WESPEAKER_MODEL = "voxceleb_resnet34_LM.onnx"
+ENGINES = ("whisper", "nemo", "voices")  # the names LT_REQUIRE_ENGINE takes
+NO_EXTRA = "the voices extra is not installed"
 
 
 def _required_names() -> set[str]:
@@ -30,8 +32,8 @@ def pytest_configure(config):
 
 def required(engine: str) -> bool:
     """Whether LT_REQUIRE_ENGINE asks for `engine`: "1" for every engine, or a comma list such as "whisper,nemo" for
-    those it names. A test of an engine asked for fails where it would skip: CI that means to run it must not pass by
-    skipping it."""
+    those it names ("voices": WeSpeaker on the voices extra). A test of an engine asked for fails where it would skip:
+    CI that means to run it must not pass by skipping it."""
     return engine in _required_names()
 
 
@@ -70,6 +72,37 @@ def nemo_engine():
     if problems:
         skip_or_fail("engine test needs " + " and ".join(problems), "nemo")
     return Path(binary), Path(folder)
+
+
+def voices_extra_or_skip() -> None:
+    """Skips the test without the voices extra (numpy, onnxruntime and kaldi-native-fbank, importable and loading),
+    unless LT_REQUIRE_ENGINE asks for voices. Asks the packages themselves: a test may stand in for the Embedder."""
+    try:
+        voiceprint._packages()
+    except voiceprint.VoicesUnavailable:
+        skip_or_fail(NO_EXTRA, "voices")
+
+
+def voices_missing() -> str | None:
+    """Why WeSpeaker cannot run here: the voices extra, or its model in LT_MODELS_DIR, missing; None when it can."""
+    try:
+        voiceprint._packages()
+    except voiceprint.VoicesUnavailable:
+        return NO_EXTRA
+    folder = os.environ.get("LT_MODELS_DIR")
+    if not folder or not (Path(folder) / WESPEAKER_MODEL).is_file():
+        return f"engine test needs LT_MODELS_DIR (a folder holding {WESPEAKER_MODEL})"
+    return None
+
+
+@pytest.fixture
+def voices() -> Path:
+    """WeSpeaker's model in LT_MODELS_DIR, with the voices extra. Without them the test is skipped, unless
+    LT_REQUIRE_ENGINE asks for voices."""
+    missing = voices_missing()
+    if missing is not None:
+        skip_or_fail(missing, "voices")
+    return Path(os.environ["LT_MODELS_DIR"]) / WESPEAKER_MODEL
 
 
 def ffmpeg_or_skip() -> str:

@@ -1,6 +1,6 @@
-"""The choices that shape the subtitles, the text and the speakers' names: their defaults, in the settings.toml that
-comes with the package and explains each of them, and the users' settings.toml files that change them, the data
-folder's for every video and a project folder's for its video."""
+"""The choices that shape the subtitles, the text, the speakers' names and their voiceprints: their defaults, in the
+settings.toml that comes with the package and explains each of them, and the users' settings.toml files that change
+them, the data folder's for every video and a project folder's for its video."""
 import json
 import re
 import unicodedata
@@ -51,10 +51,16 @@ class Text:
 
 
 @dataclass(frozen=True)
+class Voices:
+    min_speech_ms: int = _within(1000, 60000)
+
+
+@dataclass(frozen=True)
 class Settings:
     speakers: Speakers
     subtitles: Subtitles
     text: Text
+    voices: Voices
 
 
 SECTIONS = {f.name: {g.name: g for g in fields(f.type)} for f in fields(Settings)}  # {section: {key: its field}}

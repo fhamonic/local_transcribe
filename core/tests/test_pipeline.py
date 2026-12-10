@@ -17,7 +17,7 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import media, models, pipeline, proc, settings, supervisor, vulkan, whisper
+from local_transcribe import media, models, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -44,9 +44,42 @@ SPEAKERS_TEXT = ("[00:00:00] Speaker A\nAnd so, my\n\n[00:00:02] Speaker B\nfell
                  "[00:00:08] Speaker A\ndo for\n\n[00:00:10] Speaker B\nyou.\n")
 
 
+# One version each: what is told or keyed by one package's version cannot be another's
+STAND_IN_VERSIONS = {"onnxruntime": "1-stand-in", "kaldi-native-fbank": "2-stand-in", "numpy": "3-stand-in"}
+
+
+def stand_in_row(pcm: bytes) -> list[float]:
+    """The stand-in's embedding of a piece of samples: DIM numbers from -1 to 1 drawn from its bytes."""
+    raw = hashlib.shake_256(pcm).digest(2 * voiceprint.DIM)
+    return [int.from_bytes(raw[i:i + 2], "little") / 32768 - 1 for i in range(0, len(raw), 2)]
+
+
+class StandInEmbedder:
+    """voiceprint.Embedder without the voices extra or a model: each piece's row is drawn from its samples. `calls`,
+    set by stand_in_embedder(), gets the pieces of each embed()."""
+    calls: list
+
+    @staticmethod
+    def versions() -> dict:
+        return dict(STAND_IN_VERSIONS)
+
+    def __init__(self, model: Path):
+        self.model = model
+
+    def embed(self, pieces: list[bytes]) -> list[list[float]]:
+        self.calls.append(pieces)
+        return [stand_in_row(pcm) for pcm in pieces]
+
+
+def stand_in_embedder(calls: list) -> type:
+    """StandInEmbedder, its calls going to `calls`."""
+    return type("Embedder", (StandInEmbedder,), {"calls": calls})
+
+
 class Run:
     """transcribe_video with the fake server and the fake nemo-speech, both seeing two discrete GPUs and an integrated
-    one, and models.ensure recording what it is asked for instead of downloading."""
+    one, models.ensure recording what it is asked for instead of downloading, and voiceprints made by
+    StandInEmbedder."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
         self.tmp, self.monkeypatch = tmp_path, monkeypatch
@@ -65,7 +98,8 @@ class Run:
         monkeypatch.setattr(whisper, "STALL_S", 0.5)
         monkeypatch.setattr(whisper, "_POLL_S", 0.05)
         monkeypatch.setattr(models, "ensure", self.ensure)
-        self.fetched, self.messages, self.progress, self.extracted = [], [], [], []
+        self.fetched, self.messages, self.progress, self.extracted, self.embedded = [], [], [], [], []
+        monkeypatch.setattr(voiceprint, "Embedder", stand_in_embedder(self.embedded))
         extract_wav = media.extract_wav
         monkeypatch.setattr(media, "extract_wav", lambda source, target, on_line=None: (
             self.extracted.append(source), extract_wav(source, target, on_line))[1])
@@ -173,7 +207,8 @@ def test_when_no_gpu_works_the_cpu_runs_the_cpu_model_and_every_attempt_keeps_it
     # The integrated GPU is not tried by default
     assert run.started() == [("gpu0", "ggml-large-v3.bin"), ("gpu1", "ggml-large-v3.bin"),
                              ("cpu", "ggml-large-v3-turbo-q8_0.bin")]
-    assert run.fetched == ["silero-v6.2.0", "large-v3", "large-v3-turbo-q8_0", "nemotron-3-diarization-q8_0"]
+    assert run.fetched == ["silero-v6.2.0", "large-v3", "large-v3-turbo-q8_0", "nemotron-3-diarization-q8_0",
+                           "wespeaker-resnet34-lm"]
     assert logs(folder) == [("attempt0", A), ("attempt1", B), ("attempt2", "CPU")]
     p = project(folder)
     assert (p["engine"]["attempt"], p["model"]) == ("CPU", "large-v3-turbo-q8_0")
@@ -506,8 +541,9 @@ def test_outputs_are_written_whole_with_the_same_bytes_on_every_system(run, monk
     real = proc.replace
     monkeypatch.setattr(proc, "replace", lambda src, dst: (replaced.append(Path(dst).name), real(src, dst))[1])
     folder = run()
-    assert sorted(set(replaced)) == ["audio.wav", "diarization.json", "project.json", "talk.srt", "talk.txt",
-                                   "transcript.json", "whisper.json"]
+    (entry,) = voiceprints_entries(run, folder)  # the voiceprints' cache entry, in the data folder
+    assert sorted(set(replaced)) == sorted(["audio.wav", "diarization.json", "project.json", "talk.srt", "talk.txt",
+                                            "transcript.json", "whisper.json", entry.name])
     assert not list(folder.glob("*.part*"))
     for name in ("project.json", "talk.srt", "talk.txt", "transcript.json", "whisper.json", "diarization.json"):
         assert b"\r\n" not in (folder / name).read_bytes(), name
@@ -533,7 +569,8 @@ def test_progress_and_steps_go_to_separate_callbacks(run):
     # The speakers' model is fetched after the transcription
     assert progress[progress.index(("transcribing", 100)):] == [
         ("transcribing", 100), ("downloading nemotron-3-diarization-q8_0", 50),
-        ("downloading nemotron-3-diarization-q8_0", 100)]
+        ("downloading nemotron-3-diarization-q8_0", 100), ("downloading wespeaker-resnet34-lm", 50),
+        ("downloading wespeaker-resnet34-lm", 100)]
     assert all(isinstance(m, str) for m in run.messages)
 
 
@@ -547,8 +584,14 @@ def diarization_json(folder: Path) -> dict:
 
 def but_this_run(p: dict) -> dict:
     """project.json without what tells this run from another: its times, and what it reused."""
-    return {k: ({**v, "reused": None} if k == "diarization" else v) for k, v in p.items()
+    return {k: ({**v, "reused": None} if k in ("diarization", "voiceprints") else v) for k, v in p.items()
             if k not in ("seconds", "reused")}
+
+
+def voiceprints_entries(run: Run, folder: Path) -> list[Path]:
+    """The files of the voiceprints' cache of the project in `folder`, in the run's data folder."""
+    cache = run.tmp / "data/vectors" / project(folder)["id"]
+    return sorted(cache.iterdir()) if cache.is_dir() else []
 
 
 def test_a_second_run_of_the_same_video_reuses_the_audio_and_the_transcription(run):
@@ -561,8 +604,8 @@ def test_a_second_run_of_the_same_video_reuses_the_audio_and_the_transcription(r
     assert run() == folder
     assert run.work() == before
     p = project(folder)
-    assert (first["reused"], p["reused"]) == ([], ["audio", "transcribe", "diarize"])
-    assert sorted(first["seconds"]) == ["audio", "diarization", "total", "transcription"]
+    assert (first["reused"], p["reused"]) == ([], ["audio", "transcribe", "diarize", "embed"])
+    assert sorted(first["seconds"]) == ["audio", "diarization", "total", "transcription", "voiceprints"]
     assert sorted(p["seconds"]) == ["total"]
     assert but_this_run(p) == but_this_run(first) and whisper_json(folder) == made
     assert (first["diarization"]["reused"], p["diarization"]["reused"]) == (False, True)
@@ -581,7 +624,8 @@ def test_each_output_holds_its_step_record(run):
     p, made = project(folder), whisper_json(folder)
     record = made["steps"]["transcribe"]
     assert p["steps"] == {"audio": p["steps"]["audio"], "transcribe": record,
-                          "diarize": diarization_json(folder)["steps"]["diarize"]}
+                          "diarize": diarization_json(folder)["steps"]["diarize"],
+                          "embed": json.loads(voiceprints_entries(run, folder)[0].read_text())["steps"]["embed"]}
     assert p["steps"]["audio"]["output"] == record["input"] == {"pcm_sha256": media.pcm_sha256(folder / "audio.wav")}
     assert p["steps"]["audio"]["input"] == {"file": "talk.mp3", "bytes": p["source"]["bytes"],
                                             "mtime": p["source"]["mtime"]}
@@ -609,7 +653,7 @@ def test_a_changed_model_language_parameter_or_engine_transcribes_again(run, mon
     run(**options)
     assert run.work()[:2] == (1, 2)
     p = project(folder)
-    assert p["reused"] == ["audio", "diarize"] and p["id"] == first["id"]
+    assert p["reused"] == ["audio", "diarize", "embed"] and p["id"] == first["id"]
     assert whisper_json(folder)["steps"]["transcribe"] == p["steps"]["transcribe"] != first["steps"]["transcribe"]
 
 
@@ -645,7 +689,7 @@ def test_a_touched_source_is_extracted_again_and_keeps_its_transcription(run):
     folder = run()
     os.utime(run.source, (run.source.stat().st_atime, run.source.stat().st_mtime + 60))
     run()
-    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize"]
+    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize", "embed"]
 
 
 def test_a_replaced_audio_wav_is_extracted_again(run):
@@ -653,7 +697,7 @@ def test_a_replaced_audio_wav_is_extracted_again(run):
     content = (folder / "audio.wav").read_bytes()
     (folder / "audio.wav").write_bytes(content[:-2] + bytes([content[-2] ^ 1, content[-1]]))
     run()
-    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize"]
+    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize", "embed"]
     assert (folder / "audio.wav").read_bytes() == content
 
 
@@ -671,7 +715,7 @@ def test_a_wav_that_differs_only_in_its_list_chunk_keeps_the_transcription(run, 
     monkeypatch.setattr(media, "version", lambda: "ffmpeg version 8.0 (another build)")
     run()
     assert (folder / "audio.wav").read_bytes() != first
-    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize"]
+    assert run.work()[:2] == (2, 1) and project(folder)["reused"] == ["transcribe", "diarize", "embed"]
 
 
 def as_m1(folder: Path) -> dict:
@@ -701,7 +745,7 @@ def test_an_m1_project_is_done_again_gets_an_id_and_has_its_subtitles_written_ov
     assert run.work()[:2] == (2, 2)
     p = project(folder)
     assert p["reused"] == [] and re.fullmatch(r"[0-9a-f]{32}", p["id"])
-    assert sorted(p["steps"]) == ["audio", "diarize", "transcribe"]
+    assert sorted(p["steps"]) == ["audio", "diarize", "embed", "transcribe"]
     assert srt.read_text(encoding="utf-8") == written and p["warnings"] == []
     assert p["exports"] == {"talk.srt": models.sha256(srt), "talk.txt": models.sha256(txt)}
 
@@ -710,7 +754,7 @@ def test_a_whisper_json_that_cannot_be_read_is_made_again(run):
     folder = run()
     (folder / "whisper.json").write_text('{"segments": [')
     run()
-    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize"]
+    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize", "embed"]
 
 
 def failure_logs(record: dict) -> list[Path]:
@@ -723,7 +767,7 @@ def test_the_device_is_recorded_and_not_part_of_the_key_and_a_reuse_leaves_the_l
     folder = run("gpu0=crash")
     made = {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")}
     run()
-    assert run.work()[1] == 2 and project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert run.work()[1] == 2 and project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
     assert project(folder)["engine"]["attempt"] == B
     assert logs(folder) == [("attempt0", A), ("attempt1", B)]
     assert {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")} == made
@@ -734,12 +778,12 @@ def test_a_result_of_the_cpu_model_is_reused_on_the_cpu_and_redone_when_a_gpu_wo
     # The record is the one of the model that ran, not the one expected before the run
     assert whisper_json(folder)["steps"]["transcribe"]["model"]["name"] == "large-v3-turbo-q8_0"
     run(device="cpu")
-    assert run.work()[1] == 3 and project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert run.work()[1] == 3 and project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
     assert ("reusing whisper.json: same audio, whisper-server, model and settings (large-v3-turbo-q8_0, language en, "
             "made on CPU); --redo transcribes again") in run.messages
     run()
     assert run.started()[3:] == [("gpu0", "ggml-large-v3.bin")]
-    assert project(folder)["model"] == "large-v3" and project(folder)["reused"] == ["audio", "diarize"]
+    assert project(folder)["model"] == "large-v3" and project(folder)["reused"] == ["audio", "diarize", "embed"]
 
 
 @pytest.mark.parametrize("without", ["--device cpu", "only an integrated GPU"])
@@ -754,7 +798,8 @@ def test_a_run_without_a_gpu_keeps_the_gpu_models_result_and_redo_makes_the_cpu_
     run(**options)
     assert run.work() == before
     p = project(folder)
-    assert (p["reused"], p["model"], p["engine"]["attempt"]) == (["audio", "transcribe", "diarize"], "large-v3", B)
+    assert (p["reused"], p["model"], p["engine"]["attempt"]) == (["audio", "transcribe", "diarize", "embed"],
+                                                                 "large-v3", B)
     assert whisper_json(folder) == made and logs(folder) == [("attempt0", A), ("attempt1", B)]
     assert {log: log.read_bytes() for log in (folder / "logs").glob("*/*.log")} == contents
     assert (f"reusing whisper.json: same audio, whisper-server and settings (large-v3, language en, made on {B}), kept "
@@ -771,7 +816,7 @@ def test_a_run_on_the_cpu_keeps_no_other_result_than_the_gpu_models_with_auto(ru
     folder = run(**first)
     run(device="cpu", **then)
     assert run.started()[1:] == [("cpu", "ggml-large-v3-turbo-q8_0.bin")]
-    assert project(folder)["reused"] == ["audio", "diarize"]
+    assert project(folder)["reused"] == ["audio", "diarize", "embed"]
 
 
 def test_redo_extracts_and_transcribes_again_and_keeps_the_id(run):
@@ -801,14 +846,15 @@ def test_a_failed_transcription_keeps_the_audio_and_the_earlier_result(run):
     assert project(folder) == first
     assert project(folder)["steps"]["audio"]["output"] == whisper_json(folder)["steps"]["transcribe"]["input"]
     run()
-    assert run.work()[:2] == (1, 4) and project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert run.work()[:2] == (1, 4) and project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
 
 
 @pytest.mark.parametrize("fault", ["exit", "die"])
 def test_a_cpu_result_is_reused_when_the_gpus_fail_again_and_redone_once_one_works(run, fault):
     faults = f"gpu0={fault},gpu1={fault}"
     folder = run(faults)
-    assert run.fetched == ["silero-v6.2.0", "large-v3", "large-v3-turbo-q8_0", "nemotron-3-diarization-q8_0"]
+    assert run.fetched == ["silero-v6.2.0", "large-v3", "large-v3-turbo-q8_0", "nemotron-3-diarization-q8_0",
+                           "wespeaker-resnet34-lm"]
     made = whisper_json(folder)
     record = made["steps"]["transcribe"]
     assert record["model"]["name"] == "large-v3-turbo-q8_0"
@@ -818,9 +864,9 @@ def test_a_cpu_result_is_reused_when_the_gpus_fail_again_and_redone_once_one_wor
     contents = [log.read_bytes() for log in named]
     run(faults)
     assert run.started()[3:] == [("gpu0", "ggml-large-v3.bin"), ("gpu1", "ggml-large-v3.bin")]
-    assert run.fetched[4:] == ["silero-v6.2.0", "large-v3"]
+    assert run.fetched[5:] == ["silero-v6.2.0", "large-v3"]
     p = project(folder)
-    assert p["reused"] == ["audio", "transcribe", "diarize"] and p["engine"] == record["device"]
+    assert p["reused"] == ["audio", "transcribe", "diarize", "embed"] and p["engine"] == record["device"]
     assert whisper_json(folder) == made
     assert [log.read_bytes() for log in named] == contents
     assert any(m.startswith("reusing whisper.json") and "made on CPU" in m for m in run.messages)
@@ -923,7 +969,7 @@ def test_a_new_result_after_the_logs_were_deleted_keeps_its_log(run):
     shutil.rmtree(folder / "logs")
     run(language="fr")
     p = project(folder)
-    assert p["reused"] == ["audio", "diarize"] and (folder / p["engine"]["log"]).is_file()
+    assert p["reused"] == ["audio", "diarize", "embed"] and (folder / p["engine"]["log"]).is_file()
 
 
 def test_subtitles_and_text_edited_by_hand_are_kept_until_deleted(run):
@@ -1267,10 +1313,10 @@ def test_a_changed_engine_library_transcribes_again(run):
     folder = run()
     (engine / "whisper-cli").write_bytes(b"b")
     run()
-    assert project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
     (engine / "libwhisper.so.1.9.5").write_bytes(b"b" * 64)
     run()
-    assert run.work()[1] == 2 and project(folder)["reused"] == ["audio", "diarize"]
+    assert run.work()[1] == 2 and project(folder)["reused"] == ["audio", "diarize", "embed"]
     assert whisper_json(folder)["steps"]["transcribe"]["engine"]["libraries"] == [
         {"file": "libwhisper.so.1.9.5", "bytes": 64, "sha256": models.sha256(engine / "libwhisper.so.1.9.5")}]
 
@@ -1291,7 +1337,7 @@ def test_a_model_changed_under_the_same_name_transcribes_again(run, monkeypatch,
     folder = run()
     changed_manifest(monkeypatch, name, field, value)
     run()
-    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize"]
+    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize", "embed"]
 
 
 @pytest.mark.parametrize("options, added", [("INPUT_OPTIONS", ["-probesize", "5000000"]),
@@ -1316,7 +1362,7 @@ def test_a_whisper_json_without_what_project_json_takes_is_made_again(run, damag
         del data["segments"]
     (folder / "whisper.json").write_text(json.dumps(data))
     run()
-    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize"]
+    assert run.work()[:2] == (1, 2) and project(folder)["reused"] == ["audio", "diarize", "embed"]
 
 
 @pytest.mark.parametrize("kept, stays", [("../x", False), ("AB" * 16, False), ("ab" * 7 + "a", False), (42, False),
@@ -1338,7 +1384,8 @@ def test_an_unclear_language_is_warned_once_again_on_a_reuse(run, monkeypatch, f
     assert warning.startswith("no clear French or English speech")
     told = len(run.messages)
     run(faults)
-    assert project(folder)["reused"] == ["audio", "transcribe", "diarize"] and project(folder)["warnings"] == [warning]
+    assert project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
+    assert project(folder)["warnings"] == [warning]
     # Printed once, also when the GPUs detected the same language before they failed
     assert [m for m in run.messages[told:] if m.startswith("warning:")] == [f"warning: {warning}"]
 
@@ -1353,7 +1400,7 @@ def test_a_reused_result_keeps_its_own_language_warning_not_the_one_of_a_gpu_tha
     monkeypatch.setenv("FAKE_WHISPER_LANGUAGES", '{"en": 0.30, "fr": 0.20}')
     run("gpu0=die,gpu1=die")
     p = project(folder)
-    assert p["reused"] == ["audio", "transcribe", "diarize"] and (p["language"], p["language_clear"]) == (
+    assert p["reused"] == ["audio", "transcribe", "diarize", "embed"] and (p["language"], p["language_clear"]) == (
         "fr", first["language_clear"])
     assert p["warnings"] == first["warnings"]
     # Told while it was this run's language
@@ -1368,11 +1415,11 @@ def test_a_project_moved_with_its_video_or_reached_through_a_link_keeps_its_audi
     shutil.move(run.source.parent, moved)
     folder = run(source=moved / "talk.mp3")
     assert folder == moved / "talk.mp3.transcript"
-    assert run.work()[:2] == (1, 1) and project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert run.work()[:2] == (1, 1) and project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
     link = run.tmp / "link"
     link.symlink_to(moved)
     run(source=link / "talk.mp3")
-    assert run.work()[:2] == (1, 1) and project(folder)["reused"] == ["audio", "transcribe", "diarize"]
+    assert run.work()[:2] == (1, 1) and project(folder)["reused"] == ["audio", "transcribe", "diarize", "embed"]
 
 
 def test_the_libraries_of_a_linked_engine_are_those_beside_the_file_it_names(run):
@@ -1465,5 +1512,5 @@ def test_the_settings_files_shape_the_subtitles_and_the_text_and_project_json_re
         "speakers": {"name": "Intervenant {letter}", "nearest_ms": 500, "join_gap_ms": 400,
                      "unlabelled_warn_share": 0.18, "unlabelled_warn_min_words": 4},
         "subtitles": {"max_line": 34, "min_cue_ms": 1000, "max_cue_ms": 7000},
-        "text": {"paragraph_pause_ms": 1500, "paragraph_max_ms": 2000}}
+        "text": {"paragraph_pause_ms": 1500, "paragraph_max_ms": 2000}, "voices": {"min_speech_ms": 2000}}
     assert list(p).index("settings") == list(p).index("attach") + 1

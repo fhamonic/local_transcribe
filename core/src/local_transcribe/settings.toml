@@ -1,4 +1,5 @@
-# local-transcribe settings: the choices that shape the subtitles, the text and the speakers' names.
+# local-transcribe settings: the choices that shape the subtitles, the text, the speakers' names and
+# their voiceprints.
 #
 # This file comes with the program and holds this version's defaults, each with what it does, why
 # it has its value, and when a video may want another. Do not edit it: each version replaces it.
@@ -97,6 +98,21 @@ paragraph_pause_ms = 2000
 # cut by this rule, the longest of 281 words. From 1000 to 3600000.
 paragraph_max_ms = 60000
 
+[voices]
+
+# Each speaker gets a voiceprint, made from the speech they have alone, while no one else speaks: a
+# later version compares voiceprints to tell who speaks from one video to the next. A voiceprint is
+# made from at most 20 stretches of that speech, of 1 s or more each, and from at most 10 s of each
+# stretch; a speaker whose voiceprint would be made from less than this gets none. Up to 10000,
+# that means a speaker with less than this of speech alone, counting only the stretches of 1 s or
+# more. 2000 is the least speech Milestone 0's measurements of recognising people asked of a
+# speaker. Even so, a voiceprint of little speech is unreliable: on Milestone 0's recordings, a
+# speaker with 3.1 s, who gets one at 2000, scored 0.258 against their own voice as another engine
+# (pyannote) measured it, where speakers with 10 s or more scored from 0.941 to 0.996. Raising it
+# leaves more speakers without a voiceprint; lowering it gives one to speakers with less speech,
+# less reliable. A change makes the voiceprints again on the next run. From 1000 to 60000.
+min_speech_ms = 2000
+
 # Not here, on purpose:
 #   - how Whisper is asked to transcribe, and nemo-speech's preset: they are part of what tells
 #     whether a transcription or the speakers already found can be reused, so a change would redo
@@ -105,4 +121,7 @@ paragraph_max_ms = 60000
 #   - the number of lines of a subtitle: the layout makes two at most;
 #   - the shortest span within which a word's speaker is looked for: a guard for words that Whisper
 #     gives no length, not a choice;
-#   - how sure the language detection must be.
+#   - how sure the language detection must be;
+#   - how a voiceprint is made (which stretches of a speaker's speech, how many, how long, the model
+#     and its features): voiceprints of different videos, and later those of registered voices,
+#     are compared with each other, so they must all be made the same way.

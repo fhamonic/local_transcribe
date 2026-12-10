@@ -35,7 +35,7 @@ def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants
         "speakers.name": "Speaker {letter}", "speakers.nearest_ms": 500, "speakers.join_gap_ms": 2000,
         "speakers.unlabelled_warn_share": 0.02, "speakers.unlabelled_warn_min_words": 20,
         "subtitles.max_line": 42, "subtitles.min_cue_ms": 1000, "subtitles.max_cue_ms": 7000,
-        "text.paragraph_pause_ms": 2000, "text.paragraph_max_ms": 60000}
+        "text.paragraph_pause_ms": 2000, "text.paragraph_max_ms": 60000, "voices.min_speech_ms": 2000}
     assert (speakers.DISPLAY, speakers.NEAREST_MS, speakers.JOIN_GAP_MS) == ("Speaker {letter}", 500, 2000)
     assert (pipeline.UNLABELLED_WARN_SHARE, pipeline.UNLABELLED_WARN_MIN) == (0.02, 20)
     assert (srt.MAX_LINE, srt.MIN_CUE_MS, srt.MAX_CUE_MS, srt.MAX_LINES) == (42, 1000, 7000, 2)
@@ -49,7 +49,8 @@ def test_the_allowed_values():
         "speakers.name": None, "speakers.nearest_ms": (0, 5000), "speakers.join_gap_ms": (0, 60000),
         "speakers.unlabelled_warn_share": (0, 1), "speakers.unlabelled_warn_min_words": (0, 1_000_000),
         "subtitles.max_line": (33, 80), "subtitles.min_cue_ms": (0, 30000), "subtitles.max_cue_ms": (1000, 30000),
-        "text.paragraph_pause_ms": (0, 3_600_000), "text.paragraph_max_ms": (1000, 3_600_000)}
+        "text.paragraph_pause_ms": (0, 3_600_000), "text.paragraph_max_ms": (1000, 3_600_000),
+        "voices.min_speech_ms": (1000, 60000)}
 
 
 def test_the_shipped_file_explains_each_setting_and_says_its_range():
@@ -101,9 +102,10 @@ def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
                                      "without them"),
     ("[speakers]\njoin_gap_ms = 1000\njoin_gap_ms = 2000\n", "Cannot overwrite a value (at line 3, column 19)"),
     ("join_gap_ms = 1000\n[speakers]\n", "join_gap_ms = 1000 is outside a section: it goes under [speakers]"),
-    ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [speakers], [subtitles] and [text]"),
-    ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [speakers], [subtitles] and "
-                                           "[text]"),
+    ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [speakers], [subtitles], [text] and "
+                     "[voices]"),
+    ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [speakers], [subtitles], "
+                                           "[text] and [voices]"),
     ("[subtitles]\nmax_lines = 2\n", "unknown setting max_lines in [subtitles]: the settings of [subtitles] are "
                                      "max_line, min_cue_ms and max_cue_ms"),
     ("[speakers]\nmax_line = 30\n", "unknown setting max_line in [speakers] (max_line goes under [subtitles]): the "
@@ -376,7 +378,8 @@ CHANGED = settings.Settings(
     settings.Speakers("Voix {letter}", nearest_ms=200, join_gap_ms=0, unlabelled_warn_share=0.1,
                       unlabelled_warn_min_words=1),
     settings.Subtitles(max_line=33, min_cue_ms=100, max_cue_ms=2000),
-    settings.Text(paragraph_pause_ms=1000, paragraph_max_ms=1000))
+    settings.Text(paragraph_pause_ms=1000, paragraph_max_ms=1000),
+    settings.Voices(min_speech_ms=1000))
 
 
 def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):
