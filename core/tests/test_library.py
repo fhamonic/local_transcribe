@@ -1,0 +1,369 @@
+"""The voice library: its folder, the person files and the reference made per recording, adding a sample (E3, the
+duplicates), renaming, the names allowed, removed.json, the registry, `voices list`'s lines and the lock."""
+import json
+import math
+import os
+import stat
+import threading
+from pathlib import Path
+
+import pytest
+
+from local_transcribe import cli, library, models, naming, paths, voiceprint
+from local_transcribe.library import Refused
+
+DIM = voiceprint.DIM
+
+
+def vector(parts: dict[int, float]) -> list[float]:
+    v = [0.0] * DIM
+    for axis, value in parts.items():
+        v[axis] = value
+    return v
+
+
+def speaker(label: str = "speaker_1", recording: str = "r1", turns: str = "t1") -> dict:
+    return {"kind": library.PROJECT_SPEAKER, "project_id": "c" * 32, "folder": "/projects/talk.mp3.transcript",
+            "file": "/videos/talk.mp3", "label": label, "turns_sha256": turns}
+
+
+def sample(parts: dict[int, float], recording: str = "r1", label: str = "speaker_1", turns: str = "t1",
+           seconds: float = 30.0) -> dict:
+    return library.sample(vector(parts), seconds, 3, recording, speaker(label, recording, turns))
+
+
+@pytest.fixture
+def voices(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("LT_VOICES_DIR", raising=False)
+    return tmp_path / "data/voices"
+
+
+def test_the_library_is_in_the_data_folder_unless_lt_voices_dir_says(voices, tmp_path, monkeypatch):
+    assert paths.voices_dir() == voices
+    monkeypatch.setenv("LT_VOICES_DIR", str(tmp_path / "elsewhere"))
+    assert paths.voices_dir() == tmp_path / "elsewhere"
+
+
+def test_reading_no_library_creates_nothing(voices):
+    found = library.read()
+    assert (found.people, found.removed, found.unreadable) == ([], frozenset(), [])
+    assert not voices.parent.exists() and library.registry() == {}
+    assert not library.register("c" * 32, voices.parent, ["1" * 32], keep=True) and not voices.exists()
+    # Nor does a refusal: renaming someone of no library
+    with pytest.raises(Refused, match="^Trellum is not in the voice library$"):
+        library.rename("Trellum", "Grozzik")
+    assert not voices.parent.exists()
+
+
+def test_a_sample_creates_its_person_in_a_file_of_the_users_alone(voices, monkeypatch):
+    monkeypatch.setattr(library, "today", lambda: "2026-12-10")  # a run across midnight would see two dates
+    new = sample({0: 0.123456789})
+    added = library.add("Zorblat", new, same_person=False, min_score=0.6)
+    assert added.created and added.score is None and added.person.name == "Zorblat"
+    path = voices / f"{added.person.id}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data == {"format": 1, "id": added.person.id, "name": "Zorblat", "created": "2026-12-10",
+                    "samples": [new]}
+    assert set(data["samples"][0]) == {"id", "model", "vector", "seconds", "pieces", "added", "recording", "source"}
+    assert len(new["id"]) == 16 and new["model"] == voiceprint.RECIPE and new["vector"][0] == 0.1234568
+    assert len(added.person.id) == 32 and int(added.person.id, 16) >= 0
+    assert sorted(p.name for p in voices.iterdir()) == [path.name, "voices.lock"]
+    if os.name == "posix":
+        assert stat.S_IMODE(voices.stat().st_mode) == 0o700 and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert library.read().people == [added.person]
+    if os.name == "posix":  # opened to others by hand: the next write makes it the user's alone again
+        voices.chmod(0o755)
+        library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6)
+        assert stat.S_IMODE(voices.stat().st_mode) == 0o700
+
+
+def test_a_reference_is_the_unit_mean_of_each_recordings_unit_mean_and_ignores_other_recipes():
+    # Two samples of one recording, one of another: each recording weighs half
+    samples = [sample({0: 2.0}, "r1"), sample({1: 1.0}, "r1"), sample({2: 3.0}, "r2"),
+               {**sample({3: 1.0}, "r3"), "model": "another/recipe"}]
+    first = [1 / math.sqrt(2), 1 / math.sqrt(2)]  # unit(mean(unit(e0), unit(e1)))
+    expected = [first[0] / 2, first[1] / 2, 0.5]
+    norm = math.sqrt(sum(x * x for x in expected))
+    assert library.reference(samples)[:4] == pytest.approx([x / norm for x in expected] + [0.0])
+    assert library.reference(samples[3:]) is None and library.reference([]) is None
+    # A broken vector is no sample: of another length, or with a number that is not finite
+    assert library.reference([{**samples[0], "vector": [float("nan")] * DIM}]) is None
+    assert library.usable(samples[0]) and not library.usable({**samples[0], "vector": samples[0]["vector"][:-1]})
+    assert not library.usable({**samples[0], "vector": [float("inf")] + samples[0]["vector"][1:]})
+
+
+def test_a_sample_added_to_a_person_must_score_their_reference_unless_said_to_be_theirs(voices):
+    library.add("Zorblat", sample({0: 1.0}, "r1"), same_person=False, min_score=0.6)
+    # 0.8 against Zorblat's reference: taken, the score said
+    added = library.add("zorblat", sample({0: 0.8, 1: 0.6}, "r2"), same_person=False, min_score=0.6)
+    assert not added.created and added.score == pytest.approx(0.8) and len(added.person.samples) == 2
+    reference = library.read().people[0].reference()
+    low = {0: 0.3, 2: math.sqrt(1 - 0.09)}
+    score = naming.cosine(vector(low), reference)
+    before = sorted((p.name, p.read_bytes()) for p in voices.iterdir())
+    with pytest.raises(Refused) as e:
+        library.add("Zorblat", sample(low, "r3"), same_person=False, min_score=0.6)
+    assert str(e.value) == (f"this voice scores {score:.2f} against Zorblat's, under voices.same_person_min_score = "
+                            "0.6: it may be another person's. If it is Zorblat's, add --same-person; if it is someone "
+                            "else's, give another name")
+    assert sorted((p.name, p.read_bytes()) for p in voices.iterdir()) == before
+    added = library.add("Zorblat", sample(low, "r3"), same_person=True, min_score=0.6)
+    assert added.score == pytest.approx(score) and len(added.person.samples) == 3
+    # At the score exactly: taken
+    again = sample(low, "r4")
+    exact = naming.cosine(again["vector"], library.read().people[0].reference())
+    assert library.add("Zorblat", again, same_person=False, min_score=exact).score == exact
+
+
+def test_the_same_recording_label_and_turns_again_is_refused_for_anyone(voices):
+    library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
+    for name in ("Zorblat", "Quibbix"):
+        with pytest.raises(Refused, match="^this voice is already a sample of Zorblat$"):
+            library.add(name, sample({0: 1.0}), same_person=True, min_score=0.6)
+    # Another label, other turns or another recording are other samples
+    for other in (sample({0: 1.0}, label="speaker_2"), sample({0: 1.0}, turns="t2"), sample({0: 1.0}, "r2")):
+        library.add("Zorblat", other, same_person=False, min_score=0.6)
+    ranges = {"kind": library.FILE_RANGES, "file": "/v.mp3", "bytes": 3, "ranges_ms": [[0, 5000]]}
+    library.add("Zorblat", library.sample(vector({0: 1.0}), 5.0, 1, "r1", ranges), same_person=False, min_score=0.6)
+    with pytest.raises(Refused, match="already a sample of Zorblat"):
+        library.add("Zorblat", library.sample(vector({0: 1.0}), 5.0, 1, "r1", ranges), same_person=False,
+                    min_score=0.6)
+    # Other ranges of that recording are another sample
+    library.add("Zorblat", library.sample(vector({0: 1.0}), 5.0, 1, "r1", {**ranges, "ranges_ms": [[6000, 11000]]}),
+                same_person=False, min_score=0.6)
+    assert len(library.read().people[0].samples) == 6
+
+
+@pytest.mark.parametrize("name, error", [
+    ("", "a name may not be empty"),
+    ("Zor\nblat", "no line break, control or format character may be in a name"),
+    ("Zor\u2029blat", "no line break, control or format character may be in a name"),
+    ("Zor\u200bblat", "no line break, control or format character may be in a name"),
+    ("Zor\u2028blat", "no line break, control or format character may be in a name"),
+    (" Zorblat", "a name may not start or end with a space"),
+    ("Zorblat\u00a0", "a name may not start or end with a space"),
+    ("Z" * 61, "a name has 60 characters at most, this one has 61"),
+    ("Zorbl\udce9t", "a name must be valid UTF-8 text"),  # a Latin-1 byte of the command line
+])
+def test_a_name_with_a_control_or_format_character_a_space_at_an_end_or_too_long_is_refused(voices, name, error):
+    assert library.name_error(name) == error
+    with pytest.raises(Refused, match=f": {error}$"):
+        library.add(name, sample({0: 1.0}), same_person=False, min_score=0.6)
+    assert library.read().people == [] and not voices.exists()
+
+
+def test_names_are_one_ignoring_case_after_nfc_and_kept_as_typed_in_nfc(voices):
+    decomposed = "Zorble\u0301"  # e and a combining acute accent: NFC makes them one character
+    assert library.name_error("Z" * 60) is None and library.name_error(f"{decomposed} de Plindra") is None
+    # Counted after NFC: 61 code points typed, 60 characters
+    assert library.name_error("Z" * 59 + "e\u0301") is None
+    assert library.name_error("Z" * 60 + "e\u0301") == "a name has 60 characters at most, this one has 61"
+    added = library.add(decomposed, sample({0: 1.0}), same_person=False, min_score=0.6)
+    assert added.person.name == "Zorbl\u00e9"
+    found = library.read()
+    assert found.find("ZORBL\u00c9") == found.find(decomposed) == added.person and found.find("Zorble") is None
+
+
+def test_rename_keeps_the_person_and_refuses_another_persons_name(voices):
+    first = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6)
+    before, after = library.rename("zorblat", "Vexmorn")
+    assert (before, after.id, after.name, after.samples) == (first, first.id, "Vexmorn", first.samples)
+    assert [p.name for p in library.read().people] == ["Quibbix", "Vexmorn"]
+    assert library.rename("Vexmorn", "VEXMORN")[1].name == "VEXMORN"  # a change of case alone is allowed
+    with pytest.raises(Refused, match="^Quibbix is in the voice library already: give another name$"):
+        library.rename("vexmorn", "quibbix")
+    with pytest.raises(Refused, match="^Trellum is not in the voice library$"):
+        library.rename("Trellum", "Grozzik")
+    with pytest.raises(Refused, match="may not start or end with a space"):
+        library.rename("Vexmorn", "Grozzik ")
+
+
+def test_a_removed_person_is_never_read_and_files_that_are_not_people_are_told(voices):
+    kept = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    gone = library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6).person
+    (voices / "removed.json").write_text(json.dumps({"format": 1, "removed": [{"id": gone.id, "date": "x"}]}))
+    found = library.read()
+    assert found.people == [kept] and found.removed == {gone.id} and found.find("Quibbix") is None
+    # Its name is free again
+    again = library.add("Quibbix", sample({1: 1.0}, "r3"), same_person=False, min_score=0.6)
+    assert again.created and again.person.id != gone.id
+    (voices / f"{'d' * 32}.json").write_text("{", encoding="utf-8")
+    (voices / "notes.json").write_text("{}", encoding="utf-8")
+    # A person's file renamed by hand: its id is no longer its name
+    (voices / f"{'a' * 32}.json").write_text(json.dumps({**kept.content(), "name": "Plindra"}), encoding="utf-8")
+    # A name edited by hand into one no command takes
+    for c, name in (("b", " Plindra"), ("c", "Plin\ndra")):
+        (voices / f"{c * 32}.json").write_text(json.dumps({**kept.content(), "id": c * 32, "name": name}))
+    found = library.read()
+    assert found.people == [again.person, kept]
+    assert found.unreadable == [f"{c * 32}.json" for c in "abcd"] + ["notes.json"]
+    assert [found.why(name) for name in found.unreadable] == [
+        "cannot be read", "has a name that is not allowed (a name may not start or end with a space)",
+        "has a name that is not allowed (no line break, control or format character may be in a name)",
+        "cannot be read", "is not named as a person's file is (32 hexadecimal digits, then .json)"]
+    # A file that cannot be read may be anyone's; one read, the person of its id, or of its name once corrected
+    unread = [f"{'a' * 32}.json", f"{'d' * 32}.json"]
+    assert found.may_hold("Vexmorn") == unread and found.may_hold(person="e" * 32) == unread
+    assert found.may_hold("plindra") == [unread[0], f"{'b' * 32}.json", unread[1]]
+    assert found.may_hold(person="c" * 32) == [unread[0], f"{'c' * 32}.json", unread[1]]
+    (voices / "removed.json").write_text("{", encoding="utf-8")
+    assert library.read().unreadable[0] == "removed.json"
+
+
+def test_no_one_is_made_while_a_file_that_may_be_a_persons_is_left_out(voices, tmp_path):
+    zorblat = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6)
+    # Zorblat's file, from a newer version; files that are no person's do not count
+    damaged = voices / f"{zorblat.id}.json"
+    damaged.write_text(json.dumps({**zorblat.content(), "format": 2}), encoding="utf-8")
+    (voices / "notes.json").write_text("{}", encoding="utf-8")
+    (voices / "removed.json").write_text("{", encoding="utf-8")
+    before = sorted((p.name, p.read_bytes()) for p in voices.iterdir())
+    with pytest.raises(Refused) as e:  # it would make a second Zorblat once the file is read again
+        library.add("zorblat", sample({0: 1.0}, "r3"), same_person=False, min_score=0.6)
+    assert str(e.value) == (f"zorblat would be new in the voice library, which leaves out a file that may be a "
+                            f"person's: {damaged.name} cannot be read. Correct it, or move it out of {voices}, then "
+                            "run again")
+    assert sorted((p.name, p.read_bytes()) for p in voices.iterdir()) == before
+    # A person of the library takes a sample still
+    assert not library.add("quibbix", sample({1: 1.0}, "r3"), same_person=False, min_score=0.6).created
+    broken = voices / f"{'0' * 32}.json"
+    broken.write_text("{", encoding="utf-8")
+    with pytest.raises(Refused) as e:
+        library.add("Vexmorn", sample({2: 1.0}, "r4"), same_person=False, min_score=0.6)
+    assert str(e.value) == (f"Vexmorn would be new in the voice library, which leaves out files that may be people's: "
+                            f"{broken.name} cannot be read; {damaged.name} cannot be read. Correct them, or move them "
+                            f"out of {voices}, then run again")
+    for path in (damaged, broken):
+        path.rename(tmp_path / path.name)
+    assert library.add("Zorblat", sample({0: 1.0}, "r5"), same_person=False, min_score=0.6).created
+
+
+def test_a_file_left_out_for_its_name_keeps_out_only_the_new_person_it_may_be_once_corrected(voices):
+    zorblat = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    # Zorblat's name again, in a file made later; a name edited by hand with a space at its end
+    for c, name in (("0", "ZORBLAT"), ("b", "Plindra ")):
+        (voices / f"{c * 32}.json").write_text(json.dumps({**zorblat.content(), "id": c * 32, "name": name,
+                                                           "created": "9999-12-31"}), encoding="utf-8")
+    assert library.add("Vexmorn", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6).created
+    with pytest.raises(Refused) as e:
+        library.add("plindra", sample({2: 1.0}, "r3"), same_person=False, min_score=0.6)
+    assert str(e.value) == (f"plindra would be new in the voice library, which leaves out a file that may be a "
+                            f"person's: {'b' * 32}.json has a name that is not allowed (a name may not start or end "
+                            f"with a space). Correct it, or move it out of {voices}, then run again")
+
+
+def test_of_two_people_of_one_name_the_first_made_is_kept_and_the_other_left_out(voices, capsys):
+    first = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    # Made by hand, or kept from a library of another version: a lower id, made later; made the same day, a higher id
+    later = library.Person("0" * 32, "ZORBLAT", "9999-12-31")
+    higher = library.Person("f" * 32, "Zorblat", first.created)
+    for person in (later, higher):
+        (voices / f"{person.id}.json").write_text(json.dumps(person.content()), encoding="utf-8")
+    found = library.read()
+    assert found.people == [first] and found.find("zorblat") == first
+    assert found.unreadable == [f"{later.id}.json", f"{higher.id}.json"]
+    assert {found.why(name) for name in found.unreadable} == {
+        f"has the name of another person, Zorblat of {first.id}.json"}
+    assert cli.main(["voices", "list"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "Zorblat: 1 sample from 1 recording, 30.0 s of speech\n"
+    assert err.splitlines() == [f"warning: {voices / person.id}.json has the name of another person, Zorblat of "
+                                f"{first.id}.json: left out" for person in (later, higher)]
+
+
+def test_the_registry_records_a_projects_folder_and_people_only_when_that_changes(voices, tmp_path, monkeypatch):
+    library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
+    project = "c" * 32
+    first, moved, other = tmp_path / "p1", tmp_path / "p2", tmp_path / "p3"
+    # Nobody named and no voiceprints written or reused: not recorded
+    assert not library.register(project, first, [], keep=False) and library.registry() == {}
+    assert library.register(project, first, ["2" * 32, "1" * 32, "2" * 32], keep=False)
+    assert library.registry() == {project: {"folder": str(first), "people": ["1" * 32, "2" * 32]}}
+    written = []
+    with monkeypatch.context() as m:  # not undo(), which would give back an LT_VOICES_DIR of the shell
+        m.setattr(library, "_write", lambda path, text: written.append(path))
+        assert not library.register(project, first, ["1" * 32, "2" * 32], keep=True) and written == []
+    # Moved, and naming nobody now: updated, since it was recorded
+    assert library.register(project, moved, [], keep=False)
+    assert library.register("e" * 32, other, [], keep=True)
+    assert json.loads((voices / "projects.json").read_text()) == {"format": 1, "projects": {
+        project: {"folder": str(moved), "people": []}, "e" * 32: {"folder": str(other), "people": []}}}
+    (voices / "projects.json").write_text("[]")
+    with pytest.raises(ValueError, match="is not the voice library's registry"):
+        library.register(project, first, [], keep=True)
+    # Of a newer version: never written over, whatever it holds
+    newer = json.dumps({"format": 2, "projects": {}, "groups": {}})
+    (voices / "projects.json").write_text(newer)
+    for call in (library.registry, lambda: library.register(project, first, [], keep=True)):
+        with pytest.raises(ValueError, match="projects.json was written by a newer version of local-transcribe$"):
+            call()
+    assert (voices / "projects.json").read_text() == newer
+    (voices / "projects.json").write_text(json.dumps({"projects": {}}))
+    with pytest.raises(ValueError, match="is not the voice library's registry"):
+        library.registry()
+
+
+def test_voices_list_says_each_persons_samples_and_what_to_look_at(voices):
+    assert library.listing(library.read(), 0.6) == ["the voice library is empty"]
+    library.add("Zorblat", sample({0: 1.0}, "r1", seconds=20.5), same_person=False, min_score=0.6)
+    library.add("Zorblat", sample({0: 1.0}, "r1", label="speaker_2", seconds=10.0), same_person=False, min_score=0.6)
+    odd = sample({0: 0.5, 1: math.sqrt(0.75)}, "r2", seconds=12.0)
+    library.add("Zorblat", odd, same_person=True, min_score=0.6)
+    old = {**sample({2: 1.0}, "r3", seconds=5.0), "model": "another/recipe"}
+    path = next(voices.glob("*.json"))
+    person = json.loads(path.read_text())
+    person["samples"].append(old)
+    path.write_text(json.dumps(person))
+    library.add("Quibbix", {**sample({2: 1.0}, "r4", seconds=7.0), "model": "another/recipe"}, same_person=False,
+                min_score=0.6)
+    assert library.listing(library.read(), 0.6) == [
+        "Quibbix: 1 sample from 1 recording, 7.0 s of speech; 1 of another model, never compared; never named by "
+        "voice: no sample of this version's model",
+        "Zorblat: 4 samples from 3 recordings, 47.5 s of speech; 1 of another model, never compared",
+        f"  sample {odd['id']} scores 0.50 against Zorblat's others, under voices.same_person_min_score = 0.6: "
+        "perhaps another person's voice (speaker_1 of /projects/talk.mp3.transcript)"]
+    # At the score exactly: not pointed out
+    zorblat = library.read().find("Zorblat")
+    exact = naming.cosine(odd["vector"], library.reference([s for s in zorblat.samples if s["id"] != odd["id"]]))
+    assert not any(odd["id"] in line for line in library.listing(library.read(), exact))
+    assert library.described({"kind": library.FILE_RANGES, "file": "/v.mp3", "ranges_ms": [[62000, 75500],
+                                                                                           [3600000, 3601000]]}) == (
+        "/v.mp3 1:02-1:15.500, 1:00:00-1:00:01")
+
+
+def test_a_score_just_under_its_limit_is_shown_under_it(voices):
+    library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
+    library.add("Zorblat", sample({0: 1.0}, "r2"), same_person=False, min_score=0.6)
+    close = sample({0: 0.5996, 1: math.sqrt(1 - 0.5996 ** 2)}, "r3")  # 0.60 with 2 decimals
+    with pytest.raises(Refused) as e:
+        library.add("Zorblat", close, same_person=False, min_score=0.6)
+    assert str(e.value).startswith("this voice scores 0.5996 against Zorblat's, under voices.same_person_min_score = "
+                                   "0.6: ")
+    library.add("Zorblat", close, same_person=True, min_score=0.6)
+    assert library.listing(library.read(), 0.6)[1].startswith(
+        f"  sample {close['id']} scores 0.5996 against Zorblat's others, under voices.same_person_min_score = 0.6: ")
+    assert [library._under(x, 0.6) for x in (0.58, 0.3, 0.59996)] == ["0.58", "0.30", "0.59996"]
+
+
+@pytest.mark.parametrize("write", ["add", "rename", "register"])
+def test_a_write_waits_for_the_lock_another_holds(voices, monkeypatch, write):
+    monkeypatch.setattr(models, "LOCK_POLL_S", 0.01)
+    voices.mkdir(parents=True)
+    if write != "add":
+        library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
+    calls = {"add": lambda on_wait: library.add("Quibbix", sample({1: 1.0}, "r2"), False, 0.6, on_wait=on_wait),
+             "rename": lambda on_wait: library.rename("Zorblat", "Vexmorn", on_wait=on_wait),
+             "register": lambda on_wait: library.register("c" * 32, voices.parent, [], True, on_wait=on_wait)}
+
+    def seen():
+        return [p.name for p in library.read().people], library.registry()
+    before, waited, done = seen(), threading.Event(), []
+    with models.locked(voices / "voices.lock"):
+        worker = threading.Thread(target=lambda: done.append(calls[write](waited.set)))
+        worker.start()
+        assert waited.wait(5) and not done and seen() == before
+    worker.join(5)
+    assert done and seen() != before

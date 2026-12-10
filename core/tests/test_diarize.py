@@ -249,7 +249,10 @@ def test_the_words_take_the_speaker_of_the_turn_they_are_in_and_the_exports_name
                               [6, 7, 4710, 5500, "not what", 0], [8, 10, 6290, 7860, "your country can", 1],
                               [11, 12, 8640, 9430, "do for", 0], [13, 13, 10210, 10210, "you.", 1]]
     assert t["overlaps"] == [[2, [1]]] and list(t) == ["language", "speakers", "words", "sentences", "overlaps"]
-    assert p["speakers"] == [{**s, "words": 7} for s in t["speakers"]]
+    # Without a voice library or edits.json, each named "Speaker <letter>", by no one, compared with no one
+    assert p["speakers"] == [{**s, "words": 7, "name": f"Speaker {s['letter']}", "person": None, "by": None,
+                              "score": None} for s in t["speakers"]]
+    assert p["questions"] == []
     assert p["attach"] == {"in_turn": 14, "nearest": 0, "joined": 0, "unlabelled": 0, "unit": 0, "overlapped": 1,
                            "short_runs": 2, "short_runs_in_overlap": 0}
     assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == (SPEAKERS_SRT, SPEAKERS_TEXT)
@@ -268,7 +271,8 @@ def test_one_speaker_gets_no_names_and_words_far_from_its_turns_are_warned_by_th
     # 8 words in the turn, 2 within 0.5 s of it, 8 joined to them within 2 s; 13 hosts and their 13 " ?" without
     assert p["attach"] == {"in_turn": 8, "nearest": 2, "joined": 8, "unlabelled": 13, "unit": 13, "overlapped": 0,
                            "short_runs": 0, "short_runs_in_overlap": 0}
-    assert p["speakers"] == [{"label": "speaker_1", "letter": "A", "seconds": 2.0, "words": 18}]
+    assert p["speakers"] == [{"label": "speaker_1", "letter": "A", "seconds": 2.0, "words": 18, "name": "Speaker A",
+                              "person": None, "by": None, "score": None}]
     # Counted in words, not hosts: 13 hosts alone would be under 20
     assert p["warnings"] == ["26 words (59.1%) have no speaker: nemo-speech found none at or near them"]
     # Cut at punctuation alone, and the subtitles as without speakers: no names, and times alone in the text
@@ -343,7 +347,9 @@ def test_the_speakers_are_listed_and_indexed_in_letter_order_and_overlaps_by_ind
     assert [s[4:] for s in t["sentences"]] == [["One two", 1], ["three", 2], ["four.", 0]]
     # "two", in speaker_2's turn, is also in speaker_1's and speaker_3's, C and A
     assert t["overlaps"] == [[1, [0, 2]], [2, [0]]]
-    assert pipeline._project_speakers(said) == [{**s, "words": n} for s, n in zip(t["speakers"], [1, 2, 1])]
+    assert pipeline._project_speakers(said) == [
+        {**s, "words": n, "name": f"Speaker {s['letter']}", "person": None, "by": None, "score": None}
+        for s, n in zip(t["speakers"], [1, 2, 1])]
 
 
 def test_the_letters_go_by_the_speech_each_speaker_has_alone():

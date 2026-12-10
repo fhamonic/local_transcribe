@@ -122,7 +122,8 @@ def speaker_starts(texts: list[str], labels: list[str | None]) -> list[int]:
     """The sentence starts of split_on_punctuation() and, when two labels or more have words, every index where a
     word's label differs from the word before it (None counts as a label there): each sentence then has one label, or
     None. With one label or none, the starts are split_on_punctuation()'s alone, so a one-speaker video keeps the
-    subtitles it had without speakers."""
+    subtitles it had without speakers. Given each word's speaker's display name instead of its label, two labels of
+    one name are one speaker."""
     starts = split_on_punctuation(texts)
     if len(set(labels) - {None}) < 2:
         return starts

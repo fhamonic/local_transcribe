@@ -1,5 +1,5 @@
-# local-transcribe settings: the choices that shape the subtitles, the text, the speakers' names and
-# their voiceprints.
+# local-transcribe settings: the choices that shape the subtitles, the text, the speakers' names,
+# their voiceprints and naming them by voice.
 #
 # This file comes with the program and holds this version's defaults, each with what it does, why
 # it has its value, and when a video may want another. Do not edit it: each version replaces it.
@@ -100,8 +100,8 @@ paragraph_max_ms = 60000
 
 [voices]
 
-# Each speaker gets a voiceprint, made from the speech they have alone, while no one else speaks: a
-# later version compares voiceprints to tell who speaks from one video to the next. A voiceprint is
+# Each speaker gets a voiceprint, made from the speech they have alone, while no one else speaks: it
+# is compared with the voices of the voice library to name the speaker. A voiceprint is
 # made from at most 20 stretches of that speech, of 1 s or more each, and from at most 10 s of each
 # stretch; a speaker whose voiceprint would be made from less than this gets none. Up to 10000,
 # that means a speaker with less than this of speech alone, counting only the stretches of 1 s or
@@ -113,6 +113,70 @@ paragraph_max_ms = 60000
 # less reliable. A change makes the voiceprints again on the next run. From 1000 to 60000.
 min_speech_ms = 2000
 
+# A speaker is named by voice, as a person of the voice library, when their voiceprint scores this
+# or more against that person's voice (a cosine, up to 1), with the two conditions below. On
+# Milestone 0's recordings, the speakers of the person heard in most of them scored 0.741 to 0.979
+# against that person's voice from other recordings (342 pairs), and two different people 0.512 at
+# most; a guest heard again in another recording scored 0.693, and listening confirmed that it was
+# the same person. Without the lead rule below, nemo-speech's speakers gave a registered guest's
+# name to 14.4% of other people's words at 0.5, and to 1.35% at 0.6. Raising it names fewer
+# speakers and asks about more; lowering it can name more, with more mistakes. ask_min_score may not
+# be above it: to go under ask_min_score (0.5 by default), lower that too. From 0.3 to 0.95.
+name_min_score = 0.6
+
+# And only when it scores at least this much more against that person than against the next best
+# one: a speaker close to two people is asked which of them it is. 0.1 is the margin of Milestone
+# 0's voice check. With one person to compare with (one in the library, say), the next best scores
+# 0, so the lead asked is the score itself: such a speaker must score at least the larger of this
+# and name_min_score to be named. Raising it names fewer speakers close to two people and asks about
+# more; lowering it names more of them, at the risk of naming the wrong one of two people with close
+# voices. At 0, the lead never holds a name back and "X or Y?" is never asked. From 0 to 0.5.
+name_min_lead = 0.1
+
+# A speaker that is not named by voice is asked about ("is this X?", or "X or Y?" when two people
+# score this or more, close to each other), with the commands that answer, when it scores this or
+# more against a person. On Milestone 0's recordings, no question would have been right: at 0.45,
+# 7.6 wrong questions per run of 18 recordings; at 0.5, 2.8. Lowering it asks more often, with more
+# wrong questions; raising it asks less often, and a speaker it no longer asks about stays unnamed,
+# with no question. From 0.3 to name_min_score.
+ask_min_score = 0.5
+
+# A speaker is named by voice only when their voiceprint was made from this much speech or more
+# (see min_speech_ms); with less, a match is only asked about. A voiceprint of little speech is
+# unreliable: on Milestone 0's recordings, a speaker with 2.2 s scored 0.507 against another
+# person. At 10000, a match from under 10 s is only asked about. Raising it asks about more matches
+# instead of naming them; lowering it names speakers whose voiceprints were made from less speech,
+# less reliable. From 2000 to 120000.
+name_min_speech_ms = 10000
+
+# A sample added to a person already in the library must score this or more against their voice,
+# or it is refused, unless the command says that it is theirs (--same-person): two people may share
+# a name. On Milestone 0's recordings, 0 of 342 samples of one person would have been refused, and
+# the only other person scoring above it was the guest that listening found to be the same person.
+# `local-transcribe voices list` points out a sample under it against the person's others. Raising
+# it refuses more samples, the person's own included, which then need --same-person, and the list
+# points out more; lowering it lets in more of another person's voice (a shared name, or a wrong
+# one), and each such sample moves the voice the person is recognised by. From 0.3 to 0.95.
+same_person_min_score = 0.6
+
+# A person names one speaker of a video by voice. Another speaker that scores for them too is named
+# them as well only when the two speakers' voiceprints score this or more against each other and
+# they barely speak at once (twin_max_overlap_share); else it is asked "is this X too?". On
+# Milestone 0's recordings, two speakers nemo-speech made of one person in one recording, both
+# with voiceprints of 10 s of speech or more, scored 0.79 to 0.82 against each other, and two
+# people 0.43 at most. Raising it asks "is this X too?" more often instead of naming; lowering it
+# names more such speakers without asking, so two people who both score for that person are more
+# likely both to get that person's name. From 0.3 to 0.95.
+twin_min_score = 0.6
+
+# The share of the shorter speaker's time that the two may speak at once, for the rule above: 0.1
+# is 10%. With nemo-speech, one person's two speakers, both with voiceprints of 10 s of speech or
+# more, overlapped 0.4% to 1.9% of it; with another engine (pyannote), up to 10%. Raising it names
+# more such speakers without asking, even ones that speak at once more, as two people do; lowering
+# it asks "is this X too?" more often. At 0, any time the two speak at once makes it a question; at
+# 1, it never does. From 0 to 1.
+twin_max_overlap_share = 0.1
+
 # Not here, on purpose:
 #   - how Whisper is asked to transcribe, and nemo-speech's preset: they are part of what tells
 #     whether a transcription or the speakers already found can be reused, so a change would redo
@@ -123,5 +187,5 @@ min_speech_ms = 2000
 #     gives no length, not a choice;
 #   - how sure the language detection must be;
 #   - how a voiceprint is made (which stretches of a speaker's speech, how many, how long, the model
-#     and its features): voiceprints of different videos, and later those of registered voices,
-#     are compared with each other, so they must all be made the same way.
+#     and its features): voiceprints of different videos, and those of the voice library, are
+#     compared with each other, so they must all be made the same way.

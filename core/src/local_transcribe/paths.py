@@ -1,4 +1,4 @@
-"""Where the app keeps its engines and models."""
+"""Where the app keeps its engines, models and voice library."""
 import os
 import sys
 from pathlib import Path
@@ -17,6 +17,11 @@ def data_dir() -> Path:
 
 def models_dir() -> Path:
     return Path(os.environ["LT_MODELS_DIR"]) if os.environ.get("LT_MODELS_DIR") else data_dir() / "models"
+
+
+def voices_dir() -> Path:
+    """The voice library: LT_VOICES_DIR, else the data folder's voices/."""
+    return Path(os.environ["LT_VOICES_DIR"]) if os.environ.get("LT_VOICES_DIR") else data_dir() / "voices"
 
 
 def whisper_server(explicit: str | None = None) -> Path:

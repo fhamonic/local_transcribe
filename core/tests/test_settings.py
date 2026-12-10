@@ -35,7 +35,10 @@ def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants
         "speakers.name": "Speaker {letter}", "speakers.nearest_ms": 500, "speakers.join_gap_ms": 2000,
         "speakers.unlabelled_warn_share": 0.02, "speakers.unlabelled_warn_min_words": 20,
         "subtitles.max_line": 42, "subtitles.min_cue_ms": 1000, "subtitles.max_cue_ms": 7000,
-        "text.paragraph_pause_ms": 2000, "text.paragraph_max_ms": 60000, "voices.min_speech_ms": 2000}
+        "text.paragraph_pause_ms": 2000, "text.paragraph_max_ms": 60000, "voices.min_speech_ms": 2000,
+        "voices.name_min_score": 0.6, "voices.name_min_lead": 0.1, "voices.ask_min_score": 0.5,
+        "voices.name_min_speech_ms": 10000, "voices.same_person_min_score": 0.6, "voices.twin_min_score": 0.6,
+        "voices.twin_max_overlap_share": 0.1}
     assert (speakers.DISPLAY, speakers.NEAREST_MS, speakers.JOIN_GAP_MS) == ("Speaker {letter}", 500, 2000)
     assert (pipeline.UNLABELLED_WARN_SHARE, pipeline.UNLABELLED_WARN_MIN) == (0.02, 20)
     assert (srt.MAX_LINE, srt.MIN_CUE_MS, srt.MAX_CUE_MS, srt.MAX_LINES) == (42, 1000, 7000, 2)
@@ -50,7 +53,10 @@ def test_the_allowed_values():
         "speakers.unlabelled_warn_share": (0, 1), "speakers.unlabelled_warn_min_words": (0, 1_000_000),
         "subtitles.max_line": (33, 80), "subtitles.min_cue_ms": (0, 30000), "subtitles.max_cue_ms": (1000, 30000),
         "text.paragraph_pause_ms": (0, 3_600_000), "text.paragraph_max_ms": (1000, 3_600_000),
-        "voices.min_speech_ms": (1000, 60000)}
+        "voices.min_speech_ms": (1000, 60000), "voices.name_min_score": (0.3, 0.95), "voices.name_min_lead": (0, 0.5),
+        "voices.ask_min_score": (0.3, 0.95), "voices.name_min_speech_ms": (2000, 120000),
+        "voices.same_person_min_score": (0.3, 0.95), "voices.twin_min_score": (0.3, 0.95),
+        "voices.twin_max_overlap_share": (0, 1)}
 
 
 def test_the_shipped_file_explains_each_setting_and_says_its_range():
@@ -68,7 +74,9 @@ def test_the_shipped_file_explains_each_setting_and_says_its_range():
             assert len(above) >= 2
             if "range" in f.metadata:
                 low, high = f.metadata["range"]
-                assert " ".join(above).endswith(f"From {low} to {'max_cue_ms' if key == 'min_cue_ms' else high}.")
+                # Two have a setting for their highest
+                high = {"min_cue_ms": "max_cue_ms", "ask_min_score": "name_min_score"}.get(key, high)
+                assert " ".join(above).endswith(f"From {low} to {high}.")
 
 
 def test_without_files_every_setting_is_its_default(tmp_path):
@@ -144,8 +152,10 @@ def numeric():
 @pytest.mark.parametrize("section, key, kind, low, high", numeric())
 def test_each_number_is_taken_at_its_bounds_and_refused_beyond(tmp_path, section, key, kind, low, high):
     for value in (low, high):
-        # min_cue_ms is at most max_cue_ms, and the name half a line: room is made for them
-        extra = {"min_cue_ms": "max_cue_ms = 30000\n", "max_line": '[speakers]\nname = "{letter}"\n'}.get(key, "")
+        # min_cue_ms is at most max_cue_ms, the name half a line, and the ask floor at most the naming score: room is
+        # made for them
+        extra = {"min_cue_ms": "max_cue_ms = 30000\n", "max_line": '[speakers]\nname = "{letter}"\n',
+                 "ask_min_score": "name_min_score = 0.95\n", "name_min_score": "ask_min_score = 0.3\n"}.get(key, "")
         chosen = load(tmp_path, project=f"[{section}]\n{key} = {value}\n{extra}")
         assert getattr(getattr(chosen.settings, section), key) == value
         assert type(getattr(getattr(chosen.settings, section), key)) is kind
@@ -229,6 +239,21 @@ def test_the_shortest_subtitle_may_not_be_longer_than_the_longest(tmp_path):
                             "4999: it may be 4999 at most")
 
 
+def test_the_ask_floor_may_not_be_above_the_naming_score(tmp_path):
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    chosen = load(tmp_path, user="[voices]\nask_min_score = 0.7\n", project="[voices]\nname_min_score = 0.7\n")
+    assert (chosen.settings.voices.ask_min_score, chosen.settings.voices.name_min_score) == (0.7, 0.7)
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, user="[voices]\nask_min_score = 0.7\n", project="[voices]\nname_min_score = 0.65\n")
+    assert str(e.value) == (f"{user} and {project}: voices.ask_min_score = 0.7 is more than voices.name_min_score = "
+                            "0.65: it may be 0.65 at most")
+    # Set alone, against the other's default: that file alone is named
+    user.unlink()
+    with pytest.raises(SettingsError, match=f"^{re.escape(str(project))}: voices.ask_min_score = 0.5 is more than "
+                                            "voices.name_min_score = 0.45"):
+        load(tmp_path, project="[voices]\nname_min_score = 0.45\n")
+
+
 def test_a_refused_data_folders_file_is_refused_whatever_the_project_folders_says(tmp_path):
     with pytest.raises(SettingsError, match=f"^{re.escape(str(tmp_path / 'data/settings.toml'))}: "):
         load(tmp_path, user="[speakers]\nnearest_ms = -1\n", project="[speakers]\nnearest_ms = 100\n")
@@ -239,7 +264,9 @@ def uncommented(template: str, key: str, value: str) -> str:
     return template.replace(line + "\n", f"{key} = {value}\n")
 
 
-OTHER = {"name": '"Voix {letter}"', "unlabelled_warn_share": "0.5", "max_line": "60", "min_cue_ms": "700"}
+OTHER = {"name": '"Voix {letter}"', "unlabelled_warn_share": "0.5", "max_line": "60", "min_cue_ms": "700",
+         "name_min_score": "0.7", "name_min_lead": "0.2", "ask_min_score": "0.55", "name_min_speech_ms": "20000",
+         "same_person_min_score": "0.7", "twin_min_score": "0.7", "twin_max_overlap_share": "0.2"}
 
 
 @pytest.mark.parametrize("video", [False, True])
@@ -379,7 +406,7 @@ CHANGED = settings.Settings(
                       unlabelled_warn_min_words=1),
     settings.Subtitles(max_line=33, min_cue_ms=100, max_cue_ms=2000),
     settings.Text(paragraph_pause_ms=1000, paragraph_max_ms=1000),
-    settings.Voices(min_speech_ms=1000))
+    replace(settings.DEFAULTS.voices, min_speech_ms=1000))
 
 
 def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):

@@ -1,15 +1,18 @@
 """With the voices extra and WeSpeaker's model: the voiceprints of two_voices.mp3's two speakers, as the real
-nemo-speech finds them, and the Embedder's session, made from the model's bytes, against one made from its path.
-Skipped without the extra and LT_MODELS_DIR (see conftest.py), and the first without LT_NEMO_SPEECH."""
+nemo-speech finds them, and the Embedder's session, made from the model's bytes, against one made from its path; and
+with both real engines, a voice registered from one project named by voice in another. Skipped without the extra and
+LT_MODELS_DIR (see conftest.py), the first and the last without LT_NEMO_SPEECH, and the last without whisper-server's
+LT_WHISPER_SERVER."""
+import json
 import math
 import os
 import shutil
 
 import pytest
 
-from local_transcribe import diarize, nemo, supervisor, voiceprint
-from conftest import NEMO_MODEL
-from test_engine_nemo import no_downloads, run, two_voices  # noqa: F401  no_downloads: the data folder in tmp_path
+from local_transcribe import cli, diarize, library, nemo, supervisor, voiceprint
+from conftest import NEMO_MODEL, ffmpeg_or_skip
+from test_engine_nemo import FIXTURES, no_downloads, run, two_voices  # noqa: F401  no_downloads: the data folder
 
 pytestmark = pytest.mark.engine
 SR = voiceprint.SR
@@ -64,3 +67,40 @@ def test_the_session_from_the_models_bytes_in_a_folder_of_any_name_gives_the_vec
     # Under 0.5 s, WeSpeaker's output would be NaN: the row is, without running it
     (short,) = embedder.embed([pieces[0][:2 * voiceprint.MIN_EMBED_SAMPLES - 2]])
     assert all(math.isnan(x) for x in short)
+
+
+def test_a_voice_registered_from_one_project_names_its_speaker_by_voice_in_another(engine, nemo_engine, voices,
+                                                                                   tmp_path, capsys):
+    ffmpeg_or_skip()
+    server, models_dir = engine
+    binary, _ = nemo_engine
+    video = FIXTURES / "two_voices.mp3"
+
+    def transcribe(out) -> dict:
+        args = ["transcribe", str(video), "-o", str(out), "--model", "large-v3-turbo-q8_0", "--whisper-server",
+                str(server), "--nemo-speech", str(binary), "--models-dir", str(models_dir)]
+        assert cli.main(args) == 0, capsys.readouterr().err
+        return json.loads((out / "project.json").read_text(encoding="utf-8"))
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    p = transcribe(first)
+    # The voice of 25.9 s is A; the one of 11 s, B, is never registered
+    assert [s["letter"] for s in sorted(p["speakers"], key=lambda s: -s["seconds"])] == ["A", "B"]
+    capsys.readouterr()
+    assert cli.main(["name", str(first), "A", "Zorblat", "--register"]) == 0
+    assert library.CONSENT in capsys.readouterr().err.splitlines()
+    # Ranges of the same voice in the file, with the real Embedder: a second sample, which must score the first (E3)
+    assert cli.main(["voices", "add", "Zorblat", "--file", str(video), "--range", "0:10-0:20", "--range", "0:20-0:30",
+                     "--models-dir", str(models_dir)]) == 0
+    added = capsys.readouterr().err.splitlines()[-1]
+    assert added.startswith("the voiceprint of two_voices.mp3 at 0:10-0:20, 0:20-0:30 is now a sample of Zorblat ("
+                            ), added
+    (person,) = library.read().people
+    assert [s["source"]["kind"] for s in person.samples] == ["project-speaker", "file-ranges"]
+    q = transcribe(second)
+    err = capsys.readouterr().err.splitlines()
+    assert [(s["letter"], s["name"], s["by"]) for s in q["speakers"]] == [("A", "Zorblat", "voice"),
+                                                                          ("B", "Speaker B", None)], err
+    assert any(line.startswith("named by voice: A Zorblat (") for line in err), err
+    assert "Zorblat: " in (second / "two_voices.srt").read_text(encoding="utf-8")
+    assert library.registry()[q["id"]] == {"folder": str(second), "people": [person.id]}

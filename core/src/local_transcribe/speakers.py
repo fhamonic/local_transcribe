@@ -172,11 +172,20 @@ def seconds(exclusive: dict) -> dict[str, float]:
     return {label: sum(b - a for a, b in _ms(turns)) / 1000 for label, turns in exclusive.items()}
 
 
-def names(sentence_labels: list[str | None], letters: dict[str, str], name: str = DISPLAY) -> list[str | None] | None:
-    """srt.cues()'s and text.render()'s `names`: each sentence's display name (`name` with its label's letter in place
-    of settings.LETTER), or None for a sentence without a speaker. None when fewer than two labels have sentences: one
-    speaker gets no prefixes."""
-    if len(set(sentence_labels) - {None}) < 2:
-        return None
+def display(letters: dict[str, str], name: str = DISPLAY, named: dict[str, str] | None = None) -> dict[str, str]:
+    """{label: its display name} for the labels of `letters`: its name in `named`, else `name` with its letter in place
+    of settings.LETTER."""
+    named = named or {}
     # Not str.format(): the name is the user's text
-    return [None if label is None else name.replace(settings.LETTER, letters[label]) for label in sentence_labels]
+    return {label: named[label] if label in named else name.replace(settings.LETTER, letter)
+            for label, letter in letters.items()}
+
+
+def names(sentence_labels: list[str | None], letters: dict[str, str], name: str = DISPLAY,
+          named: dict[str, str] | None = None) -> list[str | None] | None:
+    """srt.cues()'s and text.render()'s `names`: each sentence's display name (display()'s), or None for a sentence
+    without a speaker. None when fewer than two display names have sentences: one speaker, or two labels of one name,
+    get no prefixes."""
+    shown = display(letters, name, named)
+    said = [None if label is None else shown[label] for label in sentence_labels]
+    return said if len(set(said) - {None}) >= 2 else None

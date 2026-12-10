@@ -91,7 +91,8 @@ class Run:
         monkeypatch.setenv("FAKE_NEMO_RECORD", str(self.nemo_record))
         gpus(monkeypatch, GPUS)
         for var in ("FAKE_WHISPER_FAULTS", "FAKE_WHISPER_LANGUAGES", "FAKE_WHISPER_TEXT", "FAKE_WHISPER_DRIVER_GPUS",
-                    "FAKE_NEMO_FAULTS", "FAKE_NEMO_SEGMENTS", "FAKE_NEMO_DRIVER_GPUS", "LT_NEMO_SPEECH"):
+                    "FAKE_NEMO_FAULTS", "FAKE_NEMO_SEGMENTS", "FAKE_NEMO_DRIVER_GPUS", "LT_NEMO_SPEECH",
+                    "LT_VOICES_DIR"):
             monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
         monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])  # the fake shows every driver the same GPUs
@@ -828,14 +829,35 @@ def test_redo_extracts_and_transcribes_again_and_keeps_the_id(run):
     assert p["reused"] == [] and p["id"] == first["id"]
 
 
-def test_a_folder_given_for_another_source_gets_a_new_id(run):
+def test_a_folder_given_for_another_source_gets_a_new_id_unless_it_holds_decisions_on_that_sources_speakers(run):
     folder = run(out=run.tmp / "project")
     first = project(folder)
+    sha = pipeline._turns_sha256(json.loads((folder / "diarization.json").read_text(encoding="utf-8")))
+    (folder / "edits.json").write_text(json.dumps({"format": 1, "speakers": {"turns_sha256": sha, "labels": {
+        "speaker_1": {"name": "Zorblat", "turns": [[0, 1000]]}}, "removed": []}}))
+    files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
+    # Carried to another video's speakers, they would name its speakers after this one's
     other = run.video("videos/other.mp3")  # the same samples
+    with pytest.raises(ValueError, match=re.escape(
+            f"{folder / 'edits.json'} holds decisions on the speakers of {run.source}, whose project the folder "
+            "holds: to replace that project with other.mp3's, delete edits.json; or choose another output folder")):
+        run(source=other, out=folder)
+    # Its video gone, and another of another length: refused as well
+    renamed = run.source.rename(run.source.with_name("renamed.mp3"))
+    shorter = run.tmp / "videos/shorter.mp3"
+    subprocess.run([media.tool("ffmpeg"), "-v", "error", "-i", str(other), "-t", "5", "-c", "copy", str(shorter)],
+                   check=True)
+    with pytest.raises(ValueError, match=re.escape("holds decisions on the speakers of")):
+        run(source=shorter, out=folder)
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()} == files
+    # Renamed since, the same recording: its decisions follow it
+    run(source=renamed, out=folder)
+    assert "Zorblat: " in (folder / "renamed.srt").read_text(encoding="utf-8")
+    (folder / "edits.json").write_text('{"format": 1}')  # no decision: nothing to carry
     run(source=other, out=folder)
     p = project(folder)
     assert p["id"] != first["id"] and p["source"]["path"] == str(other)
-    assert run.work()[:2] == (2, 1) and p["reused"] == ["transcribe", "diarize"]
+    assert p["reused"] == ["transcribe", "diarize"]
 
 
 def test_a_failed_transcription_keeps_the_audio_and_the_earlier_result(run):
@@ -1512,5 +1534,5 @@ def test_the_settings_files_shape_the_subtitles_and_the_text_and_project_json_re
         "speakers": {"name": "Intervenant {letter}", "nearest_ms": 500, "join_gap_ms": 400,
                      "unlabelled_warn_share": 0.18, "unlabelled_warn_min_words": 4},
         "subtitles": {"max_line": 34, "min_cue_ms": 1000, "max_cue_ms": 7000},
-        "text": {"paragraph_pause_ms": 1500, "paragraph_max_ms": 2000}, "voices": {"min_speech_ms": 2000}}
+        "text": {"paragraph_pause_ms": 1500, "paragraph_max_ms": 2000}, "voices": asdict(settings.DEFAULTS.voices)}
     assert list(p).index("settings") == list(p).index("attach") + 1

@@ -1,6 +1,6 @@
-"""The choices that shape the subtitles, the text, the speakers' names and their voiceprints: their defaults, in the
-settings.toml that comes with the package and explains each of them, and the users' settings.toml files that change
-them, the data folder's for every video and a project folder's for its video."""
+"""The choices that shape the subtitles, the text, the speakers' names, their voiceprints and naming them by voice:
+their defaults, in the settings.toml that comes with the package and explains each of them, and the users'
+settings.toml files that change them, the data folder's for every video and a project folder's for its video."""
 import json
 import re
 import unicodedata
@@ -52,7 +52,16 @@ class Text:
 
 @dataclass(frozen=True)
 class Voices:
+    """The voiceprints' least speech, and the scores and speech with which naming.decide() names speakers by voice,
+    asks about them, and library.add() takes a sample of a person."""
     min_speech_ms: int = _within(1000, 60000)
+    name_min_score: float = _within(0.3, 0.95)
+    name_min_lead: float = _within(0, 0.5)
+    ask_min_score: float = _within(0.3, 0.95)  # and at most name_min_score, checked once the files are merged
+    name_min_speech_ms: int = _within(2000, 120000)
+    same_person_min_score: float = _within(0.3, 0.95)
+    twin_min_score: float = _within(0.3, 0.95)
+    twin_max_overlap_share: float = _within(0, 1)
 
 
 @dataclass(frozen=True)
@@ -211,6 +220,11 @@ def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
         raise SettingsError(f"{files('subtitles.min_cue_ms', 'subtitles.max_cue_ms')}: subtitles.min_cue_ms = "
                             f"{t.min_cue_ms} is more than subtitles.max_cue_ms = {t.max_cue_ms}: it may be "
                             f"{t.max_cue_ms} at most")
+    v = made.voices
+    if v.ask_min_score > v.name_min_score:
+        raise SettingsError(f"{files('voices.ask_min_score', 'voices.name_min_score')}: voices.ask_min_score = "
+                            f"{shown(v.ask_min_score)} is more than voices.name_min_score = {shown(v.name_min_score)}: "
+                            f"it may be {shown(v.name_min_score)} at most")
     return made
 
 

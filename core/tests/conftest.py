@@ -13,6 +13,13 @@ ENGINES = ("whisper", "nemo", "voices")  # the names LT_REQUIRE_ENGINE takes
 NO_EXTRA = "the voices extra is not installed"
 
 
+@pytest.fixture(autouse=True)
+def no_voices_dir(monkeypatch):
+    # paths.voices_dir() takes LT_VOICES_DIR over LT_DATA_DIR: one exported in the shell would lead a test that sets
+    # only LT_DATA_DIR to write in that library. A test of LT_VOICES_DIR sets it itself.
+    monkeypatch.delenv("LT_VOICES_DIR", raising=False)
+
+
 def _required_names() -> set[str]:
     value = os.environ.get("LT_REQUIRE_ENGINE", "").strip()
     if value in ("", "0"):

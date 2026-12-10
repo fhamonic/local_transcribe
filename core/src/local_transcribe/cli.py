@@ -1,5 +1,6 @@
 """Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, `local-transcribe settings [VIDEO]`,
-and `local-transcribe VIDEO`, which is what a video dropped on the executable gives."""
+`local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename`, and `local-transcribe VIDEO`, which
+is what a video dropped on the executable gives."""
 import argparse
 import ctypes
 import os
@@ -10,10 +11,11 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import diarize, nemo, paths, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
+from local_transcribe import (diarize, library, nemo, paths, pipeline, proc, settings, supervisor, voiceprint, vulkan,
+                              whisper)
 from local_transcribe.proc import EngineError
 
-COMMANDS = ("transcribe", "devices", "settings")
+COMMANDS = ("transcribe", "devices", "settings", "name", "voices")
 
 
 class Console:
@@ -41,6 +43,33 @@ def device(text: str) -> str:
     if not re.fullmatch(r"auto|cpu|gpu:\d+", text):
         raise argparse.ArgumentTypeError(f"{text!r}: use auto, cpu or gpu:N")
     return text
+
+
+def _ms(text: str) -> int:
+    """[[h:]m:]s[.fff] in milliseconds, minutes and seconds under 60 after a colon. Raises ValueError, saying how to
+    write it."""
+    parts = text.split(":")
+    if not 1 <= len(parts) <= 3 or not all(re.fullmatch(r"\d+", x) for x in parts[:-1]) or not re.fullmatch(
+            r"\d+(\.\d{1,3})?", parts[-1]):
+        raise ValueError("use start-end, each as [h:]m:ss or seconds, such as 1:02-1:15")
+    if any(float(x) >= 60 for x in parts[1:]):
+        raise ValueError("minutes and seconds after a colon must be under 60")
+    whole = 0
+    for part in parts[:-1]:
+        whole = 60 * (whole + int(part))
+    return round(1000 * (whole + float(parts[-1])))
+
+
+def time_range(text: str) -> tuple[int, int]:
+    """"1:02-1:15" as (62000, 75000) ms."""
+    start, _, end = text.partition("-")
+    try:
+        a, b = _ms(start.strip()), _ms(end.strip())
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r}: {e}")
+    if a >= b:
+        raise argparse.ArgumentTypeError(f"{text!r}: the end must come after the start")
+    return a, b
 
 
 def parser() -> argparse.ArgumentParser:
@@ -76,7 +105,63 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("source", nargs="?", type=Path, help="the video whose own settings file to write (default: the data "
                                                         "folder's, for every video)")
     s.add_argument("-o", "--out", type=Path, help="the video's project folder, as transcribe -o gives it")
+    n = sub.add_parser("name", help="name a project's speakers again with the voice library and your decisions, after "
+                                    "the one given, and write its subtitles and text again")
+    n.add_argument("project", type=Path, help="the project folder")
+    n.add_argument("speaker", nargs="?", metavar="B", help="a speaker, by its letter as the subtitles show it, or its "
+                                                           "label")
+    n.add_argument("person", nargs="?", metavar="NAME", help="the speaker's name: a person of the voice library, or "
+                                                             "any other name")
+    n.add_argument("--register", action="store_true", help="also store the speaker's voiceprint in the voice library, "
+                                                           "as a sample of NAME's voice, with their agreement")
+    n.add_argument("--same-person", action="store_true", help="with --register: store it even when it does not sound "
+                                                              "like NAME's other samples")
+    n.add_argument("--not", dest="refuse", metavar="NAME", help="NAME, a person of the voice library, is never "
+                                                                "proposed for the speaker")
+    n.add_argument("--unnamed", action="store_true", help="the speaker stays unnamed, never named by voice")
+    n.add_argument("--auto", action="store_true", help="drop your decision on the speaker, who is named by voice again "
+                                                       "(the people refused with --not stay refused)")
+    v = sub.add_parser("voices", help="the voice library: the people whose voices name the speakers")
+    actions = v.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="each person, with their samples")
+    a = actions.add_parser("add", help="add a sample of a person's voice, made with them when there is none, with "
+                                       "their agreement")
+    a.add_argument("person", metavar="NAME")
+    a.add_argument("--project", type=Path, help="a project folder: the sample is the voiceprint of its --speaker")
+    a.add_argument("--speaker", metavar="B", help="with --project: a speaker's letter, or its label")
+    a.add_argument("--file", type=Path, help="a video or audio file: the sample is made of its --range stretches")
+    a.add_argument("--range", dest="ranges", action="append", type=time_range, metavar="START-END",
+                   help="with --file: a stretch of NAME's speech alone, such as 1:02-1:15, 1 s or more; give several: "
+                        "20 at most are used, evenly spread")
+    a.add_argument("--same-person", action="store_true", help="add it even when it does not sound like NAME's other "
+                                                              "samples")
+    a.add_argument("--models-dir", type=Path, help="with --file: where models are kept (default: the app's data "
+                                                   "folder)")
+    r = actions.add_parser("rename", help="rename a person, and write again the projects that name them")
+    r.add_argument("old", metavar="OLD")
+    r.add_argument("new", metavar="NEW")
     return p
+
+
+def check(p: argparse.ArgumentParser, args) -> None:
+    """What argparse cannot check alone: the options that go together. A usage error exits with 2."""
+    if args.command == "name":
+        chosen = (args.person is not None) + (args.refuse is not None) + args.unnamed + args.auto
+        if args.speaker is None and (chosen or args.register or args.same_person):
+            p.error("name: give the speaker B, then NAME, --not NAME, --unnamed or --auto")
+        if args.speaker is not None and chosen != 1:
+            p.error("name: after the speaker B, give one of NAME, --not NAME, --unnamed and --auto")
+        if args.register and args.person is None:
+            p.error("name: --register goes with a NAME")
+        if args.same_person and not args.register:
+            p.error("name: --same-person goes with --register")
+    elif args.command == "voices" and args.action == "add":
+        if (args.project is None) == (args.file is None):
+            p.error("voices add: give --project DIR with --speaker B, or --file VIDEO with --range START-END")
+        if args.project is not None and (args.speaker is None or args.ranges or args.models_dir):
+            p.error("voices add: --project goes with --speaker B, and without --range or --models-dir")
+        if args.file is not None and (not args.ranges or args.speaker is not None):
+            p.error("voices add: --file goes with one --range START-END or more, and without --speaker")
 
 
 def _on_signal(signum, frame):
@@ -122,7 +207,9 @@ def main(argv=None) -> int:
     proc.suppress_error_dialogs()
     console = Console()
     try:
-        args = parser().parse_args(argv)
+        p = parser()
+        args = p.parse_args(argv)
+        check(p, args)
         with _signals_end_the_run():
             return run(args, console)
     except KeyboardInterrupt:
@@ -187,10 +274,7 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
     (project_folder(), which may refuse it), unless the file is there; then prints the settings in effect for every
     video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError, before
     anything is written."""
-    # Redirected on Windows, stdout writes the ANSI code page and fails on a character outside it (a name, a path):
-    # such a character is written as \uXXXX instead, as stderr writes it
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="backslashreplace")
+    _stdout_escapes()
     user = paths.data_dir() / settings.FILE
     project = None
     if source is not None:
@@ -213,9 +297,43 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
     return 0
 
 
+def _stdout_escapes() -> None:
+    # Redirected on Windows, stdout writes the ANSI code page and fails on a character outside it (a name, a path):
+    # such a character is written as \uXXXX instead, as stderr writes it
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
+def voices(args, console: Console) -> int:
+    """`voices list`, `voices add` and `voices rename`: they read the data folder's settings.toml alone."""
+    if args.action == "list":
+        values = settings.load(paths.data_dir() / settings.FILE).settings
+        found = library.read()
+        for name in found.unreadable:
+            console.report(f"warning: {found.folder / name} {found.why(name)}: left out")
+        _stdout_escapes()
+        for line in library.listing(found, values.voices.same_person_min_score):
+            print(line)
+    elif args.action == "add" and args.project is not None:
+        pipeline.add_from_project(args.person, args.project, args.speaker, args.same_person, console.report)
+    elif args.action == "add":
+        pipeline.add_from_file(args.person, args.file, args.ranges, args.same_person,
+                               args.models_dir or paths.models_dir(), console.report)
+    else:
+        pipeline.rename_person(args.old, args.new, console.report)
+    return 0
+
+
 def run(args, console: Console) -> int:
     if args.command == "settings":  # needs no engine
         return show_settings(args.source, args.out, console)
+    if args.command == "name":  # nor these
+        change = None if args.speaker is None else pipeline.Change(
+            args.speaker, args.person, args.register, args.same_person, args.refuse, args.unnamed, args.auto)
+        pipeline.name_project(args.project, change, console.report)
+        return 0
+    if args.command == "voices":
+        return voices(args, console)
     server = paths.whisper_server(args.whisper_server)
     # Before anything is written or listed: a path given and not found is an error, not a run without speakers
     nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", True) else None
