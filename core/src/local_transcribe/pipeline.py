@@ -1562,6 +1562,15 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
                     f"{', '.join(f'{library._clock(a)}-{library._clock(b)}' for a, b in ranges)}")], report)
 
 
+def remove_person(name: str, report=print) -> None:
+    """`voices remove NAME`: the person's file, with every sample of their voice, deleted, their id kept in
+    removed.json. A project drops the decisions naming them the next time `name` or `transcribe` runs on it."""
+    person = library.remove(name)
+    samples = f"{len(person.samples)} sample" + ("" if len(person.samples) == 1 else "s")
+    report(f"removed {person.name} from the voice library, with the {samples} of their voice; a project drops the "
+           "decisions naming them the next time local-transcribe name or transcribe runs on it")
+
+
 def rename_person(old: str, new: str, report=print) -> None:
     """`voices rename OLD NEW`: the person's file alone. A project names them anew the next time `name` or
     `transcribe` runs on it."""

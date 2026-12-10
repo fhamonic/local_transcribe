@@ -1,5 +1,5 @@
 """Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, `local-transcribe settings [VIDEO]`,
-`local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename`, and `local-transcribe VIDEO`, which
+`local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`, and `local-transcribe VIDEO`, which
 is what a video dropped on the executable gives."""
 import argparse
 import ctypes
@@ -144,6 +144,10 @@ def parser() -> argparse.ArgumentParser:
                                           "transcribe runs on it")
     r.add_argument("old", metavar="OLD")
     r.add_argument("new", metavar="NEW")
+    x = actions.add_parser("remove", help="remove a person and every sample of their voice; a project drops the "
+                                          "decisions naming them the next time name or transcribe runs on it")
+    x.add_argument("person", metavar="NAME")
+    x.add_argument("--yes", action="store_true", help="remove without asking: there is no undoing it")
     return p
 
 
@@ -309,7 +313,8 @@ def _stdout_escapes() -> None:
 
 
 def voices(args, console: Console) -> int:
-    """`voices list`, `voices add` and `voices rename`: they read the data folder's settings.toml alone."""
+    """`voices list`, `voices add`, `voices rename` and `voices remove`; list and add --file read the data folder's
+    settings.toml alone. remove asks first, on a terminal, unless --yes; elsewhere it needs --yes."""
     if args.action == "list":
         values = settings.load(paths.data_dir() / settings.FILE).settings
         found = library.read()
@@ -324,8 +329,22 @@ def voices(args, console: Console) -> int:
     elif args.action == "add":
         pipeline.add_from_file(args.person, args.file, args.ranges, args.same_person,
                                args.models_dir or paths.models_dir(), console.report)
-    else:
+    elif args.action == "rename":
         pipeline.rename_person(args.old, args.new, console.report)
+    else:
+        person = library.read().find(args.person)
+        if person is None:
+            raise ValueError(f"{args.person} is not in the voice library")
+        if not args.yes:
+            if sys.stdin is None or not sys.stdin.isatty():
+                raise ValueError(f"removing {person.name} cannot be undone: run it in a terminal to be asked, or add "
+                                 "--yes")
+            console.end_line()
+            print(f"remove {person.name} and every sample of their voice from the voice library? [y/N] ", end="",
+                  file=console.stream, flush=True)
+            if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+                raise ValueError(f"{person.name} is not removed")
+        pipeline.remove_person(person.name, console.report)
     return 0
 
 

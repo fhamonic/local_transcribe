@@ -372,6 +372,40 @@ def rename(old: str, new: str, folder: Path | None = None, on_wait=None) -> tupl
     return person, renamed
 
 
+def _removed_entries(folder: Path) -> list[dict] | None:
+    """removed.json's entries, as written; [] when there is none, None when it cannot be read."""
+    try:
+        data = json.loads((folder / REMOVED).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return data["removed"] if _removed(folder) is not None else None
+
+
+def remove(name: str, folder: Path | None = None, on_wait=None) -> Person:
+    """Removes the person named `name`: their id goes into removed.json (with the date, never the name), then their
+    file, with every sample of their voice, is deleted; so is the file of anyone removed before whose deletion was
+    stopped. Refused when there is no such person, or removed.json cannot be read, which would lose earlier removals."""
+    folder = paths.voices_dir() if folder is None else folder
+    if not folder.is_dir():  # no one to remove; and the lock would make the folder
+        raise Refused(f"{name} is not in the voice library")
+    with locked(folder, on_wait) as folder:
+        library = read(folder)
+        person = library.find(name)
+        if person is None:
+            raise Refused(f"{name} is not in the voice library")
+        entries = _removed_entries(folder)
+        if entries is None:
+            raise Refused(f"{folder / REMOVED} cannot be read: correct it, or move it out of {folder}, then run again")
+        entries = [*entries, {"id": person.id, "date": today()}]
+        _write(folder / REMOVED, json.dumps({"format": FORMAT, "removed": entries}, ensure_ascii=False, indent=1))
+        for entry in entries:
+            if _PERSON.fullmatch(f"{entry['id']}.json"):
+                (folder / f"{entry['id']}.json").unlink(missing_ok=True)
+    return person
+
+
 def _clock(ms: int) -> str:
     s = ms // 1000
     return (f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}") + (

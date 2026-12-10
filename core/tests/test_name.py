@@ -9,6 +9,7 @@ made on another system, registered speakers named without the voices extra, and 
 One project is made per session by a whole run with the fake engines, and copied for each test; `name` makes its
 voiceprints with the stand-in Embedder."""
 import argparse
+import io
 import json
 import math
 import re
@@ -909,6 +910,40 @@ def test_voices_list_and_rename_which_renames_the_persons_file_alone(made, capsy
     written = (path.read_bytes(), path.stat().st_mtime_ns)
     assert command(capsys, "voices", "rename", "Vexmorn", "Vexmorn") == (0, [f"renamed Vexmorn to Vexmorn{RENAMED}"])
     assert (path.read_bytes(), path.stat().st_mtime_ns) == written
+
+
+class Terminal(io.StringIO):
+    """stdin as a terminal gives it: what the user types."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_voices_remove_asks_on_a_terminal_and_a_project_drops_the_name_when_named_again(made, capsys, tmp_path,
+                                                                                         monkeypatch):
+    assert command(capsys, "name", made, "A", "Zorblat", "--register")[0] == 0
+    person = library.read().people[0]
+    file = tmp_path / f"data/voices/{person.id}.json"
+    # Without --yes: asked on a terminal, refused elsewhere; nothing removed unless the answer is yes
+    question = "remove Zorblat and every sample of their voice from the voice library? [y/N] "
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    assert command(capsys, "voices", "remove", "zorblat") == (1, [
+        "error: removing Zorblat cannot be undone: run it in a terminal to be asked, or add --yes"])
+    monkeypatch.setattr(sys, "stdin", Terminal("n\n"))
+    assert command(capsys, "voices", "remove", "Zorblat") == (1, [f"{question}error: Zorblat is not removed"])
+    assert command(capsys, "voices", "remove", "Trellum", "--yes") == (1, ["error: Trellum is not in the voice library"])
+    assert file.exists()
+    before = state(made)
+    monkeypatch.setattr(sys, "stdin", Terminal("yes\n"))
+    assert command(capsys, "voices", "remove", "Zorblat") == (0, [
+        f"{question}removed Zorblat from the voice library, with the 1 sample of their voice; a project drops the "
+        "decisions naming them the next time local-transcribe name or transcribe runs on it"])
+    assert not file.exists() and state(made) == before
+    # The project, named again: the decision naming the person removed is dropped, A is Speaker A again
+    assert command(capsys, "name", made)[1] == [
+        "A was named a person since removed from the voice library: that name is dropped", files_line(made)]
+    assert read(made / "talk.srt") == SPEAKERS_SRT
+    assert "speaker_1" not in json.loads(read(made / "edits.json"))["speakers"]["labels"]
 
 
 def test_a_name_of_60_characters_longer_than_a_line_gets_a_cue_with_the_first_word_and_the_rest_follows():

@@ -1,5 +1,5 @@
 """The voice library: its folder, the person files and the reference made per recording, adding a sample (E3, the
-duplicates) and samples together (all or nothing), renaming, the names allowed, removed.json, the samples that stand
+duplicates) and samples together (all or nothing), renaming, removing, the names allowed, removed.json, the samples that stand
 for a project's speakers, the registry of earlier builds ignored, `voices list`'s lines and the lock."""
 import json
 import math
@@ -180,6 +180,32 @@ def test_rename_keeps_the_person_and_refuses_another_persons_name(voices):
         library.rename("Trellum", "Grozzik")
     with pytest.raises(Refused, match="may not start or end with a space"):
         library.rename("Vexmorn", "Grozzik ")
+
+
+def test_remove_deletes_the_persons_file_and_keeps_only_their_id_and_the_date(voices, monkeypatch):
+    monkeypatch.setattr(library, "today", lambda: "2026-12-11")
+    with pytest.raises(Refused, match="^Zorblat is not in the voice library$"):
+        library.remove("Zorblat")
+    assert not voices.exists()  # no library made to refuse
+    gone = library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6).person
+    kept = library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6).person
+    assert library.remove("zorblat") == gone
+    assert not (voices / f"{gone.id}.json").exists() and library.read().people == [kept]
+    assert json.loads((voices / "removed.json").read_text(encoding="utf-8")) == {
+        "format": 1, "removed": [{"id": gone.id, "date": "2026-12-11"}]}
+    if os.name == "posix":
+        assert stat.S_IMODE((voices / "removed.json").stat().st_mode) == 0o600
+    # A removal stopped between its two writes left the file: the next removal deletes it
+    (voices / f"{gone.id}.json").write_text(json.dumps(gone.content()), encoding="utf-8")
+    library.remove("Quibbix")
+    assert sorted(p.name for p in voices.iterdir()) == ["removed.json", "voices.lock"]
+    assert [e["id"] for e in json.loads((voices / "removed.json").read_text())["removed"]] == [gone.id, kept.id]
+    # A removed.json that cannot be read would lose the removals it holds: refused, with nothing written
+    vexmorn = library.add("Vexmorn", sample({2: 1.0}, "r3"), same_person=False, min_score=0.6).person
+    (voices / "removed.json").write_text("{", encoding="utf-8")
+    with pytest.raises(Refused, match=f"^{voices / 'removed.json'} cannot be read: correct it, or move it out of "):
+        library.remove("Vexmorn")
+    assert (voices / f"{vexmorn.id}.json").exists() and (voices / "removed.json").read_text() == "{"
 
 
 def test_a_removed_person_is_never_read_and_files_that_are_not_people_are_told(voices):
@@ -374,7 +400,7 @@ def test_a_score_just_under_its_limit_is_shown_under_it(voices):
     assert [library._under(x, 0.6) for x in (0.58, 0.3, 0.59996)] == ["0.58", "0.30", "0.59996"]
 
 
-@pytest.mark.parametrize("write", ["add", "rename", "add_all"])
+@pytest.mark.parametrize("write", ["add", "rename", "add_all", "remove"])
 def test_a_write_waits_for_the_lock_another_holds(voices, monkeypatch, write):
     monkeypatch.setattr(models, "LOCK_POLL_S", 0.01)
     voices.mkdir(parents=True)
@@ -382,6 +408,7 @@ def test_a_write_waits_for_the_lock_another_holds(voices, monkeypatch, write):
         library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
     calls = {"add": lambda on_wait: library.add("Quibbix", sample({1: 1.0}, "r2"), False, 0.6, on_wait=on_wait),
              "rename": lambda on_wait: library.rename("Zorblat", "Vexmorn", on_wait=on_wait),
+             "remove": lambda on_wait: library.remove("Zorblat", on_wait=on_wait),
              "add_all": lambda on_wait: library.add_all([("Quibbix", sample({1: 1.0}, "r2")),
                                                          ("Vexmorn", sample({2: 1.0}, "r3"))], False, 0.6,
                                                         on_wait=on_wait)}
