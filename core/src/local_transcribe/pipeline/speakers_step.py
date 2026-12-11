@@ -25,7 +25,7 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
     keep = (logfiles._result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
             + logfiles._result_logs(earlier_block, logs, folder))
     step = diarize.Diarization(binary, folder, pcm_sha256, device, None if redo else earlier, fetch, report, warn,
-                               clear_logs=lambda: logfiles._clear_logs(logs, keep), whisper_gpus=whisper_gpus)
+                               clear_logs=lambda: logfiles.clear_logs(logs, keep), whisper_gpus=whisper_gpus)
     try:
         data, record, made = step.run()
     except EngineError as e:

@@ -59,7 +59,7 @@ class Transcription:
     def __init__(self, server_bin: Path, attempts: list[supervisor.Attempt], model: str, fetch, logs: Path, report,
                  key, stored, keep: list[Path], progress=None):
         """`key(model)` is the step key a result of `model` gets; `stored(key)` the (whisper.json content, record) that
-        has it, or None; `keep` the log folders _clear_logs() spares."""
+        has it, or None; `keep` the log folders logfiles.clear_logs() spares."""
         self.server_bin, self.attempts, self.model, self.fetch = server_bin, attempts, model, fetch
         self.logs, self.report, self.progress = logs, report, progress
         self.key, self.stored, self.keep = key, stored, keep
@@ -86,7 +86,7 @@ class Transcription:
             if stored is not None:
                 return (*stored, False)
             if not cleared:
-                logfiles._clear_logs(self.logs, self.keep)
+                logfiles.clear_logs(self.logs, self.keep)
                 cleared = True
             vad = self.fetch(VAD_MODEL)
             group = list(itertools.takewhile(lambda a: self.model_for(a) == model, remaining))

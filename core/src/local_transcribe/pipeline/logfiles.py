@@ -20,7 +20,7 @@ def _remove_log(folder: Path) -> None:
         folder.rmdir()
 
 
-def _clear_logs(logs: Path, keep: list[Path]) -> None:
+def clear_logs(logs: Path, keep: list[Path]) -> None:
     # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up. `keep`,
     # the logs the step's output file and project.json name, stays until project.json names a new result. `logs` is
     # one step's: whisper's logs/attempt*, or the speakers' logs/diarize/attempt*
