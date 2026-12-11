@@ -213,6 +213,29 @@ def _windows_model_path(model: Path, folder: Path, cwd: Path) -> tuple[str, Path
     return copy.relative_to(cwd).as_posix(), copy
 
 
+def _in_ansi(text: str) -> bool:
+    """Whether `text` can be written in Windows' ANSI code page, with no character replaced."""
+    try:
+        text.encode("mbcs")  # strict: no best-fit character stands in for one the code page lacks
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def working_folder(folder: Path, windows: bool = sys.platform == "win32") -> Path:
+    """The path to start nemo-speech in, to run in `folder`: `folder` itself, but on Windows when that path holds a
+    character outside the ANSI code page, its short (8.3) path. nemo-speech.exe makes its input's path absolute in that
+    code page, from the working folder's path: there it fails on such a character, even with relative arguments.
+    Raises EngineError when there is no path it can take."""
+    if not windows or _in_ansi(str(folder)):
+        return folder
+    short = _short_path(folder)
+    if _in_ansi(short):
+        return Path(short)
+    raise EngineError(f"nemo-speech cannot run in {folder}: its path holds characters Windows' code page lacks, and "
+                      "no short name stands for it; give the project a folder without them (-o)")
+
+
 def _short_path(path: Path) -> str:
     """GetShortPathNameW's form of `path`; `path` itself when it has none."""
     import ctypes
@@ -240,6 +263,7 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
     goes on."""
     binary, folder, attempt_dir = (Path(os.path.abspath(p)) for p in (binary, folder, attempt_dir))
     config, out, log_path = attempt_dir / CONFIG, attempt_dir / OUTPUT, attempt_dir / LOG
+    cwd = working_folder(folder)  # `folder`, or a form of its path nemo-speech.exe can take
     # Every path it gets is relative to its working folder, and ASCII: nemo-speech.exe reads its arguments in the ANSI
     # code page
     cmd = [str(binary), "--verbose", "--json", "diarize", wav_name, "--config", config.relative_to(folder).as_posix(),
@@ -257,7 +281,7 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
             try:
                 # Not its own folder, unlike every other engine and listing: there the paths it is given would be
                 # absolute, and nemo-speech.exe reads them in the ANSI code page. Hence check_folder()
-                process = proc.popen(cmd, cwd=folder, env=child_env(attempt.env), stdout=log,
+                process = proc.popen(cmd, cwd=cwd, env=child_env(attempt.env), stdout=log,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             except OSError as e:
                 raise EngineError(f"{attempt.description}: cannot run {binary}: {e.strerror or e}") from e

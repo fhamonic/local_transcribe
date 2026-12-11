@@ -688,3 +688,20 @@ def test_gpu_engine_time_is_the_most_seen_per_client_summed_per_gpu(tmp_path, mo
     nemo._sample_drm(43, clients)  # gone
     assert clients == {("0000:03:00.0", "10"): 4200000, ("0000:03:00.0", "11"): 800000}
     assert nemo._engine_ms(clients) == {"0000:03:00.0": 5}
+
+
+def test_on_windows_nemo_speech_starts_in_the_folders_short_path_when_its_own_holds_what_the_code_page_lacks(
+        monkeypatch, tmp_path):
+    # nemo-speech.exe makes its input's path absolute in the ANSI code page: 日本 is not in 1252, é is
+    monkeypatch.setattr(nemo, "_in_ansi", lambda text: "\u65e5" not in text)
+    shorts = {}
+    monkeypatch.setattr(nemo, "_short_path", lambda path: shorts.get(str(path), str(path)))
+    plain, kanji = tmp_path / "projet \u00e9", tmp_path / "projet \u65e5\u672c"
+    assert nemo.working_folder(plain, windows=True) == plain
+    assert nemo.working_folder(kanji, windows=False) == kanji
+    shorts[str(kanji)] = str(tmp_path / "PROJET~1")
+    assert nemo.working_folder(kanji, windows=True) == tmp_path / "PROJET~1"
+    shorts.clear()  # no short name: 8.3 names off on its volume, or exFAT
+    with pytest.raises(proc.EngineError, match="its path holds characters Windows' code page lacks, and no short name "
+                                          "stands for it; give the project a folder without them"):
+        nemo.working_folder(kanji, windows=True)

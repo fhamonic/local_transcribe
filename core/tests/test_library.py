@@ -4,6 +4,7 @@ for a project's speakers, the registry of earlier builds ignored, `voices list`'
 import json
 import math
 import os
+import re
 import stat
 import threading
 from pathlib import Path
@@ -203,7 +204,8 @@ def test_remove_deletes_the_persons_file_and_keeps_only_their_id_and_the_date(vo
     # A removed.json that cannot be read would lose the removals it holds: refused, with nothing written
     vexmorn = library.add("Vexmorn", sample({2: 1.0}, "r3"), same_person=False, min_score=0.6).person
     (voices / "removed.json").write_text("{", encoding="utf-8")
-    with pytest.raises(Refused, match=f"^{voices / 'removed.json'} cannot be read: correct it, or move it out of "):
+    with pytest.raises(Refused, match=f"^{re.escape(str(voices / 'removed.json'))} cannot be read: correct it, or move "
+                       "it out of "):
         library.remove("Vexmorn")
     assert (voices / f"{vexmorn.id}.json").exists() and (voices / "removed.json").read_text() == "{"
 
