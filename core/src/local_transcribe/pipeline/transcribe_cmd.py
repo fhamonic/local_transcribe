@@ -44,7 +44,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     values = chosen.settings
     held = edits.read(folder)  # for the refusals alone: the decisions are read again before they are carried
     for path in layout.outputs(source, folder):
-        if layout._same_file(source, path):
+        if layout.same_file(source, path):
             raise ValueError(f"{source} is the project's own {path.name}: it would be overwritten; choose another "
                              "output folder")
     info = media.probe(source)

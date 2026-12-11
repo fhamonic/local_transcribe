@@ -16,7 +16,7 @@ def _recorded(exports, path: Path):
         return None
     if path.name in exports:
         return exports[path.name]
-    return next((entry for name, entry in exports.items() if layout._same_file(path.parent / name, path)), None)
+    return next((entry for name, entry in exports.items() if layout.same_file(path.parent / name, path)), None)
 
 
 def _hashes(entry) -> list | None:

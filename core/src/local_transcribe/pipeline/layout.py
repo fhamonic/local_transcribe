@@ -21,7 +21,7 @@ def outputs(source: PurePath, folder: Path) -> list[Path]:
                                        f"{source.stem}.speakers.srt")]
 
 
-def _same_file(a: Path, b: Path) -> bool:
+def same_file(a: Path, b: Path) -> bool:
     # samefile also sees through links and case-insensitive disks
     return a.exists() and b.exists() and os.path.samefile(a, b)
 
@@ -39,7 +39,7 @@ def _project_source(folder: Path) -> dict | None:
 
 def _is_source(recorded: dict, source: Path) -> bool:
     owner = Path(recorded["path"])
-    if os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source)) or _same_file(owner, source):
+    if os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source)) or same_file(owner, source):
         return True
     # Moved with its folder, or on a drive that came back under another letter or mount point: the recorded path is
     # gone, and the name and size still match
