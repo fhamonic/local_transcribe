@@ -1,0 +1,134 @@
+"""Project folders: where a source's project goes and the files the core writes there; whose project a folder holds,
+from the source its project.json records, read as the system that recorded it; the project's id; and whether a name
+taken from the video is a plain file name on this system."""
+import contextlib
+import errno
+import json
+import os
+import re
+import secrets
+import tempfile
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+
+from local_transcribe import media, paths
+
+
+def outputs(source: PurePath, folder: Path) -> list[Path]:
+    """The files the core writes in the project `folder`; the last, the subtitles with speakers beside subtitles
+    edited by hand, only when needed."""
+    return [folder / name for name in ("audio.wav", "whisper.json", "diarization.json", "transcript.json",
+                                       "project.json", f"{source.stem}.srt", f"{source.stem}.txt",
+                                       f"{source.stem}.speakers.srt")]
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    # samefile also sees through links and case-insensitive disks
+    return a.exists() and b.exists() and os.path.samefile(a, b)
+
+
+def _project_source(folder: Path) -> dict | None:
+    """The source recorded by the project.json in `folder` (path, bytes, mtime); {} when there is none."""
+    try:
+        recorded = json.loads((folder / "project.json").read_text(encoding="utf-8"))["source"]
+        return recorded if isinstance(recorded.get("path"), str) else None
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # not a project.json of this app
+
+
+def _is_source(recorded: dict, source: Path) -> bool:
+    owner = Path(recorded["path"])
+    if os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source)) or _same_file(owner, source):
+        return True
+    # Moved with its folder, or on a drive that came back under another letter or mount point: the recorded path is
+    # gone, and the name and size still match
+    return (not owner.exists() and owner.name == source.name
+            and recorded.get("bytes") == source.stat().st_size)
+
+
+def _is_project_of(project: dict, source: Path) -> bool:
+    recorded = project.get("source")
+    return isinstance(recorded, dict) and isinstance(recorded.get("path"), str) and _is_source(recorded, source)
+
+
+def _another_video(project: dict, source: Path, info: media.MediaInfo) -> str | None:
+    """The video of the `project` a folder holds when it is not `source`'s and its decisions cannot be about
+    `source`'s audio: that video is still there, or its length is not `source`'s. None otherwise: a video renamed
+    since, or moved, is still the same recording, whose decisions follow it."""
+    recorded = project.get("source")
+    if not project or _is_project_of(project, source) or not isinstance(recorded, dict):
+        return None
+    path = recorded.get("path") if isinstance(recorded.get("path"), str) else None
+    media_info = project.get("media") if isinstance(project.get("media"), dict) else {}
+    length = media_info.get("duration_s")
+    if (path is not None and Path(path).exists()) or not isinstance(length, (int, float)) or abs(
+            length - info.duration_s) > 0.05:
+        return path or "another video"
+    return None
+
+
+_ID = re.compile(r"[0-9a-f]{16,64}")
+
+
+def _project_id(project: dict) -> str:
+    """The id `project` has, or a new one. Random: two folders of the same video are two projects."""
+    kept = project.get("id")
+    # Only hex is kept: the id is meant to name a folder of the data folder
+    return kept if isinstance(kept, str) and _ID.fullmatch(kept) else secrets.token_hex(16)
+
+
+def _writable(folder: Path) -> bool:
+    """Tried rather than read from permissions, which say nothing of read-only mounts, network shares or Windows ACLs.
+    Leaves no trace."""
+    try:
+        if folder.is_dir():
+            tempfile.TemporaryFile(dir=folder).close()
+        else:
+            folder.mkdir()
+            with contextlib.suppress(OSError):  # an indexer briefly holding the new folder: it was writable
+                folder.rmdir()
+        return True
+    except PermissionError:
+        return False
+    except OSError as e:
+        if e.errno == errno.EROFS:
+            return False
+        raise
+
+
+def project_folder(source: Path, out_dir: Path | None = None, report=print) -> Path:
+    """`out_dir` as given; else "<file name>.transcript" next to the source, or in the app's data folder when the
+    source's folder is not writable. A default folder that holds another source's project is refused: only an explicit
+    `out_dir` may replace it."""
+    if out_dir is not None:
+        return Path(os.path.abspath(out_dir))
+    name = source.name + ".transcript"  # talk.mp3 and talk.wav must not share a project
+    folder = source.parent / name
+    if not _writable(folder):
+        folder = paths.data_dir() / "projects" / name
+        report(f"{source.parent} is not writable: the project goes to {folder}")
+    recorded = _project_source(folder)
+    if recorded == {} or (recorded is not None and _is_source(recorded, source)):
+        return folder
+    owner = recorded["path"] if recorded else "another file"
+    raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
+
+
+def _recorded_source(path: str) -> PurePath:
+    """A source path project.json records, as the system that recorded it reads it: an absolute path starts with "/"
+    on POSIX, where a file name may hold a backslash, and with a drive or "\\\\" on Windows. Its name gives the
+    exports' (outputs()), whichever system opens the project."""
+    return PurePosixPath(path) if path.startswith("/") else PureWindowsPath(path)
+
+
+_NOT_IN_WINDOWS_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _plain_name(name: str, system: type[PurePath] = type(PurePath())) -> bool:
+    """Whether `name` is the name of a file directly in a folder as the paths of `system` (the running system's) join
+    it there: no folder separator, drive or share, and no character the system refuses in a file name."""
+    path = system(name)
+    if path.name != name or path.anchor or name == ".." or "\0" in name:
+        return False
+    return not issubclass(system, PureWindowsPath) or not _NOT_IN_WINDOWS_NAMES.search(name)

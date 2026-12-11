@@ -1,24 +1,25 @@
 """A video in, a project folder out: audio, raw Whisper result, speakers, transcript, subtitles and text, the speakers
 named by the user or by voice (PLAN.md 5.5, milestones 1 and 2)."""
 import contextlib
-import errno
 import itertools
 import json
 import os
-import re
-import secrets
 import subprocess
 import tempfile
 import time
 from dataclasses import asdict, dataclass
-from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath
 
 import requests
 
 from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, naming, paths, proc,
                               settings, speakers, srt, steps, supervisor, text, transcript, voiceprint, vulkan, whisper)
-from local_transcribe.pipeline import logfiles, wording
+from local_transcribe.pipeline import layout, logfiles, wording
+from local_transcribe.pipeline.layout import project_folder
 from local_transcribe.proc import EngineError
+
+__all__ = ["transcribe_video", "name_project", "Change", "add_from_project", "add_from_file", "remove_person",
+           "rename_person", "whisper_models", "project_folder"]
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
 CPU_MODEL = "large-v3-turbo-q8_0"  # 3.8x real time on an 8-core desktop CPU, against 1.7x for large-v3
@@ -29,108 +30,6 @@ FULL_NAMES = {"fr": "french", "en": "english"}  # verbose_json names languages i
 def whisper_models() -> list[str]:
     """The manifest's Whisper models: the values `model` takes besides "auto"."""
     return [name for name, entry in models.manifest().items() if "dtw" in entry]
-
-
-def outputs(source: PurePath, folder: Path) -> list[Path]:
-    """The files the core writes in the project `folder`; the last, the subtitles with speakers beside subtitles
-    edited by hand, only when needed."""
-    return [folder / name for name in ("audio.wav", "whisper.json", "diarization.json", "transcript.json",
-                                       "project.json", f"{source.stem}.srt", f"{source.stem}.txt",
-                                       f"{source.stem}.speakers.srt")]
-
-
-def _same_file(a: Path, b: Path) -> bool:
-    # samefile also sees through links and case-insensitive disks
-    return a.exists() and b.exists() and os.path.samefile(a, b)
-
-
-def _project_source(folder: Path) -> dict | None:
-    """The source recorded by the project.json in `folder` (path, bytes, mtime); {} when there is none."""
-    try:
-        recorded = json.loads((folder / "project.json").read_text(encoding="utf-8"))["source"]
-        return recorded if isinstance(recorded.get("path"), str) else None
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None  # not a project.json of this app
-
-
-def _is_source(recorded: dict, source: Path) -> bool:
-    owner = Path(recorded["path"])
-    if os.path.normcase(os.path.abspath(owner)) == os.path.normcase(str(source)) or _same_file(owner, source):
-        return True
-    # Moved with its folder, or on a drive that came back under another letter or mount point: the recorded path is
-    # gone, and the name and size still match
-    return (not owner.exists() and owner.name == source.name
-            and recorded.get("bytes") == source.stat().st_size)
-
-
-def _is_project_of(project: dict, source: Path) -> bool:
-    recorded = project.get("source")
-    return isinstance(recorded, dict) and isinstance(recorded.get("path"), str) and _is_source(recorded, source)
-
-
-def _another_video(project: dict, source: Path, info: media.MediaInfo) -> str | None:
-    """The video of the `project` a folder holds when it is not `source`'s and its decisions cannot be about
-    `source`'s audio: that video is still there, or its length is not `source`'s. None otherwise: a video renamed
-    since, or moved, is still the same recording, whose decisions follow it."""
-    recorded = project.get("source")
-    if not project or _is_project_of(project, source) or not isinstance(recorded, dict):
-        return None
-    path = recorded.get("path") if isinstance(recorded.get("path"), str) else None
-    media_info = project.get("media") if isinstance(project.get("media"), dict) else {}
-    length = media_info.get("duration_s")
-    if (path is not None and Path(path).exists()) or not isinstance(length, (int, float)) or abs(
-            length - info.duration_s) > 0.05:
-        return path or "another video"
-    return None
-
-
-_ID = re.compile(r"[0-9a-f]{16,64}")
-
-
-def _project_id(project: dict) -> str:
-    """The id `project` has, or a new one. Random: two folders of the same video are two projects."""
-    kept = project.get("id")
-    # Only hex is kept: the id is meant to name a folder of the data folder
-    return kept if isinstance(kept, str) and _ID.fullmatch(kept) else secrets.token_hex(16)
-
-
-def _writable(folder: Path) -> bool:
-    """Tried rather than read from permissions, which say nothing of read-only mounts, network shares or Windows ACLs.
-    Leaves no trace."""
-    try:
-        if folder.is_dir():
-            tempfile.TemporaryFile(dir=folder).close()
-        else:
-            folder.mkdir()
-            with contextlib.suppress(OSError):  # an indexer briefly holding the new folder: it was writable
-                folder.rmdir()
-        return True
-    except PermissionError:
-        return False
-    except OSError as e:
-        if e.errno == errno.EROFS:
-            return False
-        raise
-
-
-def project_folder(source: Path, out_dir: Path | None = None, report=print) -> Path:
-    """`out_dir` as given; else "<file name>.transcript" next to the source, or in the app's data folder when the
-    source's folder is not writable. A default folder that holds another source's project is refused: only an explicit
-    `out_dir` may replace it."""
-    if out_dir is not None:
-        return Path(os.path.abspath(out_dir))
-    name = source.name + ".transcript"  # talk.mp3 and talk.wav must not share a project
-    folder = source.parent / name
-    if not _writable(folder):
-        folder = paths.data_dir() / "projects" / name
-        report(f"{source.parent} is not writable: the project goes to {folder}")
-    recorded = _project_source(folder)
-    if recorded == {} or (recorded is not None and _is_source(recorded, source)):
-        return folder
-    owner = recorded["path"] if recorded else "another file"
-    raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
 def _unclear(language: str) -> str:
@@ -514,7 +413,7 @@ def _recorded(exports, path: Path):
         return None
     if path.name in exports:
         return exports[path.name]
-    return next((entry for name, entry in exports.items() if _same_file(path.parent / name, path)), None)
+    return next((entry for name, entry in exports.items() if layout._same_file(path.parent / name, path)), None)
 
 
 def _hashes(entry) -> list | None:
@@ -742,7 +641,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
         if unlabelled is not None:
             warn(unlabelled)
     write = fileio.write_json if always else fileio._write_json_if_changed
-    *_, transcript_path, project_path, subtitles, text_path, speakers_srt = outputs(source, folder)
+    *_, transcript_path, project_path, subtitles, text_path, speakers_srt = layout.outputs(source, folder)
     write(transcript_path, _transcript(language, words, said))
     srt_text = srt.render(srt.cues(words, said.sentences, said.names, values.subtitles))
     plain = text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms)
@@ -819,21 +718,21 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     if not source.is_file():
         raise FileNotFoundError(f"{source}: no such file")
     stat = source.stat()
-    folder = project_folder(source, out_dir, report)
+    folder = layout.project_folder(source, out_dir, report)
     # Read before anything is written: a settings file or an edits.json that cannot be used ends the run here
     chosen = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
     for name, value, origin in chosen.changed():
         report(f"setting {name} = {settings.shown(value)}, from {origin}")
     values = chosen.settings
     held = edits.read(folder)  # for the refusals alone: the decisions are read again before they are carried
-    for path in outputs(source, folder):
-        if _same_file(source, path):
+    for path in layout.outputs(source, folder):
+        if layout._same_file(source, path):
             raise ValueError(f"{source} is the project's own {path.name}: it would be overwritten; choose another "
                              "output folder")
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    if edits.has_decisions(held) and (other := _another_video(
+    if edits.has_decisions(held) and (other := layout._another_video(
             fileio._read_json(folder / "project.json"), source, info)):
         raise ValueError(f"{folder / edits.FILE} holds decisions on the speakers of {other}, whose project the folder "
                          f"holds: to replace that project with {source.name}'s, delete {edits.FILE}; or choose "
@@ -842,12 +741,12 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     attempts = supervisor.ladder(server_bin, device, report, lister=whisper_lister)
 
     folder.mkdir(parents=True, exist_ok=True)
-    wav, json_path, _, _, project_path, subtitles, *_ = outputs(source, folder)
+    wav, json_path, _, _, project_path, subtitles, *_ = layout.outputs(source, folder)
     # A folder given with -o may hold another source's project: its id and records are not this one's
     before = fileio._read_json(project_path)
-    if not _is_project_of(before, source):
+    if not layout._is_project_of(before, source):
         before = {}
-    project = {"app": f"local-transcribe-core {__version__}", "id": _project_id(before),
+    project = {"app": f"local-transcribe-core {__version__}", "id": layout._project_id(before),
                "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}, "media": asdict(info)}
     # Until this run has a result, project.json goes on describing the one the folder holds, with this run's source
     earlier = {k: v for k, v in before.items() if k not in project}
@@ -1067,8 +966,9 @@ def _opened(folder: Path) -> _Project:
     if "id" not in p and "app" in p:  # Milestone 1's projects have no id
         raise ValueError(f"{folder / 'project.json'} was made by an earlier version of local-transcribe: {again}")
     try:
-        whole = (_ID.fullmatch(p["id"]) and isinstance(p["source"]["path"], str) and p["language"] in whisper.LANGUAGES
-                 and isinstance(p["steps"]["audio"]["output"]["pcm_sha256"], str) and steps.stored(p, "transcribe"))
+        whole = (layout._ID.fullmatch(p["id"]) and isinstance(p["source"]["path"], str)
+                 and p["language"] in whisper.LANGUAGES and isinstance(p["steps"]["audio"]["output"]["pcm_sha256"], str)
+                 and steps.stored(p, "transcribe"))
     except (KeyError, TypeError):
         whole = False
     if not whole:
@@ -1086,25 +986,6 @@ def _opened(folder: Path) -> _Project:
     return _Project(folder, p, content, letters)
 
 
-def _recorded_source(path: str) -> PurePath:
-    """A source path project.json records, as the system that recorded it reads it: an absolute path starts with "/"
-    on POSIX, where a file name may hold a backslash, and with a drive or "\\\\" on Windows. Its name gives the
-    exports' (outputs()), whichever system opens the project."""
-    return PurePosixPath(path) if path.startswith("/") else PureWindowsPath(path)
-
-
-_NOT_IN_WINDOWS_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-
-
-def _plain_name(name: str, system: type[PurePath] = type(PurePath())) -> bool:
-    """Whether `name` is the name of a file directly in a folder as the paths of `system` (the running system's) join
-    it there: no folder separator, drive or share, and no character the system refuses in a file name."""
-    path = system(name)
-    if path.name != name or path.anchor or name == ".." or "\0" in name:
-        return False
-    return not issubclass(system, PureWindowsPath) or not _NOT_IN_WINDOWS_NAMES.search(name)
-
-
 def name_project(folder: Path, change: Change | None = None, report=print, models_dir: Path | None = None,
                  progress=None) -> None:
     """`name`: names the speakers of the project in `folder` again with the voice library, the settings and edits.json
@@ -1120,9 +1001,9 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     opened = _opened(folder)
     p, content = opened.project, opened.content
     # Named after the video on the system that made the project: on this one, a name may leave the folder
-    source = _recorded_source(p["source"]["path"])
+    source = layout._recorded_source(p["source"]["path"])
     for name in (f"{source.stem}.srt", f"{source.stem}.txt", f"{source.stem}.speakers.srt"):
-        if not _plain_name(name):
+        if not layout._plain_name(name):
             raise ValueError(f"{json.dumps(name, ensure_ascii=False)}, named after the video, is not a file name in "
                              f"{folder} on this system: run local-transcribe transcribe on its video again on this "
                              "system")
@@ -1198,7 +1079,7 @@ def _changed(opened: _Project, decided: dict | None, change: Change, voices: lib
     person = voices.find(change.person)
     if change.register:
         library.checked_name(change.person)
-        if not _writable(opened.folder):
+        if not layout._writable(opened.folder):
             raise ValueError(f"{opened.folder} is not writable: {letter} cannot be named there, so its voiceprint is "
                              "not stored")
         made = _to_add(opened, label, voices, prints, "register")
@@ -1259,7 +1140,7 @@ def _register_all(opened: _Project, decided: dict | None, voices: library.Librar
             named[label] = o.name
     if not named and not refused:
         return decided
-    if not _writable(opened.folder):
+    if not layout._writable(opened.folder):
         raise ValueError(f"{opened.folder} is not writable: its speakers cannot be named there, so their voiceprints "
                          "are not stored")
     try:

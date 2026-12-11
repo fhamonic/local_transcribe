@@ -24,7 +24,7 @@ import pytest
 from conftest import NO_EXTRA, ffmpeg_or_skip
 from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
                               srt, transcript, voiceprint)
-from local_transcribe.pipeline import wording
+from local_transcribe.pipeline import layout, wording
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
 from test_voiceprint import REAL_EMBEDDER, wav_bytes
@@ -992,13 +992,13 @@ def test_a_project_made_on_another_system_keeps_the_names_of_its_exports(made, c
 def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windows_would_not_put_in_the_folder(
         tmp_path, capsys, monkeypatch):
     # A source path as Windows records it; and a POSIX file name may hold a backslash
-    assert pipeline._recorded_source("D:\\films\\talk.mp3").stem == "talk"
-    assert pipeline._recorded_source("\\\\server\\films\\talk.mp3").stem == "talk"
-    assert pipeline._recorded_source("/films/a\\b.mp3").stem == "a\\b"
+    assert layout._recorded_source("D:\\films\\talk.mp3").stem == "talk"
+    assert layout._recorded_source("\\\\server\\films\\talk.mp3").stem == "talk"
+    assert layout._recorded_source("/films/a\\b.mp3").stem == "a\\b"
     # Named on Windows (its paths' rules, on any system), a project made on Linux whose video's name Windows reads as a
     # subfolder, a parent folder, a drive or a path on one, or refuses
-    plain = pipeline._plain_name
-    monkeypatch.setattr(pipeline, "_plain_name", lambda name, system=PureWindowsPath: plain(name, system))
+    plain = layout._plain_name
+    monkeypatch.setattr(layout, "_plain_name", lambda name, system=PureWindowsPath: plain(name, system))
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     folder = tmp_path / "talk.transcript"
     folder.mkdir()
@@ -1024,15 +1024,15 @@ def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windo
 def test_an_export_is_a_file_of_the_project_folder_only_when_the_system_joins_its_name_there():
     # A Linux file name may hold a backslash, a colon or a question mark
     posix, windows = PurePosixPath, PureWindowsPath
-    assert all(pipeline._plain_name(n, posix) for n in ("talk.srt", "a\\b.srt", "..\\notes.txt", "Q: part 1.srt",
+    assert all(layout._plain_name(n, posix) for n in ("talk.srt", "a\\b.srt", "..\\notes.txt", "Q: part 1.srt",
                                                          "what?.srt"))
     # Windows reads them as a folder, a drive or a share, or refuses them in a name
-    assert not any(pipeline._plain_name(n, windows) for n in (
+    assert not any(layout._plain_name(n, windows) for n in (
         "a\\b.srt", "..\\notes.txt", "Q: part 1.srt", "C:\\films\\x.srt", "\\\\nas\\s\\x.srt", "ab:c.srt", "what?.srt",
         'a"b.txt', "a|b.txt", "a\x1fb.srt"))
-    assert pipeline._plain_name("Chapter 2 - talk.speakers.srt", windows)
+    assert layout._plain_name("Chapter 2 - talk.speakers.srt", windows)
     for system in (posix, windows):
-        assert not any(pipeline._plain_name(n, system) for n in ("x/y.srt", "/x.srt", "..", "a\0b.srt"))
+        assert not any(layout._plain_name(n, system) for n in ("x/y.srt", "/x.srt", "..", "a\0b.srt"))
 
 
 def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_write_there_before_writing_anything(
@@ -1040,7 +1040,7 @@ def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_wri
     # Read-only: the voiceprint is not stored for a speaker that cannot be named
     before = state(made)
     with monkeypatch.context() as m:
-        m.setattr(pipeline, "_writable", lambda folder: folder != made)
+        m.setattr(layout, "_writable", lambda folder: folder != made)
         assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [
             f"error: {made} is not writable: A cannot be named there, so its voiceprint is not stored"])
     assert state(made) == before and not (tmp_path / "data/voices").exists()
