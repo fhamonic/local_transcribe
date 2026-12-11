@@ -29,7 +29,7 @@ class Change:
 def name_project(folder: Path, change: Change | None = None, report=print, models_dir: Path | None = None,
                  progress=None) -> None:
     """`name`: names the speakers of the project in `folder` again with the voice library, the settings and edits.json
-    (carried to the diarization, as transcribe_video() does), after `change` if given, and renders it (_render())
+    (carried to the diarization, as transcribe_video() does), after `change` if given, and renders it (render.render())
     without the source video, ffmpeg or an engine: from whisper.json and diarization.json, and the voiceprints naming
     needs (_for_naming()), the library's samples of its speakers or made from audio.wav with the voices extra and the
     model in `models_dir` (paths.models_dir() by default), as transcribe_video() makes them. When audio.wav is not
@@ -92,12 +92,12 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         voices = library.read() if change is not None and change.register else voices
         vectors, _ = voiceprints_step._for_naming(prints, voices, new, warn)
     project_path = folder / "project.json"
-    render._render(source, folder, p["language"], words, content, values, render._voices(voices, new, vectors),
-                   p.get("exports"), warn, report,
-                   record=lambda known: fileio.write_json(project_path, {**p, "exports": known}),
-                   final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
-                                             "settings": asdict(values), "exports": exports},
-                   always=False)
+    render.render(source, folder, p["language"], words, content, values, render._voices(voices, new, vectors),
+                  p.get("exports"), warn, report,
+                  record=lambda known: fileio.write_json(project_path, {**p, "exports": known}),
+                  final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
+                                            "settings": asdict(values), "exports": exports},
+                  always=False)
 
 
 def _changed(opened: project_view._Project, decided: dict | None, change: Change, voices: library.Library,

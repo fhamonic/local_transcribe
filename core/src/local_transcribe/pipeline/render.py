@@ -118,9 +118,9 @@ def outcomes_of(content: dict, values: settings.Settings, voices: _Voices) -> di
     return naming.decide(labels, voices.people, voices.decisions, values.voices)
 
 
-def _render(source: PurePath, folder: Path, language: str, words: list[transcript.Word], content: dict | None,
-            values: settings.Settings, voices: _Voices, earlier_exports, warn, report, record, final, always: bool,
-            took: str = "") -> Rendered:
+def render(source: PurePath, folder: Path, language: str, words: list[transcript.Word], content: dict | None,
+           values: settings.Settings, voices: _Voices, earlier_exports, warn, report, record, final, always: bool,
+           took: str = "") -> Rendered:
     """What transcribe_video() and name_project() share once the words and the speakers' turns are known: naming the
     speakers (naming.decide(), with `voices`), the words' speakers, transcript.json, the subtitles and the text of
     `source` (through protected_exports.write_exports(), which keeps files edited by hand), the last write of

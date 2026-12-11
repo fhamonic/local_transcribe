@@ -23,7 +23,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     the speakers cannot be found, the run ends normally without them, with a warning; so does a run that cannot make
     the voiceprints naming needs, which are made in memory only (_for_naming()). The subtitles and the text
     (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to this
-    diarization, else by voice from the voice library, which is read and never created here (_render()). The
+    diarization, else by voice from the voice library, which is read and never created here (render.render()). The
     settings.toml of the data folder, then that of the project folder, change the settings that shape them
     (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
@@ -193,9 +193,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
 
     took = (f" in {record['seconds']:.0f} s ({info.duration_s / max(record['seconds'], 1e-9):.1f}x real time)"
             if made else "")
-    render._render(source, folder, language, words, content, values, render._voices(voices, decided, vectors), exports,
-                   warn, report, record=lambda known: fileio.write_json(project_path, {**interim, "exports": known}),
-                   final=final, always=True, took=took)
+    render.render(source, folder, language, words, content, values, render._voices(voices, decided, vectors), exports,
+                  warn, report, record=lambda known: fileio.write_json(project_path, {**interim, "exports": known}),
+                  final=final, always=True, took=took)
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         logfiles.remove_log(log)
