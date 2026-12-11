@@ -17,7 +17,7 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import media, models, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
+from local_transcribe import fileio, media, models, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -557,7 +557,7 @@ def test_a_write_that_fails_keeps_the_old_file_and_no_partial(tmp_path, monkeypa
         raise PermissionError(13, "in use by another program", str(dst))
     monkeypatch.setattr(proc, "replace", locked)
     with pytest.raises(PermissionError):
-        pipeline.write_json(path, {"new": 1})
+        fileio.write_json(path, {"new": 1})
     assert [p.name for p in tmp_path.iterdir()] == ["whisper.json"] and path.read_text() == "old"
 
 
@@ -924,7 +924,7 @@ class Stopped(Exception):
 def stopped_at(name: str, written: bool, after: str | None = None):
     """The run stops just before, or just after, it replaces the file `name` of the project folder; with `after`, the
     first time it does once it has replaced the file `after`."""
-    real = pipeline.write_text
+    real = fileio.write_text
     armed = [after is None]
 
     def write_text(path, text):
@@ -935,7 +935,7 @@ def stopped_at(name: str, written: bool, after: str | None = None):
             raise Stopped
         armed[0] = armed[0] or path.name == after
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(pipeline, "write_text", write_text)
+        m.setattr(fileio, "write_text", write_text)
         yield
 
 
@@ -1476,8 +1476,8 @@ def test_the_settings_files_shape_the_subtitles_and_the_text_and_project_json_re
     own = folder / "settings.toml"
     own.write_text('[speakers]\nname = "Intervenant {letter}"\nunlabelled_warn_min_words = 4\n[subtitles]\n'
                    'max_line = 34\n[text]\nparagraph_pause_ms = 1500\nparagraph_max_ms = 2000\n', encoding="utf-8")
-    written, write_json = [], pipeline.write_json
-    monkeypatch.setattr(pipeline, "write_json", lambda path, data: (
+    written, write_json = [], fileio.write_json
+    monkeypatch.setattr(fileio, "write_json", lambda path, data: (
         written.append(data) if path.name == "project.json" else None, write_json(path, data))[1])
     # The warning's share and the paragraphs' pause change nothing below: what they are given shows they reach them
     given = {}

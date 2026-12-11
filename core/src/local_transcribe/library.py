@@ -14,7 +14,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from local_transcribe import models, naming, paths, voiceprint
+from local_transcribe import fileio, models, naming, paths, voiceprint
 
 FORMAT = 1
 REMOVED, LOCK = "removed.json", "voices.lock"
@@ -230,8 +230,7 @@ def locked(folder: Path | None = None, on_wait=None):
 
 
 def _write(path: Path, text: str) -> None:
-    from local_transcribe import pipeline  # which imports this module: its atomic write is taken at the call
-    pipeline.write_text(path, text)
+    fileio.write_text(path, text)
     if os.name == "posix":
         with contextlib.suppress(OSError):
             path.chmod(0o600)

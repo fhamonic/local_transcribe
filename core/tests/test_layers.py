@@ -14,7 +14,7 @@ TESTS = Path(__file__).parent
 
 # The imports allowed to close a cycle. An entry whose import is gone, or closes no cycle any more, fails the test until
 # it is taken out: the list may only shrink.
-CYCLES_ALLOWED = {("library", "pipeline")}  # library._write imports pipeline in the function, for write_text
+CYCLES_ALLOWED: set[tuple[str, str]] = set()  # (importer, imported)
 # Modules a test may patch on the module that imports them
 PATCHED_IMPORTS = {"sys", "time"}
 

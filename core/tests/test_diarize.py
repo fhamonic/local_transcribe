@@ -14,7 +14,7 @@ import pytest
 import requests
 
 import fake_nemo_speech
-from local_transcribe import cli, diarize, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
+from local_transcribe import cli, diarize, fileio, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
 from local_transcribe.speakers import attach
 from local_transcribe.transcript import Word, sentences
 from test_pipeline import (A, B, GPUS, M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Stopped,
@@ -371,8 +371,8 @@ def test_with_one_speaker_a_sentence_has_the_speaker_one_of_its_words_has():
 
 def test_speakers_are_found_after_the_transcription_and_before_the_transcript(run, monkeypatch):
     written = []
-    real = pipeline.write_text
-    monkeypatch.setattr(pipeline, "write_text", lambda path, text: (written.append(path.name), real(path, text))[1])
+    real = fileio.write_text
+    monkeypatch.setattr(fileio, "write_text", lambda path, text: (written.append(path.name), real(path, text))[1])
     run()
     assert [name for name in written if name != "project.json"] == ["whisper.json", "diarization.json",
                                                                      "transcript.json", "talk.srt", "talk.txt"]
@@ -727,8 +727,8 @@ def test_a_reused_diarization_json_gets_the_turns_its_engine_output_gives_and_ke
         data["diarization"]["speaker_2"][0] = [1.0, 4.0]
     path.write_text(json.dumps(data), encoding="utf-8")
     written = []
-    real = pipeline.write_text
-    monkeypatch.setattr(pipeline, "write_text", lambda p, text: (written.append(p.name), real(p, text))[1])
+    real = fileio.write_text
+    monkeypatch.setattr(fileio, "write_text", lambda p, text: (written.append(p.name), real(p, text))[1])
     for _ in range(2):  # rewritten, then left as it is
         block, _, made_now = speakers()
         assert not made_now and block["reused"] is True and speakers.messages[-1].startswith("reusing diarization.json")

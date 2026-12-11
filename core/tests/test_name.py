@@ -22,8 +22,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import pytest
 
 from conftest import NO_EXTRA, ffmpeg_or_skip
-from local_transcribe import (cli, diarize, edits, library, media, models, naming, pipeline, settings, speakers, srt,
-                              transcript, voiceprint)
+from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
+                              srt, transcript, voiceprint)
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
 from test_voiceprint import REAL_EMBEDDER, wav_bytes
@@ -170,8 +170,8 @@ def test_a_registered_voice_names_its_speaker_by_voice_in_another_project_transc
     # speaker_7's
     second = tmp_path / "second"
     shutil.copytree(prebuilt / "videos/talk.mp3.transcript", second)
-    pipeline.write_json(second / "project.json", {**project(second), "id": "e" * 32})
-    pipeline.write_json(second / "edits.json", {"format": 1, "speakers": {
+    fileio.write_json(second / "project.json", {**project(second), "id": "e" * 32})
+    fileio.write_json(second / "edits.json", {"format": 1, "speakers": {
         "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": B_TURNS}}}})
     # A removed.json that cannot be read is warned of: the people it removes may be named again
     removed = tmp_path / "data/voices/removed.json"
@@ -223,7 +223,7 @@ def test_name_register_registers_every_speaker_named_all_or_nothing(made, prebui
     vectors = voiceprints(made)
     quibbix = person_scoring("Quibbix", vectors["speaker_2"]["vector"], 0.3, axis=1)
     sha = turns_sha256(made)
-    pipeline.write_json(made / "edits.json", edits.decided(edits.decided(
+    fileio.write_json(made / "edits.json", edits.decided(edits.decided(
         None, sha, "speaker_1", A_TURNS, person=quibbix.id, name="Quibbix"), sha, "speaker_2", B_TURNS,
         person="f" * 32, name="Grozzik"))
     before = (state(made), state(tmp_path / "data/voices"))
@@ -395,7 +395,7 @@ def test_decisions_follow_the_speakers_to_another_diarization_and_are_told(made,
     earlier = {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
         "speaker_9": {"name": "Trellum", "turns": [[0, 2000], [4000, 6000], [8000, 10000]]},
         "speaker_8": {"name": "Plorvic", "turns": [[20000, 30000]]}}}}
-    pipeline.write_json(made / "edits.json", earlier)
+    fileio.write_json(made / "edits.json", earlier)
     code, err = command(capsys, "name", made)
     assert code == 0
     assert err == ["the speaker named Trellum on an earlier diarization is now A, which holds 100% of that speech",
@@ -459,7 +459,7 @@ def test_a_sample_stands_for_its_speaker_only_of_the_same_turns_and_rules_and_is
     data = json.loads(read(second / "diarization.json"))
     for segment in data["engine_output"]["segments"]:
         segment["speaker"] = 3 - segment["speaker"]
-    pipeline.write_json(second / "diarization.json", data)
+    fileio.write_json(second / "diarization.json", data)
     assert command(capsys, "name", second)[1][-3:] == [TWO, "named by voice: A Zorblat (1.00)", files_line(second)]
     assert project(second)["speakers"][0]["label"] == "speaker_2"
     # Nor is it a sample of that speaker already: `name --register` registers it, named by voice, as the user's
@@ -492,7 +492,7 @@ def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_remov
     monkeypatch.setenv("LT_VOICES_DIR", str(tmp_path / "empty"))
     unknown = {"format": 1, "speakers": {"turns_sha256": turns_sha256(made), "labels": {
         "speaker_2": {"person": "f" * 32, "name": "Grozzik", "turns": B_TURNS}}}}
-    pipeline.write_json(made / "edits.json", unknown)
+    fileio.write_json(made / "edits.json", unknown)
     written = (made / "edits.json").read_bytes()
     code, err = command(capsys, "name", made)
     assert (code, err) == (0, ["B: Grozzik is not in the voice library (kept as named)", files_line(made)])
@@ -506,7 +506,7 @@ def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_remov
     (tmp_path / "empty").mkdir()
     removed = tmp_path / "empty/removed.json"
     removed.write_text(json.dumps({"format": 1, "removed": [{"id": "f" * 32, "date": "2026-12-10"}]}))
-    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": turns_sha256(made), "labels": {
+    fileio.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": turns_sha256(made), "labels": {
         "speaker_1": {"not": ["f" * 32], "turns": A_TURNS}, "speaker_2": unknown["speakers"]["labels"]["speaker_2"]}}})
     assert command(capsys, "name", made) == (0, [
         "B was named a person since removed from the voice library: that name is dropped", files_line(made)])
@@ -515,7 +515,7 @@ def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_remov
     assert read(made / "talk.srt") == SPEAKERS_SRT
     # Told once; from an earlier diarization, without a letter
     assert command(capsys, "name", made) == (0, [files_line(made)])
-    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
+    fileio.write_json(made / "edits.json", {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
         "speaker_9": {"person": "f" * 32, "name": "Grozzik", "turns": B_TURNS},
         "speaker_8": {"name": "Trellum", "turns": B_TURNS}}}})
     assert command(capsys, "name", made) == (0, [
@@ -524,7 +524,7 @@ def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_remov
         files_line(made)])
     # A removed.json that cannot be read is warned of: the removed person's name stays. Neither it nor a file that is
     # no person's may hold Grozzik, or a person --not names
-    pipeline.write_json(made / "edits.json", unknown)
+    fileio.write_json(made / "edits.json", unknown)
     removed.write_text("{", encoding="utf-8")
     notes = tmp_path / "empty/notes.json"
     notes.write_text("{}", encoding="utf-8")
@@ -675,7 +675,7 @@ def test_files_that_are_not_those_project_json_names_or_cannot_be_used_are_refus
             ("project.json", lambda d: {k: d[k] for k in M1_KEYS}, "{} was made by an earlier version of "
                                                                    "local-transcribe")):
         written = (made / name).read_bytes()
-        pipeline.write_json(made / name, change(json.loads(written)))
+        fileio.write_json(made / name, change(json.loads(written)))
         before = state(made)
         code, err = command(capsys, "name", made, "A", "Trellum")
         assert (code, err[-1]) == (1, f"error: {message.format(made / name)}: {again}")
@@ -706,11 +706,11 @@ def test_voices_add_from_a_project_leaves_its_files_and_says_how_to_name_it_ther
         "speaker_9": {"name": "Plorvic", "turns": A_TURNS}}}}
     for written, speaker, was in ((b_named, "B", "named Trellum"), (earlier, "A", "named Plorvic"),
                                   (edits.decided(None, sha, "speaker_2", [[0, 1]], unnamed=True), "B", "kept unnamed")):
-        pipeline.write_json(made / "edits.json", written)
+        fileio.write_json(made / "edits.json", written)
         code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", speaker)
         assert (code, err[-1]) == (1, f"error: {speaker} is {was} in {made}: its voice is not Zorblat's")
     assert stand_in == []
-    pipeline.write_json(made / "edits.json", b_named)
+    fileio.write_json(made / "edits.json", b_named)
     assert command(capsys, "name", made)[0] == 0 and project(made)["speakers"][0]["person"] == quibbix.id
     before = state(made)
     code, err = command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "A", "--models-dir",
@@ -746,8 +746,8 @@ def test_voices_add_from_a_project_takes_a_speaker_the_user_named_a_person_as_th
     b = voiceprints(made)["speaker_2"]["vector"]
     quibbix = person_scoring("Quibbix", b, 0.9, axis=1)
     person_scoring("Zorblat", b, 0.9, axis=2)
-    pipeline.write_json(made / "edits.json", edits.decided(None, turns_sha256(made), "speaker_2", [[0, 1]],
-                                                           person=quibbix.id, name="Quibbix"))
+    fileio.write_json(made / "edits.json", edits.decided(None, turns_sha256(made), "speaker_2", [[0, 1]],
+                                                         person=quibbix.id, name="Quibbix"))
     before = (state(made), state(tmp_path / "data/voices"))
     assert command(capsys, "voices", "add", "Zorblat", "--project", made, "--speaker", "B") == (1, [
         f"error: B is named Quibbix in {made}: its voice is not Zorblat's"])
@@ -981,7 +981,7 @@ def test_naming_gets_each_labels_overlapping_turns_and_the_speech_of_its_voicepr
 def test_a_project_made_on_another_system_keeps_the_names_of_its_exports(made, capsys):
     # A source path as Windows records it
     p = project(made)
-    pipeline.write_json(made / "project.json", {**p, "source": {**p["source"], "path": "D:\\films\\talk.mp3"}})
+    fileio.write_json(made / "project.json", {**p, "source": {**p["source"], "path": "D:\\films\\talk.mp3"}})
     files = sorted(path.name for path in made.iterdir())
     assert command(capsys, "name", made, "A", "Trellum") == (0, [files_line(made)])
     assert sorted(path.name for path in made.iterdir()) == sorted([*files, "edits.json"])
@@ -1003,7 +1003,7 @@ def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windo
     folder.mkdir()
 
     def made_of(path: str) -> None:
-        pipeline.write_json(folder / "project.json", {
+        fileio.write_json(folder / "project.json", {
             "id": "a" * 32, "source": {"path": path}, "language": "en",
             "steps": {"audio": {"output": {"pcm_sha256": "0" * 64}}, "transcribe": {"model": "m"}}})
     for stem in ("a\\b", "..\\x", "Q: part 1", "C:\\x\\y", "Q&A?"):
@@ -1045,7 +1045,7 @@ def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_wri
     assert state(made) == before and not (tmp_path / "data/voices").exists()
     # A NUL put in project.json by hand: no system has it in a file name
     p = project(made)
-    pipeline.write_json(made / "project.json", {**p, "source": {**p["source"], "path": "/films/a\0b.mp3"}})
+    fileio.write_json(made / "project.json", {**p, "source": {**p["source"], "path": "/films/a\0b.mp3"}})
     before = state(made)
     assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [
         f'error: "a\\u0000b.srt", named after the video, is not a file name in {made} on this system: run '
@@ -1089,7 +1089,7 @@ def test_a_name_run_during_a_transcription_is_neither_undone_nor_taken_for_hand_
                                                                                       monkeypatch):
     # edits.json about an earlier diarization, where B's turns were speaker_7's: the transcription carries it
     a_turns, b_turns = [[0, 2000], [4000, 6000], [8000, 10000]], [[2000, 4000], [6000, 8000], [10000, 11000]]
-    pipeline.write_json(made / "edits.json", {"format": 1, "speakers": {
+    fileio.write_json(made / "edits.json", {"format": 1, "speakers": {
         "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": b_turns}}}})
     run = Run(tmp_path / "engines", monkeypatch)
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))

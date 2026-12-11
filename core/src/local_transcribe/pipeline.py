@@ -2,7 +2,6 @@
 named by the user or by voice (PLAN.md 5.5, milestones 1 and 2)."""
 import contextlib
 import errno
-import hashlib
 import itertools
 import json
 import os
@@ -16,8 +15,8 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import requests
 
-from local_transcribe import (__version__, diarize, edits, library, media, models, naming, nemo, paths, proc, settings,
-                              speakers, srt, steps, supervisor, text, transcript, voiceprint, vulkan, whisper)
+from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, naming, nemo, paths, proc,
+                              settings, speakers, srt, steps, supervisor, text, transcript, voiceprint, vulkan, whisper)
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -34,21 +33,6 @@ def whisper_models() -> list[str]:
     return [name for name, entry in models.manifest().items() if "dtw" in entry]
 
 
-def write_text(path: Path, text: str) -> None:
-    """`path` holds the old content or the new, never part of it. Lines end in "\\n" on every system."""
-    partial = path.with_name(path.name + ".part")
-    try:
-        partial.write_text(text, encoding="utf-8", newline="\n")
-        proc.replace(partial, path)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
-
-
-def write_json(path: Path, data) -> None:
-    write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
-
-
 def outputs(source: PurePath, folder: Path) -> list[Path]:
     """The files the core writes in the project `folder`; the last, the subtitles with speakers beside subtitles
     edited by hand, only when needed."""
@@ -60,15 +44,6 @@ def outputs(source: PurePath, folder: Path) -> list[Path]:
 def _same_file(a: Path, b: Path) -> bool:
     # samefile also sees through links and case-insensitive disks
     return a.exists() and b.exists() and os.path.samefile(a, b)
-
-
-def _read_json(path: Path) -> dict:
-    """The JSON object in `path`; {} when there is none or it cannot be read."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _project_source(folder: Path) -> dict | None:
@@ -402,7 +377,7 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
         warn(f"no speakers: {reason}")
         return {"failures": [], "error": reason}, None, False, [], None
     path, logs = folder / "diarization.json", folder / "logs/diarize"
-    earlier = _read_json(path)
+    earlier = fileio._read_json(path)
     # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
     keep = (_result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
             + _result_logs(earlier_block, logs, folder))
@@ -414,13 +389,13 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
         warn(f"no speakers: {e}")
         return {"failures": step.failures, "error": str(e)}, None, False, [], None
     if made:
-        write_json(path, data)
+        fileio.write_json(path, data)
     else:
         # From NeMo's own output: a file made under another overlap rule, or edited by hand, gives this code's turns
         rebuilt = diarize.turns(data["engine_output"])
         if any(data[k] != turns for k, turns in rebuilt.items()):
             data = {**data, **rebuilt}
-            write_json(path, data)
+            fileio.write_json(path, data)
     return diarize.summary(record, reused=not made), record, made, keep, data
 
 
@@ -585,10 +560,6 @@ def _hashes(entry) -> list | None:
     return [entry] if isinstance(entry, str) else entry if isinstance(entry, list) else None
 
 
-def _sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = False) -> str | list | None:
     """Writes `text` to `path` unless the file there is to be kept, which `warn` is told; returns the entry to record
     in project.json's `exports`, None for none. A file is kept when it was edited since the core wrote it, which its
@@ -597,7 +568,7 @@ def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = Fal
     replaced, `pending(hashes)` records the hashes it may then hold, for a run that stops before project.json gets the
     new entry: an entry that is a list holds such hashes, each of them the core's."""
     recorded = _recorded(exports, path)
-    new = _sha256(text)
+    new = fileio._sha256(text)
     there = models.sha256(path) if path.is_file() else None
     if there == new:
         return new  # not replaced: a player holding it open on Windows would fail the run for nothing
@@ -611,7 +582,7 @@ def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = Fal
              "written again, delete it and run again")
         return recorded
     pending([h for h in (there, new) if h is not None])
-    write_text(path, text)
+    fileio.write_text(path, text)
     return new
 
 
@@ -651,7 +622,7 @@ def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str
     kept = export(subtitles, srt_text, ours_only=False)
     told, holds = kept, None if kept else subtitles
     # Kept, the subtitles were edited: they miss this run's names unless this run's subtitles are those recorded
-    if kept and named and _sha256(srt_text) not in _hashes(known[subtitles.name]):
+    if kept and named and fileio._sha256(srt_text) not in _hashes(known[subtitles.name]):
         if export(speakers_srt, srt_text, ours_only=True) is None:
             holds = speakers_srt
             told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
@@ -842,19 +813,6 @@ def _how_many(words: int, sentences: int) -> str:
                                                                                 (sentences, "sentence")))
 
 
-def _write_json_if_changed(path: Path, data) -> None:
-    """write_json() unless `path` holds that JSON already, its keys in any order: its bytes and its time stay."""
-    new = json.dumps(data, ensure_ascii=False, indent=1)
-    try:
-        # Not ==, for which true, 1 and 1.0 are equal
-        if steps.canonical_sha256(json.loads(path.read_text(encoding="utf-8"))) == steps.canonical_sha256(
-                json.loads(new)):
-            return
-    except (OSError, ValueError):
-        pass
-    write_text(path, new)
-
-
 @dataclass(frozen=True)
 class _Voices:
     """What naming takes beside the turns: each label's voiceprint entry ({label: {"vector", "status", "pieces",
@@ -905,7 +863,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
                                         values.speakers.unlabelled_warn_min_words)
         if unlabelled is not None:
             warn(unlabelled)
-    write = write_json if always else _write_json_if_changed
+    write = fileio.write_json if always else fileio._write_json_if_changed
     *_, transcript_path, project_path, subtitles, text_path, speakers_srt = outputs(source, folder)
     write(transcript_path, _transcript(language, words, said))
     srt_text = srt.render(srt.cues(words, said.sentences, said.names, values.subtitles))
@@ -997,7 +955,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    if edits.has_decisions(held) and (other := _another_video(_read_json(folder / "project.json"), source, info)):
+    if edits.has_decisions(held) and (other := _another_video(
+            fileio._read_json(folder / "project.json"), source, info)):
         raise ValueError(f"{folder / edits.FILE} holds decisions on the speakers of {other}, whose project the folder "
                          f"holds: to replace that project with {source.name}'s, delete {edits.FILE}; or choose "
                          "another output folder")
@@ -1007,7 +966,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     folder.mkdir(parents=True, exist_ok=True)
     wav, json_path, _, _, project_path, subtitles, *_ = outputs(source, folder)
     # A folder given with -o may hold another source's project: its id and records are not this one's
-    before = _read_json(project_path)
+    before = fileio._read_json(project_path)
     if not _is_project_of(before, source):
         before = {}
     project = {"app": f"local-transcribe-core {__version__}", "id": _project_id(before),
@@ -1016,7 +975,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     earlier = {k: v for k, v in before.items() if k not in project}
     earlier_steps = earlier["steps"] if isinstance(earlier.get("steps"), dict) else {}
     # Claims the folder, even for a run that does not finish
-    write_json(project_path, {**project, **earlier})
+    fileio.write_json(project_path, {**project, **earlier})
     seconds, reused = {}, []
 
     t = time.monotonic()
@@ -1027,7 +986,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         reused.append("audio")
     else:
         seconds["audio"] = round(time.monotonic() - t, 1)
-        write_json(project_path, interim)
+        fileio.write_json(project_path, interim)
 
     fetch = _fetcher(models_dir, report, progress)
     warnings = []
@@ -1040,7 +999,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
 
     logs = folder / "logs"
     pcm, engine_key, asked = audio["output"]["pcm_sha256"], steps.engine(server_bin), language
-    earlier_result = _read_json(json_path)
+    earlier_result = fileio._read_json(json_path)
     earlier_record = steps.stored(earlier_result, "transcribe") or {}
     engine = Transcription(
         server_bin, attempts, model, fetch, logs, report,
@@ -1054,7 +1013,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     result, record, made = engine.run(wav, language, warn)
     if made:
         seconds["transcription"] = record["seconds"]
-        write_json(json_path, {"steps": {"transcribe": record}, **result})
+        fileio.write_json(json_path, {"steps": {"transcribe": record}, **result})
     else:
         reused.append("transcribe")
         details = (f"{record['model']['name']}, language {record['language']}, made on "
@@ -1092,14 +1051,14 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     # Read again: a `name` run while the engines ran may have written decisions, and exports that are then the core's,
     # not edited by hand
     decided = edits.read(folder)
-    now = _read_json(project_path)
+    now = fileio._read_json(project_path)
     exports = now.get("exports") if now.get("id") == project["id"] else earlier.get("exports")
     if content is not None:
         for line in _left_out(voices):
             warn(line)
         carried, told = _carried(decided, content, voices)
         if carried is not decided:
-            write_json(folder / edits.FILE, carried)
+            fileio.write_json(folder / edits.FILE, carried)
             for line in told:
                 report(line)
             decided = carried
@@ -1136,8 +1095,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     took = (f" in {record['seconds']:.0f} s ({info.duration_s / max(record['seconds'], 1e-9):.1f}x real time)"
             if made else "")
     _render(source, folder, language, words, content, values, _voices(voices, decided, vectors), exports, warn, report,
-            record=lambda known: write_json(project_path, {**interim, "exports": known}), final=final, always=True,
-            took=took)
+            record=lambda known: fileio.write_json(project_path, {**interim, "exports": known}), final=final,
+            always=True, took=took)
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
         _remove_log(log)
@@ -1238,7 +1197,7 @@ def _opened(folder: Path) -> _Project:
         raise ValueError(f"{folder / 'project.json'} does not describe a finished transcription: {again}")
     content = None
     if (record := steps.stored(p, "diarize")) is not None:
-        data = _read_json(folder / "diarization.json")
+        data = fileio._read_json(folder / "diarization.json")
         if not steps.same(steps.stored(data, "diarize"), record) or not isinstance(data.get("engine_output"), dict):
             raise ValueError(f"{folder / 'diarization.json'} is not the diarization project.json names: {again}")
         try:
@@ -1294,7 +1253,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         report(f"setting {name} = {settings.shown(value)}, from {origin}")
     values = chosen.settings
     decided = edits.read(folder)
-    result = _read_json(folder / "whisper.json")
+    result = fileio._read_json(folder / "whisper.json")
     if not steps.same(steps.stored(result, "transcribe"), steps.stored(p, "transcribe")) or not isinstance(
             result.get("segments"), list):
         raise ValueError(f"{folder / 'whisper.json'} is not the transcription project.json names: run "
@@ -1326,7 +1285,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         new = _changed(opened, new, change, voices, prints, values, report)
     # A choice that changes nothing makes no file
     if new != decided and (decided is not None or edits.has_decisions(new)):
-        write_json(folder / edits.FILE, new)
+        fileio.write_json(folder / edits.FILE, new)
     for line in told:
         report(line)
     if content is not None:
@@ -1334,7 +1293,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         vectors, _ = _for_naming(prints, voices, new, warn)
     project_path = folder / "project.json"
     _render(source, folder, p["language"], words, content, values, _voices(voices, new, vectors), p.get("exports"),
-            warn, report, record=lambda known: write_json(project_path, {**p, "exports": known}),
+            warn, report, record=lambda known: fileio.write_json(project_path, {**p, "exports": known}),
             final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
                                       "settings": asdict(values), "exports": exports},
             always=False)
