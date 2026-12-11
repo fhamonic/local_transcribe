@@ -15,6 +15,7 @@ import requests
 
 import fake_nemo_speech
 from local_transcribe import cli, diarize, fileio, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
+from local_transcribe.pipeline import render
 from local_transcribe.speakers import attach
 from local_transcribe.transcript import Word, sentences
 from test_pipeline import (A, B, GPUS, M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Stopped,
@@ -325,11 +326,11 @@ def test_no_turn_at_all_warns_of_every_word_unlike_a_run_without_speakers(run, m
         assert (read(folder / "talk.srt"), read(folder / "talk.txt")) == exports
 
 
-def said_with(segments: list, words: list[Word]) -> pipeline._Said:
-    """pipeline._said() of `words`, with the diarization.json turns that nemo-speech's [start s, end s, speaker]
+def said_with(segments: list, words: list[Word]) -> render._Said:
+    """render._said() of `words`, with the diarization.json turns that nemo-speech's [start s, end s, speaker]
     `segments` give."""
-    return pipeline._said(words, diarize.turns({"segments": [{"start": a, "end": b, "speaker": n}
-                                                             for a, b, n in segments]}))
+    return render._said(words, diarize.turns({"segments": [{"start": a, "end": b, "speaker": n}
+                                                           for a, b, n in segments]}))
 
 
 def test_the_speakers_are_listed_and_indexed_in_letter_order_and_overlaps_by_index():
@@ -339,7 +340,7 @@ def test_the_speakers_are_listed_and_indexed_in_letter_order_and_overlaps_by_ind
              for text, ms in ((" One", 200), (" two", 1200), (" three", 3200), (" four.", 5000))]
     said = said_with([[0.0, 3.0, 2], [0.5, 3.5, 1], [1.0, 11.0, 3]], words)
     assert list(said.letters.items()) == [("speaker_3", "A"), ("speaker_2", "B"), ("speaker_1", "C")]
-    t = pipeline._transcript("en", words, said)
+    t = render._transcript("en", words, said)
     assert t["speakers"] == [{"label": "speaker_3", "letter": "A", "seconds": 7.5},
                              {"label": "speaker_2", "letter": "B", "seconds": 3.0},
                              {"label": "speaker_1", "letter": "C", "seconds": 0.5}]
@@ -347,7 +348,7 @@ def test_the_speakers_are_listed_and_indexed_in_letter_order_and_overlaps_by_ind
     assert [s[4:] for s in t["sentences"]] == [["One two", 1], ["three", 2], ["four.", 0]]
     # "two", in speaker_2's turn, is also in speaker_1's and speaker_3's, C and A
     assert t["overlaps"] == [[1, [0, 2]], [2, [0]]]
-    assert pipeline._project_speakers(said) == [
+    assert render._project_speakers(said) == [
         {**s, "words": n, "name": f"Speaker {s['letter']}", "person": None, "by": None, "score": None}
         for s, n in zip(t["speakers"], [1, 2, 1])]
 
@@ -364,7 +365,7 @@ def test_with_one_speaker_a_sentence_has_the_speaker_one_of_its_words_has():
     words = [Word(f" {text}", ms, ms, 0.9) for text, ms in (("One", 0), ("two", 500), ("three", 1000), ("four", 5500),
                                                             ("five.", 6000))]
     said = said_with([[5.0, 11.0, 1]], words)
-    t = pipeline._transcript("en", words, said)
+    t = render._transcript("en", words, said)
     assert [w[4] for w in t["words"]] == [None, None, None, 0, 0] and said.names is None
     assert [s[4:] for s in t["sentences"]] == [["One two three four five.", 0]]
 

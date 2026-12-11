@@ -18,6 +18,7 @@ import requests
 
 from conftest import NO_EXTRA, voices_extra_or_skip
 from local_transcribe import cli, diarize, library, media, models, pipeline, settings, steps, voiceprint
+from local_transcribe.pipeline import render
 from local_transcribe.voiceprint import CACHED, LITTLE_SPEECH
 from test_pipeline import (diarization_json, project, run, stand_in_embedder, stand_in_row)  # noqa: F401  run
 
@@ -471,7 +472,7 @@ def test_the_turns_are_those_nemo_speechs_output_gives_not_the_stored_ones(step)
     made = step.prints().of(LABELS)
     step.content["diarization"]["speaker_3"] = [[0.0, 12.0]]  # edited by hand: everyone would be overlapped
     prints = step.prints()
-    assert prints.of(LABELS) == made and prints.turns_sha256 == step.sha == pipeline._turns_sha256(step.content)
+    assert prints.of(LABELS) == made and prints.turns_sha256 == step.sha == render._turns_sha256(step.content)
 
 
 @pytest.mark.parametrize("audio", ["other samples", "gone", "not a WAV"])

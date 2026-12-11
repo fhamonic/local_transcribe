@@ -24,7 +24,7 @@ import pytest
 from conftest import NO_EXTRA, ffmpeg_or_skip
 from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
                               srt, transcript, voiceprint)
-from local_transcribe.pipeline import layout, wording
+from local_transcribe.pipeline import layout, render, wording
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
 from test_voiceprint import REAL_EMBEDDER, wav_bytes
@@ -85,7 +85,7 @@ def voiceprints(folder: Path) -> dict:
 
 
 def turns_sha256(folder: Path) -> str:
-    return pipeline._turns_sha256(json.loads(read(folder / "diarization.json")))
+    return render._turns_sha256(json.loads(read(folder / "diarization.json")))
 
 
 ONE, TWO = "voiceprints of 1 speaker in T s", "voiceprints of 2 speakers in T s"
@@ -132,8 +132,8 @@ def test_two_labels_of_one_name_in_sentences_of_their_own_are_one_speaker_too():
              transcript.Word(" Three", 3000, 3500, 0.9), transcript.Word(" four.", 3500, 4000, 0.9)]
     exclusive = {"speaker_1": [[0.0, 2.0]], "speaker_2": [[2.5, 5.0]]}
     named = {"speaker_1": "Trellum", "speaker_2": "Trellum"}
-    said = pipeline._said(words, {"exclusive_diarization": exclusive, "diarization": exclusive}, settings.DEFAULTS,
-                          named)
+    said = render._said(words, {"exclusive_diarization": exclusive, "diarization": exclusive}, settings.DEFAULTS,
+                        named)
     assert said.sentence_labels == ["speaker_1", "speaker_2"] and said.names is None
     assert speakers.names(said.sentence_labels, said.letters, named=named) is None
 
@@ -971,11 +971,11 @@ def test_naming_gets_each_labels_overlapping_turns_and_the_speech_of_its_voicepr
                "diarization": {"speaker_1": [[0.0, 30.0]], "speaker_2": [[20.0, 40.0]]}}
     vectors = {"speaker_1": {"vector": unit({1: 0.9, 200: 0.436}), "seconds": 30.0},
                "speaker_2": {"vector": unit({1: 0.85, 200: 0.527}), "seconds": 30.0}}
-    out = pipeline._outcomes(content, settings.DEFAULTS, pipeline._Voices(vectors, [zorblat], {}))
+    out = render._outcomes(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
     assert out["speaker_1"].by == "voice" and out["speaker_2"].ask.too
     # A's voiceprint was made from 9.99 s of pieces, whatever its turns: only asked
     vectors["speaker_1"]["seconds"] = 9.99
-    out = pipeline._outcomes(content, settings.DEFAULTS, pipeline._Voices(vectors, [zorblat], {}))
+    out = render._outcomes(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
     assert out["speaker_1"].by is None and out["speaker_1"].ask.people == [zorblat.id]
 
 

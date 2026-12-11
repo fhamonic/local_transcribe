@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import pipeline, settings, speakers, srt, text, transcript
-from local_transcribe.pipeline import wording
+from local_transcribe import settings, speakers, srt, text, transcript
+from local_transcribe.pipeline import render, wording
 from local_transcribe.settings import SECTIONS, SettingsError
 from local_transcribe.transcript import Word
 
@@ -357,7 +357,7 @@ def two_speakers():
 def outputs(values: settings.Settings) -> tuple:
     """What transcribe_video makes of two_speakers() under `values`: _said(), the subtitles, the text, the warning."""
     words, content = two_speakers()
-    said = pipeline._said(words, content, values)
+    said = render._said(words, content, values)
     return (said, srt.cues(words, said.sentences, said.names, values.subtitles),
             text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms),
             wording.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
@@ -453,11 +453,11 @@ def with_width(width: int) -> settings.Settings:
 def test_the_speakers_are_grouped_at_the_subtitles_width():
     words, content = notes_then_a_word()
     exclusive = content["exclusive_diarization"]
-    said = pipeline._said(words, content, with_width(33))
+    said = render._said(words, content, with_width(33))
     assert said.labels == speakers.attach(words, exclusive, exclusive, width=33).labels
     # The last three notes share " Bonjour."'s speaker: a speaker change at 33 falls where srt.cues() may cut
     assert said.labels == ["speaker_1"] * 17 + ["speaker_2"] * 4
-    assert pipeline._said(words, content, with_width(42)).labels == ["speaker_1"] * 20 + ["speaker_2"]
+    assert render._said(words, content, with_width(42)).labels == ["speaker_1"] * 20 + ["speaker_2"]
 
 
 def test_a_run_without_letters_is_cut_at_the_layouts_width():

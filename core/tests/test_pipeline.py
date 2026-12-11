@@ -17,8 +17,9 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import fileio, media, models, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
-from local_transcribe.pipeline import protected_exports, wording
+from local_transcribe import (fileio, media, models, pipeline, proc, settings, supervisor, text, voiceprint, vulkan,
+                              whisper)
+from local_transcribe.pipeline import protected_exports, render, wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -823,7 +824,7 @@ def test_redo_extracts_and_transcribes_again_and_keeps_the_id(run):
 def test_a_folder_given_for_another_source_gets_a_new_id_unless_it_holds_decisions_on_that_sources_speakers(run):
     folder = run(out=run.tmp / "project")
     first = project(folder)
-    sha = pipeline._turns_sha256(json.loads((folder / "diarization.json").read_text(encoding="utf-8")))
+    sha = render._turns_sha256(json.loads((folder / "diarization.json").read_text(encoding="utf-8")))
     (folder / "edits.json").write_text(json.dumps({"format": 1, "speakers": {"turns_sha256": sha, "labels": {
         "speaker_1": {"name": "Zorblat", "turns": [[0, 1000]]}}, "removed": []}}))
     files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file()}
@@ -1482,7 +1483,7 @@ def test_the_settings_files_shape_the_subtitles_and_the_text_and_project_json_re
         written.append(data) if path.name == "project.json" else None, write_json(path, data))[1])
     # The warning's share and the paragraphs' pause change nothing below: what they are given shows they reach them
     given = {}
-    for module, name in ((wording, "unlabelled_warning"), (pipeline.text, "render")):
+    for module, name in ((wording, "unlabelled_warning"), (text, "render")):
         def spy(*args, real=getattr(module, name), **kwargs):
             bound = inspect.signature(real).bind(*args, **kwargs)
             bound.apply_defaults()
