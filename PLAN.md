@@ -438,7 +438,7 @@ core/                the Python package local_transcribe
                           and licences/ are package data, which a wheel carries
   tests/                  unit tests with stand-ins for the engines, engine tests (marked engine), fixtures/
 tests/windows/       WINDOWS_TEST.md, the Windows test sheet, and run_windows_tests.ps1, which runs its core checks
-.github/workflows/   whisper-vulkan.yml: the build of whisper-server with Vulkan for Windows and Linux, run by hand
+.github/workflows/   core.yml: the core's tests at every push; whisper-vulkan.yml: whisper-server's Vulkan build, by hand
 spikes/              the dated probes and evaluation scripts behind section 3, kept as they ran
 ```
 

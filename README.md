@@ -108,7 +108,9 @@ without the voices extra. Their docstrings give the commands.
 - [core/](core/): the Python package `local_transcribe` ([src/local_transcribe/](core/src/local_transcribe/)) and its
   tests ([tests/](core/tests/)).
 - [tests/windows/](tests/windows/): the Windows test sheet and its script.
-- [.github/workflows/](.github/workflows/): the build of `whisper-server` with Vulkan for Windows and Linux.
+- [.github/workflows/](.github/workflows/): the core's tests at every push ([core.yml](.github/workflows/core.yml)),
+  and the build of `whisper-server` with Vulkan for Windows and Linux
+  ([whisper-vulkan.yml](.github/workflows/whisper-vulkan.yml)).
 - [spikes/](spikes/): the dated probes and evaluation scripts behind [PLAN.md](PLAN.md) section 3, kept as they ran.
 - [PLAN.md](PLAN.md): the requirements (section 2), the evidence (section 3), the architecture (section 5), the
   repository's layout today and its target (section 8), the milestones (section 9) and the decisions (section 10).
