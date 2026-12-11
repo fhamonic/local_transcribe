@@ -47,7 +47,7 @@ def _is_source(recorded: dict, source: Path) -> bool:
             and recorded.get("bytes") == source.stat().st_size)
 
 
-def _is_project_of(project: dict, source: Path) -> bool:
+def is_project_of(project: dict, source: Path) -> bool:
     recorded = project.get("source")
     return isinstance(recorded, dict) and isinstance(recorded.get("path"), str) and _is_source(recorded, source)
 
@@ -57,7 +57,7 @@ def another_video(project: dict, source: Path, info: media.MediaInfo) -> str | N
     `source`'s audio: that video is still there, or its length is not `source`'s. None otherwise: a video renamed
     since, or moved, is still the same recording, whose decisions follow it."""
     recorded = project.get("source")
-    if not project or _is_project_of(project, source) or not isinstance(recorded, dict):
+    if not project or is_project_of(project, source) or not isinstance(recorded, dict):
         return None
     path = recorded.get("path") if isinstance(recorded.get("path"), str) else None
     media_info = project.get("media") if isinstance(project.get("media"), dict) else {}
