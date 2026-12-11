@@ -16,8 +16,8 @@ Python 3.10 or newer (the Windows checks use 3.12). From the repository's root, 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e "core[test]"
-# The voices extra, for the voiceprints that name speakers: onnxruntime without the packages it declares, which
-# voiceprints do not use
+# The voices extra, for the voiceprints that name speakers: of the packages onnxruntime declares, voiceprints need
+# only numpy, installed first, so onnxruntime goes in without them
 .venv/bin/python -m pip install "numpy>=2,<3" "kaldi-native-fbank>=1.23"
 .venv/bin/python -m pip install --no-deps "onnxruntime>=1.23,<1.24"
 ```
