@@ -48,7 +48,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     library.checked_name(name)
     prints = opened.voiceprints(values, model_fetch.fetcher(models_dir or paths.models_dir(), report, progress),
                                 report)
-    made = name_cmd._to_add(opened, label, voices, prints, "add")
+    made = name_cmd.to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
     name_cmd.report_added([(added, f"the voiceprint of {letter} in {folder}")], report)
     report(f"to name it there: local-transcribe name {wording.shell_word(str(folder))} {letter} "

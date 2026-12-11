@@ -32,7 +32,7 @@ there.
 
 The commands:
 - **transcribe_cmd.py**: `transcribe_video`, which runs the steps in order and writes the project.
-- **name_cmd.py**: `Change` and `name_project`, with `_changed`, `_register_all`, and `_to_add` and `report_added`,
+- **name_cmd.py**: `Change` and `name_project`, with `_changed`, `_register_all`, and `to_add` and `report_added`,
   which voices_cmd also calls.
 - **voices_cmd.py**: `add_from_project`, `add_from_file`, `remove_person` and `rename_person`.
 
@@ -76,7 +76,7 @@ Imports go one way, down this list, and form no cycle:
    Today that is cli.py alone.
 2. **The facade** imports the commands' modules, and layout.py and transcription_step.py for `project_folder` and
    `whisper_models`.
-3. **The commands** import what they share, below. voices_cmd.py imports name_cmd.py, for `_to_add` and `report_added`:
+3. **The commands** import what they share, below. voices_cmd.py imports name_cmd.py, for `to_add` and `report_added`:
    that is the only import between commands. Nothing below the commands imports them.
 4. **project_view.py** imports render.py, voiceprints_step.py and layout.py.
 5. **render.py** imports protected_exports.py, layout.py and wording.py; protected_exports.py imports layout.py.

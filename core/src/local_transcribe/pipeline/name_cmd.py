@@ -124,7 +124,7 @@ def _changed(opened: project_view.Project, decided: dict | None, change: Change,
         if not layout.writable(opened.folder):
             raise ValueError(f"{opened.folder} is not writable: {letter} cannot be named there, so its voiceprint is "
                              "not stored")
-        made = _to_add(opened, label, voices, prints, "register")
+        made = to_add(opened, label, voices, prints, "register")
         added = library.add(change.person, opened.sample(label, made), change.same_person,
                             values.voices.same_person_min_score)
         report_added([(added, f"{letter}'s voiceprint")], report)
@@ -139,8 +139,8 @@ def _changed(opened: project_view.Project, decided: dict | None, change: Change,
     return edits.decided(decided, sha, label, turns, name=name)
 
 
-def _to_add(opened: project_view.Project, label: str, voices: library.Library, prints: voiceprints_step.Voiceprints,
-            verb: str) -> dict:
+def to_add(opened: project_view.Project, label: str, voices: library.Library, prints: voiceprints_step.Voiceprints,
+           verb: str) -> dict:
     """`label`'s voiceprint, made to be added to the voice library. Refused (`verb`, "register" or "add", says what
     for) when it is a sample already, before anything is made; when it cannot be made; and when its label has too
     little speech of its own."""
