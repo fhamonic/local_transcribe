@@ -135,7 +135,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
                                                 values.speakers.unlabelled_warn_min_words)
         if unlabelled is not None:
             warn(unlabelled)
-    write = fileio.write_json if always else fileio._write_json_if_changed
+    write = fileio.write_json if always else fileio.write_json_if_changed
     *_, transcript_path, project_path, subtitles, text_path, speakers_srt = layout.outputs(source, folder)
     write(transcript_path, _transcript(language, words, said))
     srt_text = srt.render(srt.cues(words, said.sentences, said.names, values.subtitles))

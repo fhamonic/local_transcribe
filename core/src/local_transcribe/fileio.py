@@ -36,7 +36,7 @@ def text_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _write_json_if_changed(path: Path, data) -> None:
+def write_json_if_changed(path: Path, data) -> None:
     """write_json() unless `path` holds that JSON already, its keys in any order: its bytes and its time stay."""
     new = json.dumps(data, ensure_ascii=False, indent=1)
     try:
