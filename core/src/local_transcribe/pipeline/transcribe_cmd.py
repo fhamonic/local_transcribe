@@ -51,7 +51,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
     if edits.has_decisions(held) and (other := layout._another_video(
-            fileio._read_json(folder / "project.json"), source, info)):
+            fileio.read_json(folder / "project.json"), source, info)):
         raise ValueError(f"{folder / edits.FILE} holds decisions on the speakers of {other}, whose project the folder "
                          f"holds: to replace that project with {source.name}'s, delete {edits.FILE}; or choose "
                          "another output folder")
@@ -61,7 +61,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     folder.mkdir(parents=True, exist_ok=True)
     wav, json_path, _, _, project_path, subtitles, *_ = layout.outputs(source, folder)
     # A folder given with -o may hold another source's project: its id and records are not this one's
-    before = fileio._read_json(project_path)
+    before = fileio.read_json(project_path)
     if not layout._is_project_of(before, source):
         before = {}
     project = {"app": f"local-transcribe-core {__version__}", "id": layout._project_id(before),
@@ -95,7 +95,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
 
     logs = folder / "logs"
     pcm, engine_key, asked = audio["output"]["pcm_sha256"], steps.engine(server_bin), language
-    earlier_result = fileio._read_json(json_path)
+    earlier_result = fileio.read_json(json_path)
     earlier_record = steps.stored(earlier_result, "transcribe") or {}
     engine = transcription_step.Transcription(
         server_bin, attempts, model, fetch, logs, report,
@@ -149,7 +149,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     # Read again: a `name` run while the engines ran may have written decisions, and exports that are then the core's,
     # not edited by hand
     decided = edits.read(folder)
-    now = fileio._read_json(project_path)
+    now = fileio.read_json(project_path)
     exports = now.get("exports") if now.get("id") == project["id"] else earlier.get("exports")
     if content is not None:
         for line in render._left_out(voices):

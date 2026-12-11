@@ -52,7 +52,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         report(f"setting {name} = {settings.shown(value)}, from {origin}")
     values = chosen.settings
     decided = edits.read(folder)
-    result = fileio._read_json(folder / "whisper.json")
+    result = fileio.read_json(folder / "whisper.json")
     if not steps.same(steps.stored(result, "transcribe"), steps.stored(p, "transcribe")) or not isinstance(
             result.get("segments"), list):
         raise ValueError(f"{folder / 'whisper.json'} is not the transcription project.json names: run "

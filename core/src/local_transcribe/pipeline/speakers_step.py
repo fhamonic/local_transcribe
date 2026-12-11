@@ -20,7 +20,7 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
         warn(f"no speakers: {reason}")
         return {"failures": [], "error": reason}, None, False, [], None
     path, logs = folder / "diarization.json", folder / "logs/diarize"
-    earlier = fileio._read_json(path)
+    earlier = fileio.read_json(path)
     # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
     keep = (logfiles._result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
             + logfiles._result_logs(earlier_block, logs, folder))

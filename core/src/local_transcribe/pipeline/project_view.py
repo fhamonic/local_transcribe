@@ -89,7 +89,7 @@ def _opened(folder: Path) -> _Project:
         raise ValueError(f"{folder / 'project.json'} does not describe a finished transcription: {again}")
     content = None
     if (record := steps.stored(p, "diarize")) is not None:
-        data = fileio._read_json(folder / "diarization.json")
+        data = fileio.read_json(folder / "diarization.json")
         if not steps.same(steps.stored(data, "diarize"), record) or not isinstance(data.get("engine_output"), dict):
             raise ValueError(f"{folder / 'diarization.json'} is not the diarization project.json names: {again}")
         try:

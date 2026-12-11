@@ -23,7 +23,7 @@ def write_json(path: Path, data) -> None:
     write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
-def _read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict:
     """The JSON object in `path`; {} when there is none or it cannot be read."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
