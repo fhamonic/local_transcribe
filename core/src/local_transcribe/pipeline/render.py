@@ -96,7 +96,7 @@ class _Voices:
 
 
 @dataclass(frozen=True)
-class _Rendered:
+class Rendered:
     said: _Said
     outcomes: dict[str, naming.Outcome]  # naming's, by label; {} without speakers
     speakers: list[dict]  # project.json's `speakers`
@@ -120,7 +120,7 @@ def _outcomes(content: dict, values: settings.Settings, voices: _Voices) -> dict
 
 def _render(source: PurePath, folder: Path, language: str, words: list[transcript.Word], content: dict | None,
             values: settings.Settings, voices: _Voices, earlier_exports, warn, report, record, final, always: bool,
-            took: str = "") -> _Rendered:
+            took: str = "") -> Rendered:
     """What transcribe_video() and name_project() share once the words and the speakers' turns are known: naming the
     speakers (naming.decide(), with `voices`), the words' speakers, transcript.json, the subtitles and the text of
     `source` (through protected_exports.write_exports(), which keeps files edited by hand), the last write of
@@ -143,7 +143,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     plain = text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms)
     exported = protected_exports.write_exports(subtitles, speakers_srt, text_path, srt_text, said.names is not None,
                                                plain, earlier_exports, warn, record)
-    rendered = _Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
+    rendered = Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
     write(project_path, final(rendered, exported.entries))
     if voices.people or voices.decisions:
         for line in wording.told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):

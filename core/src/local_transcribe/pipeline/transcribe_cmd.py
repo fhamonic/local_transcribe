@@ -167,7 +167,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         if prints.seconds is not None:
             seconds["voiceprints"] = round(prints.seconds, 1)
 
-    def final(rendered: render._Rendered, exports: dict) -> dict:
+    def final(rendered: render.Rendered, exports: dict) -> dict:
         said = rendered.said
         return {
             **project,
