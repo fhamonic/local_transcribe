@@ -127,7 +127,7 @@ def _changed(opened: project_view.Project, decided: dict | None, change: Change,
         made = _to_add(opened, label, voices, prints, "register")
         added = library.add(change.person, opened.sample(label, made), change.same_person,
                             values.voices.same_person_min_score)
-        _added([(added, f"{letter}'s voiceprint")], report)
+        report_added([(added, f"{letter}'s voiceprint")], report)
         person = added.person
     if person is not None:
         return edits.decided(decided, sha, label, turns, person=person.id, name=person.name)
@@ -206,7 +206,7 @@ def _register_all(opened: project_view.Project, decided: dict | None, voices: li
             f"\n  {letter}: {refused[label]}" for label, letter in letters.items() if label in refused))
     if not added:
         return decided
-    _added([(a, f"{letters[label]}'s voiceprint") for label, a in zip(named, added)], report)
+    report_added([(a, f"{letters[label]}'s voiceprint") for label, a in zip(named, added)], report)
     new = decided
     for label, a in zip(named, added):
         new = edits.decided(new, sha, label, render.in_ms(opened.content["exclusive_diarization"][label]),
@@ -214,7 +214,7 @@ def _register_all(opened: project_view.Project, decided: dict | None, voices: li
     return new
 
 
-def _added(added: list[tuple[library.Added, str]], report) -> None:
+def report_added(added: list[tuple[library.Added, str]], report) -> None:
     """Tells that each voiceprint was stored, with `what` it is: Q1's line first, once."""
     report(library.CONSENT)
     for a, what in added:

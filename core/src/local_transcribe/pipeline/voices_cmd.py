@@ -50,7 +50,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
                                 report)
     made = name_cmd._to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
-    name_cmd._added([(added, f"the voiceprint of {letter} in {folder}")], report)
+    name_cmd.report_added([(added, f"the voiceprint of {letter} in {folder}")], report)
     report(f"to name it there: local-transcribe name {wording.shell_word(str(folder))} {letter} "
            f"{wording.shell_word(added.person.name)}")
 
@@ -106,8 +106,9 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
               "ranges_ms": [list(r) for r in ranges]}
     added = library.add(name, library.sample(vector, speech_ms / 1000, len(picked), recording, source), same_person,
                         values.voices.same_person_min_score)
-    name_cmd._added([(added, f"the voiceprint of {video.name} at "
-                             f"{', '.join(f'{library.clock(a)}-{library.clock(b)}' for a, b in ranges)}")], report)
+    name_cmd.report_added([(added, f"the voiceprint of {video.name} at "
+                                   f"{', '.join(f'{library.clock(a)}-{library.clock(b)}' for a, b in ranges)}")],
+                          report)
 
 
 def remove_person(name: str, report=print) -> None:
