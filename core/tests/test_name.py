@@ -24,7 +24,7 @@ import pytest
 from conftest import NO_EXTRA, ffmpeg_or_skip
 from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
                               srt, transcript, voiceprint)
-from local_transcribe.pipeline import layout, render, wording
+from local_transcribe.pipeline import layout, render, voiceprints_step, wording
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
 from test_voiceprint import REAL_EMBEDDER, wav_bytes
@@ -81,7 +81,7 @@ def files_line(folder: Path) -> str:
 def voiceprints(folder: Path) -> dict:
     """The voiceprints of the project in `folder`, as `name` makes them."""
     turns = diarize.turns(json.loads(read(folder / "diarization.json"))["engine_output"])["diarization"]
-    return pipeline._made(folder / "audio.wav", turns, list(turns), stand_in_embedder([])(None), 2000)
+    return voiceprints_step._made(folder / "audio.wav", turns, list(turns), stand_in_embedder([])(None), 2000)
 
 
 def turns_sha256(folder: Path) -> str:
@@ -187,8 +187,8 @@ def test_a_registered_voice_names_its_speaker_by_voice_in_another_project_transc
                                 "that speech")
     assert re.fullmatch(r"voiceprints of 1 speaker in \d+\.\d s; 1 from the voice library", run.messages[-3])
     assert run.messages[-2:] == ["named by voice: A Zorblat (1.00)", files_line(second)]
-    assert q["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.FROM_LIBRARY,
-                                                                       "speaker_2": pipeline.MADE}}
+    assert q["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": voiceprints_step.FROM_LIBRARY,
+                                                                       "speaker_2": voiceprints_step.MADE}}
     assert json.loads(read(second / "edits.json")) == {"format": 1, "speakers": {
         "turns_sha256": turns_sha256(second), "labels": {"speaker_2": {"name": "Trellum", "turns": B_TURNS}}}}
     assert [(s["name"], s["person"], s["by"]) for s in q["speakers"]] == [("Zorblat", person.id, "voice"),
@@ -420,20 +420,20 @@ def test_when_audio_wav_is_not_the_speakers_audio_naming_by_voice_is_said_to_nee
     # Nothing said without a voice library: no voiceprint is needed
     assert command(capsys, "name", made) == (0, [files_line(made)])
     person_scoring("Quibbix", vector, 0.9)
-    assert command(capsys, "name", made) == (0, [f"warning: {pipeline.NOT_THE_AUDIO}", files_line(made)])
+    assert command(capsys, "name", made) == (0, [f"warning: {voiceprints_step.NOT_THE_AUDIO}", files_line(made)])
     before = state(made)
     for args, verb in ((["name", made, "B", "Zorblat", "--register"], "register"),
                        (["voices", "add", "Zorblat", "--project", made, "--speaker", "B"], "add")):
         code, err = command(capsys, *args)
-        assert (code, err[-1]) == (1, f"error: B has no voiceprint to {verb}: {pipeline.NOT_THE_AUDIO}")
+        assert (code, err[-1]) == (1, f"error: B has no voiceprint to {verb}: {voiceprints_step.NOT_THE_AUDIO}")
     assert state(made) == before and [p.name for p in library.read().people] == ["Quibbix"] and stand_in == []
-    assert command(capsys, "name", made, "B", "Trellum") == (0, [f"warning: {pipeline.NOT_THE_AUDIO}",
+    assert command(capsys, "name", made, "B", "Trellum") == (0, [f"warning: {voiceprints_step.NOT_THE_AUDIO}",
                                                                  files_line(made)])
     assert "Speaker A: And so, my" in read(made / "talk.srt") and "Trellum: fellow" in read(made / "talk.srt")
     before = state(made)
     assert command(capsys, "name", made, "--register") == (1, [
-        f"warning: {pipeline.NOT_THE_AUDIO}", "A is not registered: it is not named",
-        f"error: the voiceprints to register cannot be made: {pipeline.NOT_THE_AUDIO}"])
+        f"warning: {voiceprints_step.NOT_THE_AUDIO}", "A is not registered: it is not named",
+        f"error: the voiceprints to register cannot be made: {voiceprints_step.NOT_THE_AUDIO}"])
     assert state(made) == before and [p.name for p in library.read().people] == ["Quibbix"] and stand_in == []
 
 
@@ -733,7 +733,7 @@ def test_voices_add_from_a_project_leaves_its_files_and_says_how_to_name_it_ther
     wav = (made / "audio.wav").read_bytes()
     (made / "audio.wav").write_bytes(wav_bytes(11.0))
     code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
-    assert (code, err[-1]) == (1, f"error: B has no voiceprint to add: {pipeline.NOT_THE_AUDIO}")
+    assert (code, err[-1]) == (1, f"error: B has no voiceprint to add: {voiceprints_step.NOT_THE_AUDIO}")
     (made / "audio.wav").write_bytes(wav)
     # The free name the user gave B is the name it may be added under
     assert command(capsys, "voices", "add", "trellum", "--project", made, "--speaker", "B")[0] == 0

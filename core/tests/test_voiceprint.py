@@ -1,8 +1,8 @@
 """Voiceprints: the pieces of speech each label's voiceprint is made from, the WAV reader, the vector of the
 embeddings, and with the voices extra the features and the Embedder's failures; then the voiceprints naming needs, made
-in memory (pipeline._Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in Embedder, or
-taken from the voice library, and their failures; and in whole runs, their place among the steps, a run without the
-voices extra, and that no file holds them."""
+in memory (voiceprints_step._Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in
+Embedder, or taken from the voice library, and their failures; and in whole runs, their place among the steps, a run
+without the voices extra, and that no file holds them."""
 import io
 import math
 import random
@@ -17,8 +17,8 @@ import pytest
 import requests
 
 from conftest import NO_EXTRA, voices_extra_or_skip
-from local_transcribe import cli, diarize, library, media, models, pipeline, settings, steps, voiceprint
-from local_transcribe.pipeline import render
+from local_transcribe import cli, diarize, library, media, models, settings, steps, voiceprint
+from local_transcribe.pipeline import render, voiceprints_step
 from local_transcribe.voiceprint import CACHED, LITTLE_SPEECH
 from test_pipeline import (diarization_json, project, run, stand_in_embedder, stand_in_row)  # noqa: F401  run
 
@@ -355,7 +355,7 @@ def test_a_model_file_onnxruntime_cannot_read_is_said(tmp_path):
         voiceprint.Embedder(tmp_path / "gone.onnx")
 
 
-# Made when naming needs them: pipeline._Voiceprints and _for_naming
+# Made when naming needs them: voiceprints_step._Voiceprints and _for_naming
 
 SEGMENTS = [[0.0, 4.0, 1], [3.5, 8.0, 2], [8.0, 9.5, 3], [9.5, 12.0, 1]]  # speaker_3: 1.5 s alone
 LABELS = ["speaker_1", "speaker_2", "speaker_3"]
@@ -377,7 +377,7 @@ ELSEWHERE = people(("Zorblat", [library.sample(unit(200), 30.0, 3, "elsewhere", 
 
 class Step:
     """A project folder holding 12 s of noise as audio.wav and the diarization of SEGMENTS, whose voiceprints
-    pipeline._Voiceprints makes with the stand-in Embedder; LT_DATA_DIR in tmp_path."""
+    voiceprints_step._Voiceprints makes with the stand-in Embedder; LT_DATA_DIR in tmp_path."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
@@ -400,14 +400,14 @@ class Step:
         path.touch()
         return path
 
-    def prints(self, min_speech_ms: int = 2000, fetch=None, checked: bool = True) -> pipeline._Voiceprints:
-        return pipeline._Voiceprints(self.folder, self.content, self.pcm, min_speech_ms, fetch or self.fetch,
-                                     self.messages.append, checked)
+    def prints(self, min_speech_ms: int = 2000, fetch=None, checked: bool = True) -> voiceprints_step._Voiceprints:
+        return voiceprints_step._Voiceprints(self.folder, self.content, self.pcm, min_speech_ms, fetch or self.fetch,
+                                             self.messages.append, checked)
 
     def naming(self, voices: library.Library, decided: dict | None = None, **options) -> tuple:
         """_for_naming()'s (voiceprints, block); `warnings` holds this call's."""
         self.warnings = []
-        return pipeline._for_naming(self.prints(**options), voices, decided, self.warnings.append)
+        return voiceprints_step._for_naming(self.prints(**options), voices, decided, self.warnings.append)
 
     def sample(self, label: str, made: dict) -> dict:
         """The library's sample of `label`'s voiceprint `made`, as `name --register` takes it."""
@@ -423,7 +423,7 @@ def step(tmp_path, monkeypatch):
 def rounded(v: voiceprint.Voiceprint) -> dict:
     """label_vectors()'s voiceprint as _Voiceprints gives it."""
     return {"vector": None if v.vector is None else [round(x, 7) for x in v.vector], "seconds": v.seconds,
-            "pieces": len(v.pieces_ms), "status": pipeline.MADE if v.vector is not None else LITTLE_SPEECH}
+            "pieces": len(v.pieces_ms), "status": voiceprints_step.MADE if v.vector is not None else LITTLE_SPEECH}
 
 
 def test_voiceprints_are_made_as_label_vectors_makes_them_kept_in_memory_and_made_once(step):
@@ -459,12 +459,12 @@ def test_some_labels_are_made_as_those_of_every_label_are_on_random_turns(tmp_pa
     for _ in range(25):
         turns = {f"speaker_{n}": sorted([a, a + rng.uniform(0.3, 5.0)] for a in (rng.uniform(0, 21) for _ in range(
             rng.randint(1, 5)))) for n in range(1, rng.randint(3, 6))}
-        every = pipeline._made(wav, turns, list(turns), Embedded(), 1000)
+        every = voiceprints_step._made(wav, turns, list(turns), Embedded(), 1000)
         assert every == {label: rounded(v) for label, v in voiceprint.label_vectors(wav, turns, Embedded(),
                                                                                     1000).items()}
         some = rng.sample(sorted(turns), rng.randint(1, len(turns) - 1))
         embedder = Embedded()
-        assert pipeline._made(wav, turns, some, embedder, 1000) == {label: every[label] for label in some}
+        assert voiceprints_step._made(wav, turns, some, embedder, 1000) == {label: every[label] for label in some}
         assert len(embedder.calls) == sum(1 for label in some if every[label]["vector"] is not None)
 
 
@@ -483,16 +483,16 @@ def test_audio_wav_is_checked_to_hold_the_speakers_audio_before_a_voiceprint_is_
     else:
         wav.write_bytes(wav_bytes(12.0, seed=2) if audio == "other samples" else b"not a WAV")
     prints = step.prints(checked=False)
-    with pytest.raises(pipeline.NotTheAudio, match=f"^{re.escape(pipeline.NOT_THE_AUDIO)}$"):
+    with pytest.raises(voiceprints_step.NotTheAudio, match=f"^{re.escape(voiceprints_step.NOT_THE_AUDIO)}$"):
         prints.of(["speaker_1"])
     # Checked once a command: put back, audio.wav is read again by the next
     wav.write_bytes(wav_bytes(12.0))
-    with pytest.raises(pipeline.NotTheAudio):
+    with pytest.raises(voiceprints_step.NotTheAudio):
         prints.of(["speaker_1"])
     assert step.embedded == [] == step.fetched
-    assert pipeline.NOT_THE_AUDIO == ("audio.wav is not the audio the speakers were found in: run local-transcribe "
-                                      "transcribe on its video again")
-    assert step.prints(checked=False).of(["speaker_1"])["speaker_1"]["status"] == pipeline.MADE
+    assert voiceprints_step.NOT_THE_AUDIO == ("audio.wav is not the audio the speakers were found in: run "
+                                              "local-transcribe transcribe on its video again")
+    assert step.prints(checked=False).of(["speaker_1"])["speaker_1"]["status"] == voiceprints_step.MADE
 
 
 def decisions(**labels: dict) -> dict:
@@ -514,8 +514,8 @@ def test_naming_needs_voiceprints_with_someone_to_compare_with_and_a_label_the_u
                         speaker_3={"not": ["1" * 32]})
     vectors, block = step.naming(ELSEWHERE, refused)
     assert sorted(vectors) == LABELS and step.warnings == []
-    assert block == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.MADE, "speaker_2": pipeline.MADE,
-                                                           "speaker_3": LITTLE_SPEECH}}
+    assert block == {"model": voiceprint.RECIPE, "status": {
+        "speaker_1": voiceprints_step.MADE, "speaker_2": voiceprints_step.MADE, "speaker_3": LITTLE_SPEECH}}
 
 
 def test_a_label_whose_voiceprint_is_a_sample_is_taken_from_the_library_and_the_others_made(step, monkeypatch):
@@ -527,7 +527,8 @@ def test_a_label_whose_voiceprint_is_a_sample_is_taken_from_the_library_and_the_
     assert vectors == {"speaker_1": {"vector": made["speaker_1"]["vector"], "seconds": 6.0},
                        "speaker_2": made["speaker_2"], "speaker_3": made["speaker_3"]}
     assert len(step.embedded) == 2 and block["status"] == {
-        "speaker_1": pipeline.FROM_LIBRARY, "speaker_2": pipeline.MADE, "speaker_3": pipeline.MADE}
+        "speaker_1": voiceprints_step.FROM_LIBRARY, "speaker_2": voiceprints_step.MADE,
+        "speaker_3": voiceprints_step.MADE}
     assert step.messages[0].startswith("voiceprints of 2 speakers in ") and step.messages[0].endswith(
         " s; 1 from the voice library")
     # Every label a sample: nothing is made, read or fetched; no audio.wav, no voices extra, no model
@@ -546,7 +547,7 @@ def test_a_label_whose_voiceprint_is_a_sample_is_taken_from_the_library_and_the_
     # audio.wav that is gone, which is warned of; the library's are still compared
     vectors, block = step.naming(every, min_speech_ms=1600, fetch=never, checked=False)
     assert sorted(vectors) == ["speaker_1", "speaker_2"] and block is None
-    assert step.warnings == [pipeline.NOT_THE_AUDIO] and step.messages == []
+    assert step.warnings == [voiceprints_step.NOT_THE_AUDIO] and step.messages == []
 
 
 def failed(step, block: dict, reason: str) -> None:
@@ -588,7 +589,7 @@ def test_a_model_onnxruntime_cannot_read_is_warned_of(step, monkeypatch):
 
 def test_the_time_leaves_out_the_models_fetch_and_is_in_tenths(step, monkeypatch):
     clock = [1000.0]
-    monkeypatch.setattr(pipeline, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(voiceprints_step, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
 
     class Slow(voiceprint.Embedder):  # the stand-in, each label's embedding taking 0.0617 s
         def embed(self, pieces):
@@ -645,8 +646,8 @@ def test_a_run_makes_voiceprints_after_the_speakers_only_for_naming_never_keeps_
     run.messages[:] = []
     run()
     p = project(folder)
-    assert p["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": pipeline.MADE,
-                                                                       "speaker_2": pipeline.MADE}}
+    assert p["voiceprints"] == {"model": voiceprint.RECIPE, "status": {"speaker_1": voiceprints_step.MADE,
+                                                                       "speaker_2": voiceprints_step.MADE}}
     assert "embed" not in p["steps"] and p["reused"] == ["audio", "transcribe", "diarize"]
     assert list(p).index("voiceprints") == list(p).index("diarization") + 1
     # After the speakers' line
@@ -654,7 +655,7 @@ def test_a_run_makes_voiceprints_after_the_speakers_only_for_naming_never_keeps_
     assert run.messages[at + 1] == f"voiceprints of 2 speakers in {p['seconds']['voiceprints']:.1f} s"
     # No file holds any of their values, as made or each piece's row: the project folder, the data folder, the library
     turns = diarize.turns(diarization_json(folder)["engine_output"])["diarization"]
-    made = pipeline._made(folder / "audio.wav", turns, list(turns), Embedded(), 2000)
+    made = voiceprints_step._made(folder / "audio.wav", turns, list(turns), Embedded(), 2000)
     rows = [stand_in_row(pcm) for pieces in run.embedded for pcm in pieces]
     exact = voiceprint.label_vectors(folder / "audio.wav", turns, Embedded(), 2000)
     values = set().union(*map(strings, [v["vector"] for v in made.values()] + [v.vector for v in exact.values()]
@@ -679,7 +680,8 @@ def test_a_run_makes_voiceprints_after_the_speakers_only_for_naming_never_keeps_
     run()
     assert len(run.embedded) == calls + 1 and run.messages[at + 1].startswith("voiceprints of 1 speaker in ")
     assert run.messages[at + 1].endswith(" s; 1 from the voice library")
-    assert project(folder)["voiceprints"]["status"] == {"speaker_1": pipeline.FROM_LIBRARY, "speaker_2": pipeline.MADE}
+    assert project(folder)["voiceprints"]["status"] == {"speaker_1": voiceprints_step.FROM_LIBRARY,
+                                                        "speaker_2": voiceprints_step.MADE}
     # Both: none made, nor the model fetched or loaded
     register("speaker_2", "Vexmorn")
     monkeypatch.setattr(voiceprint, "Embedder", None)
