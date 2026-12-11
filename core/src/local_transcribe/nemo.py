@@ -312,7 +312,7 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
         # Its "file" is the input's path in the file system's bytes (the ANSI code page on Windows), which the core
         # does not keep: replaced, not escaped, so that nothing written from it can fail on a surrogate
         output = json.loads(out.read_bytes().decode("utf-8", errors="replace"))
-        _check(output, duration_s)
+        check_output(output, duration_s)
     except FileNotFoundError:
         raise Fault("unreadable output: nemo-speech ended without writing it") from None
     except (OSError, ValueError) as e:
@@ -352,7 +352,7 @@ def _number(x, kind=(int, float)) -> bool:
     return isinstance(x, kind) and not isinstance(x, bool)  # JSON's true would pass for 1
 
 
-def _check(output, duration_s: float) -> None:
+def check_output(output, duration_s: float) -> None:
     """Raises ValueError unless `output` is nemo-speech's JSON with turns inside the audio. No turn at all is valid:
     silence has no speaker."""
     segments = output.get("segments") if isinstance(output, dict) else None

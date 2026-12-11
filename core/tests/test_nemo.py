@@ -636,7 +636,7 @@ def turn(start=0.0, end=1.0, speaker=1) -> dict:
     {"segments": []}, {"file": "/x/audio.wav", "segments": [turn(), turn(0.5, 11.9, 2), turn(1, 2, 8)]},
 ], ids=["silence", "turns"])
 def test_output_that_is_nemos_json_inside_the_audio_is_taken(output):
-    nemo._check(output, 11)
+    nemo.check_output(output, 11)
 
 
 @pytest.mark.parametrize("output", [
@@ -648,7 +648,7 @@ def test_output_that_is_nemos_json_inside_the_audio_is_taken(output):
 ])
 def test_output_that_is_not_is_refused(output):
     with pytest.raises(ValueError):
-        nemo._check(output, 11)
+        nemo.check_output(output, 11)
 
 
 def test_the_reason_is_the_last_json_error_line():

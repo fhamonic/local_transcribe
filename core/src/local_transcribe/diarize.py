@@ -128,7 +128,7 @@ def stored(data: dict | None, expected: dict, duration_s: float) -> tuple[dict, 
             isinstance(data.get(k), dict) for k in ("diarization", "exclusive_diarization", "engine_output")):
         return None
     try:
-        nemo._check(data["engine_output"], duration_s)
+        nemo.check_output(data["engine_output"], duration_s)
         summary(record, True)
     except (ValueError, KeyError, TypeError):
         return None
