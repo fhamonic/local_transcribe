@@ -1,6 +1,6 @@
 # Plan: local transcription, speakers, chapters and cuts for non-experts
 
-Status: decisions taken on 2026-12-08 (section 10); Milestone 0 measured on Linux, and by hand on Windows + AMD (section 3.6), with NVIDIA and English still open. The command-line core of M1 runs on both systems (section 9). Section 3 separates what was measured on this machine from what was only read in documentation.
+Status: decisions taken from 2026-12-08 to 2026-12-10 (section 10); Milestone 0 measured on Linux, and by hand on Windows + AMD (section 3.6), with NVIDIA and English still open. The command-line core runs on both systems: M1's transcription, and M2's speakers and voice library, checked on Windows on 2026-12-11 (section 9). Section 3 separates what was measured on this machine from what was only read in documentation.
 
 ## 1. Summary
 
@@ -427,16 +427,38 @@ auto-editor (Unlicense) already writes these timeline formats and reads its own 
 
 ## 8. Repository layout
 
+The repository on 2026-12-11:
+
 ```
-core/            Python package: pipeline/, engines/, domain/, exports/, store/, api/
-ui/              web front-end
-shell/           Tauri app
-engines/         build recipes and pinned versions of the sidecars
-models/          manifest of models (URL, sha256, size, licence, attribution, min GPU memory)
-eval/            evaluation sets and scripts (transcription, diarization, voices, chapters)
-spikes/          dated probes, starting with 2026-12-08_backend_probe/
-tests/
+README.md            what the tool is, installing it from source, its commands
+PLAN.md              this plan
+core/                the Python package local_transcribe
+  pyproject.toml
+  src/local_transcribe/   flat modules; models.json (the manifest of models), settings.toml (the shipped settings)
+                          and licences/ are package data, which a wheel carries
+  tests/                  unit tests with stand-ins for the engines, engine tests (marked engine), fixtures/
+tests/windows/       WINDOWS_TEST.md, the Windows test sheet, and run_windows_tests.ps1, which runs its core checks
+.github/workflows/   whisper-vulkan.yml: the build of whisper-server with Vulkan for Windows and Linux, run by hand
+spikes/              the dated probes and evaluation scripts behind section 3, kept as they ran
 ```
+
+The layout first planned here put the manifest in a root `models/`, the build recipes in a root `engines/`, the evaluation in `eval/` and the tests in a root `tests/`. The manifest stays in the package, where a wheel or a frozen build finds it; the recipe stays where GitHub Actions runs it; Milestone 0's evaluation is in `spikes/`; and the core's tests stay in `core/tests/`, where the core's archive for Windows and the sheet expect them.
+
+The refactor started on 2026-12-11, on branch `refactor`, moves the core's code without changing what the tool outputs. Its target:
+
+```
+core/src/local_transcribe/
+  pipeline/          from pipeline.py: __init__.py is the facade that front ends call, the local API of M3 among them;
+                     the steps, the commands and their helpers are its modules
+  fileio.py          the one route for writing files: atomic writes, JSON reads
+  startup.py         what the command line sets up before a run: signals, its own console, the code page
+  device_info.py     what `devices` prints, as data
+  cue_units.py       the runs of words that a line or cue break may not split, for the subtitles and the speakers
+  events.py          after the refactor, for the desktop app: what the core reports, as a code, data and today's text
+  ...                the other modules, flat as today
+```
+
+The rest of the layout first planned here waits for M3: `api/` in the core, `ui/` (the web front-end) and `shell/` (the Tauri app), `eval/` for the evaluation sets and scripts still to come, and the core's `engines/`, `domain/`, `exports/` and `store/` sub-packages, if the API needs them.
 
 The repository will be published later (section 10), so from the first commit it holds no home paths, no recording ids or titles, no audio, no voice vectors and no evaluation data. Machine paths and the lists of recordings come from the ignored `local/` folder, and recordings are named by neutral keys (R01–R30, T01–T20). The spikes of 2026-12-08 were scanned for private data on that day and cleaned; they are scanned again before the code opens, since names spoken in a video, or a topic, can identify a recording without any id. Commits carry the owner's usual git identity (the owner's choice, 2026-12-08). The repository is private on GitHub until the code opens.
 

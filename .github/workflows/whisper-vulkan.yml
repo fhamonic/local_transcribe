@@ -1,8 +1,8 @@
 # whisper-server with the Vulkan backend, packed with only what it loads: a Windows x64 zip and a portable Linux x64
 # tar.gz. Milestone 0, PLAN.md section 9.
 #
-# To use: copy this file to .github/workflows/ of a PRIVATE repository, then Actions > whisper-vulkan > Run workflow.
-# The workflow checks out ggml-org/whisper.cpp itself; the repository holding it needs no other file.
+# It runs only by hand, from this repository's Actions: whisper-vulkan > Run workflow. It checks out
+# ggml-org/whisper.cpp itself and uses no other file of this repository.
 # How to test the Windows zip: tests/windows/WINDOWS_TEST.md.
 #
 # Upstream files the steps copy. The line numbers refer to these commits:

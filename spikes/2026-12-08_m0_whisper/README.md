@@ -16,6 +16,7 @@ What the binaries need from the system:
 - glibc 2.34 or newer (no file needs more);
 - a GCC 12 C++ runtime: `GLIBCXX_3.4.30` and `CXXABI_1.3.13` (whisper-server, libggml-vulkan). A system with a new
   enough glibc but an older libstdc++ would not start it, so the app must ship libstdc++ or build against an older one;
+  superseded: the app does not ship libstdc++, which the Vulkan driver takes from the system ([PLAN.md](../../PLAN.md), section 7);
 - `libgomp.so.1` (the ggml-cpu modules), not bundled;
 - `libvulkan.so.1`, any loader version: ggml-vulkan loads every Vulkan function through the dispatcher, and the
   host's loader 1.3.204 works.
@@ -23,6 +24,7 @@ What the binaries need from the system:
 [`.github/workflows/whisper-vulkan.yml`](../../.github/workflows/whisper-vulkan.yml) is a GitHub Actions recipe for the same build on Windows (MSVC) and Linux, at whisper.cpp master
 140136e (it carries the fix for older AMD GPUs on Windows); [`WINDOWS_TEST.md`](../../tests/windows/WINDOWS_TEST.md) is the test guide for a Windows
 machine. Neither has run yet.
+Superseded: both have run since ([PLAN.md](../../PLAN.md), section 9, Milestone 0's status).
 
 ## What the device setup showed
 
