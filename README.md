@@ -98,6 +98,10 @@ Without them they skip, unless `LT_REQUIRE_ENGINE` asks for them. The checks on 
 [tests/windows/WINDOWS_TEST.md](tests/windows/WINDOWS_TEST.md), and
 [run_windows_tests.ps1](tests/windows/run_windows_tests.ps1) runs the core's part of them.
 
+[core/tests/tools/](core/tests/tools/) holds two pytest plugins, loaded with `-p` and never collected: `wincount.py`
+predicts the Windows counts of that sheet from the Linux collection, and `block_extra.py` runs the tests as they run
+without the voices extra. Their docstrings give the commands.
+
 ## Layout
 
 - [core/](core/): the Python package `local_transcribe` ([src/local_transcribe/](core/src/local_transcribe/)) and its
