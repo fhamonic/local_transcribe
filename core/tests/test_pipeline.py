@@ -18,6 +18,7 @@ import pytest
 import fake_nemo_speech
 import fake_whisper_server
 from local_transcribe import fileio, media, models, pipeline, proc, settings, supervisor, voiceprint, vulkan, whisper
+from local_transcribe.pipeline import wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -1308,12 +1309,12 @@ def test_exports_recorded_in_another_case_count_and_are_recorded_in_this_runs_ca
     (0, 0, None),
 ])
 def test_words_without_a_speaker_are_warned_from_2_percent_of_the_words_and_20_words(unlabelled, words, warning):
-    assert pipeline.unlabelled_warning([None] * unlabelled + ["speaker_1"] * (words - unlabelled)) == warning
+    assert wording.unlabelled_warning([None] * unlabelled + ["speaker_1"] * (words - unlabelled)) == warning
 
 
 def test_one_word_and_one_sentence_are_said_in_the_singular():
-    assert pipeline._how_many(1, 1) == "1 word, 1 sentence"
-    assert pipeline._how_many(14, 6) == "14 words, 6 sentences" and pipeline._how_many(0, 0) == "0 words, 0 sentences"
+    assert wording._how_many(1, 1) == "1 word, 1 sentence"
+    assert wording._how_many(14, 6) == "14 words, 6 sentences" and wording._how_many(0, 0) == "0 words, 0 sentences"
 
 
 def test_a_changed_engine_library_transcribes_again(run):
@@ -1481,7 +1482,7 @@ def test_the_settings_files_shape_the_subtitles_and_the_text_and_project_json_re
         written.append(data) if path.name == "project.json" else None, write_json(path, data))[1])
     # The warning's share and the paragraphs' pause change nothing below: what they are given shows they reach them
     given = {}
-    for module, name in ((pipeline, "unlabelled_warning"), (pipeline.text, "render")):
+    for module, name in ((wording, "unlabelled_warning"), (pipeline.text, "render")):
         def spy(*args, real=getattr(module, name), **kwargs):
             bound = inspect.signature(real).bind(*args, **kwargs)
             bound.apply_defaults()

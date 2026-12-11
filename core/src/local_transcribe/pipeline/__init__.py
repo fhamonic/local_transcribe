@@ -17,16 +17,13 @@ import requests
 
 from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, naming, paths, proc,
                               settings, speakers, srt, steps, supervisor, text, transcript, voiceprint, vulkan, whisper)
-from local_transcribe.pipeline import logfiles
+from local_transcribe.pipeline import logfiles, wording
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
 CPU_MODEL = "large-v3-turbo-q8_0"  # 3.8x real time on an 8-core desktop CPU, against 1.7x for large-v3
 VAD_MODEL = "silero-v6.2.0"
 FULL_NAMES = {"fr": "french", "en": "english"}  # verbose_json names languages in full
-# The defaults of unlabelled_warning()'s share and minimum, explained in settings.toml
-UNLABELLED_WARN_SHARE = settings.DEFAULTS.speakers.unlabelled_warn_share
-UNLABELLED_WARN_MIN = settings.DEFAULTS.speakers.unlabelled_warn_min_words
 
 
 def whisper_models() -> list[str]:
@@ -694,90 +691,6 @@ def _questions(said: _Said, outcomes: dict[str, naming.Outcome]) -> list[dict]:
             for label, letter in said.letters.items() if (ask := outcomes[label].ask) is not None]
 
 
-def _beside(value: float, *limits: float, decimals: int = 2) -> str:
-    """`value` for a message, where it is read against `limits`: with `decimals` decimals, or more when those would
-    put it on the other side of one of them (0.5996, under 0.6, is not 0.60)."""
-    for n in range(decimals, 17):
-        shown = f"{value:.{n}f}"
-        if all((float(shown) < limit) == (value < limit) for limit in limits):
-            return shown
-    return repr(value)
-
-
-def _not_in_the_library(unreadable: bool) -> str:
-    """What is said of a person the voice library does not hold; with `unreadable`, it leaves out files they may be
-    in (Library.may_hold())."""
-    return "is not in the voice library" + (", or in a file it leaves out" if unreadable else "")
-
-
-# Special inside double quotes: in bash and zsh; in PowerShell, which also reads typographic double quotes as quotes
-_SPECIAL = {False: set('"$`\\!'), True: set('"$`\u201c\u201d\u201e')}
-_POWERSHELL_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
-
-
-def shell_word(text: str, windows: bool = os.name == "nt") -> str:
-    """`text` as one argument of a command printed for the user to paste: in double quotes, which let an apostrophe
-    through; in single quotes when it holds a character special inside double quotes, an apostrophe then written as
-    bash and zsh read it ('\\''), or doubled as PowerShell reads it, typographic ones included. cmd.exe has no way to
-    quote a double quote."""
-    if not set(text) & _SPECIAL[windows]:
-        return f'"{text}"'
-    if windows:
-        return "'" + "".join(c * 2 if c in _POWERSHELL_SINGLE_QUOTES else c for c in text) + "'"
-    return "'" + text.replace("'", "'\\''") + "'"
-
-
-def _told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: Path,
-          limits: settings.Voices = settings.DEFAULTS.voices, unreadable: bool = False,
-          left_out: frozenset[str] = frozenset()) -> list[str]:
-    """What a run says of naming: the speakers named by voice, on one line; then, a line each, the names the voice
-    library does not know (E1), and the questions, with the commands that answer them. Each score is shown on its
-    side of the `limits` it was read against. A person not in the library may be in a file it leaves out: any, with
-    `unreadable`; else those whose ids are in `left_out`."""
-    command = f"local-transcribe name {shell_word(str(folder))}"
-    voiced = [f"{letters[label]} {o.name} ({_beside(o.score, limits.name_min_score)})" for label, o in outcomes.items()
-              if o.by == naming.VOICE]
-    lines = [f"named by voice: {', '.join(voiced)}"] if voiced else []
-    for label, o in outcomes.items():
-        b = letters[label]
-        if o.unknown:
-            lines.append(f"{b}: {o.name} {_not_in_the_library(unreadable or o.person in left_out)} (kept as named)")
-        if o.ask is None:
-            continue
-        names = o.ask.names
-        scores = [_beside(s, limits.name_min_score, limits.ask_min_score) for s in o.ask.scores]
-        if len(names) == 2:
-            lines.append(f"{b}: {names[0]} or {names[1]}? ({scores[0]}, {scores[1]}); if {names[0]}: {command} "
-                         f"{b} {shell_word(names[0])}, if {names[1]}: {command} {b} {shell_word(names[1])}")
-            continue
-        if o.ask.too:
-            twin = (f"{_beside(o.ask.twin, limits.twin_min_score)} with {letters[o.ask.twin_label]}"
-                    if o.ask.twin is not None else scores[0])
-            question = f"is this {names[0]} too? ({twin})"
-        else:
-            question = f"is this {names[0]}? ({scores[0]})"
-        lines.append(f"{b}: {question}; if so: {command} {b} {shell_word(names[0])}, if not: {command} {b} --not "
-                     f"{shell_word(names[0])}")
-    return lines
-
-
-def unlabelled_warning(labels: list[str | None], share: float = UNLABELLED_WARN_SHARE,
-                       minimum: int = UNLABELLED_WARN_MIN) -> str | None:
-    """The warning for the words left without a speaker (`labels`, each word's), when there are some, `share` of the
-    words or more and `minimum` words or more; else None."""
-    n = labels.count(None)
-    if n == 0 or n < minimum or n / len(labels) < share:
-        return None
-    return (f"{n} {'word' if n == 1 else 'words'} ({100 * n / len(labels):.1f}%) {'has' if n == 1 else 'have'} no "
-            "speaker: nemo-speech found none at or near them")
-
-
-def _how_many(words: int, sentences: int) -> str:
-    """"1 word, 1 sentence", "14 words, 6 sentences"."""
-    return ", ".join(f"{n} {what}" if n == 1 else f"{n} {what}s" for n, what in ((words, "word"),
-                                                                                (sentences, "sentence")))
-
-
 @dataclass(frozen=True)
 class _Voices:
     """What naming takes beside the turns: each label's voiceprint entry ({label: {"vector", "status", "pieces",
@@ -824,8 +737,8 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     outcomes = _outcomes(content, values, voices) if content is not None else {}
     said = _said(words, content, values, {label: o.name for label, o in outcomes.items()})
     if said.attachment is not None:
-        unlabelled = unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
-                                        values.speakers.unlabelled_warn_min_words)
+        unlabelled = wording.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
+                                                values.speakers.unlabelled_warn_min_words)
         if unlabelled is not None:
             warn(unlabelled)
     write = fileio.write_json if always else fileio._write_json_if_changed
@@ -838,13 +751,13 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     rendered = _Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
     write(project_path, final(rendered, exported.entries))
     if voices.people or voices.decisions:
-        for line in _told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):
+        for line in wording._told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):
             report(line)
     # The files that hold this run's output: the subtitles may have gone to their copy with the speakers
     files = "; ".join(f"{what}: {held}" if held else f"{what}: none written ({path} kept)"
                       for what, held, path in (("subtitles", exported.subtitles, subtitles),
                                                ("text", exported.text, text_path)))
-    report(f"{_how_many(len(words), len(said.sentences))}{took}; {files}")
+    report(f"{wording._how_many(len(words), len(said.sentences))}{took}; {files}")
     return rendered
 
 
@@ -1275,8 +1188,8 @@ def _changed(opened: _Project, decided: dict | None, change: Change, voices: lib
     if change.refuse is not None:
         person = voices.find(change.refuse)
         if person is None:
-            raise ValueError(f"{change.refuse} {_not_in_the_library(bool(voices.may_hold(change.refuse)))}: --not "
-                             "takes the name of one of its people")
+            raise ValueError(f"{change.refuse} {wording._not_in_the_library(bool(voices.may_hold(change.refuse)))}: "
+                             "--not takes the name of one of its people")
         return edits.refused(decided, sha, label, turns, person.id, person.name)
     if change.unnamed:
         return edits.decided(decided, sha, label, turns, unnamed=True)
@@ -1298,8 +1211,8 @@ def _changed(opened: _Project, decided: dict | None, change: Change, voices: lib
     name = library.checked_name(change.person)
     if voices.may_hold(name):
         report(f"warning: {name} may be in a file the voice library leaves out: {letter} is named {name}, but not as "
-               f"that person; once the file is corrected: local-transcribe name {shell_word(str(opened.folder))} "
-               f"{letter} {shell_word(name)}")
+               "that person; once the file is corrected: local-transcribe name "
+               f"{wording.shell_word(str(opened.folder))} {letter} {wording.shell_word(name)}")
     return edits.decided(decided, sha, label, turns, name=name)
 
 
@@ -1338,7 +1251,7 @@ def _register_all(opened: _Project, decided: dict | None, voices: library.Librar
         if o.person is None and not free:
             report(f"{letters[label]} is not registered: it is not named")
         elif o.unknown:
-            refused[label] = (f"{o.name} {_not_in_the_library(bool(voices.may_hold(person=o.person)))}: name "
+            refused[label] = (f"{o.name} {wording._not_in_the_library(bool(voices.may_hold(person=o.person)))}: name "
                               f"{letters[label]} again, then register it")
         elif other is not None:
             report(f"{letters[label]} is not registered: its voice is already a sample of {other.name}")
@@ -1418,8 +1331,8 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
                                      f"library, or in a file it leaves out: {library.to_correct(voices, left_out)}")
                 raise ValueError(f"{letter} is named {decision.name} in {folder}, a voice not in this voice library; "
                                  f"to register {letter}'s voice as {name}'s and name {letter} so there: "
-                                 f"local-transcribe name {shell_word(str(folder))} {letter} {shell_word(name)} "
-                                 "--register")
+                                 f"local-transcribe name {wording.shell_word(str(folder))} {letter} "
+                                 f"{wording.shell_word(name)} --register")
             was = "kept unnamed" if decision.unnamed and decision.person is None and decision.name is None else (
                 f"named {known.name if known else decision.name}")
             raise ValueError(f"{letter} is {was} in {folder}: its voice is not {name}'s")
@@ -1428,8 +1341,8 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     made = _to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
     _added([(added, f"the voiceprint of {letter} in {folder}")], report)
-    report(f"to name it there: local-transcribe name {shell_word(str(folder))} {letter} "
-           f"{shell_word(added.person.name)}")
+    report(f"to name it there: local-transcribe name {wording.shell_word(str(folder))} {letter} "
+           f"{wording.shell_word(added.person.name)}")
 
 
 MIN_RANGE_MS, SHORT_RANGE_MS = voiceprint.MIN_STRETCH * 1000 // voiceprint.FPS, 3000
@@ -1460,7 +1373,8 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
     picked = voiceprint.pieces([(a * voiceprint.FPS // 1000, b * voiceprint.FPS // 1000) for a, b in ranges])
     speech_ms = sum(b - a for a, b in picked) * 1000 // voiceprint.FPS
     if speech_ms < values.voices.min_speech_ms:
-        raise ValueError(f"the ranges give {_beside(speech_ms / 1000, values.voices.min_speech_ms / 1000, decimals=1)} "
+        raise ValueError("the ranges give "
+                         f"{wording._beside(speech_ms / 1000, values.voices.min_speech_ms / 1000, decimals=1)} "
                          "s of speech (20 ranges at most, evenly spread, and 10 s at most of each), under "
                          f"voices.min_speech_ms = {values.voices.min_speech_ms}")
     with tempfile.TemporaryDirectory() as tmp:

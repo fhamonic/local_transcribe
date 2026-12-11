@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from local_transcribe import pipeline, settings, speakers, srt, text, transcript
+from local_transcribe.pipeline import wording
 from local_transcribe.settings import SECTIONS, SettingsError
 from local_transcribe.transcript import Word
 
@@ -40,7 +41,7 @@ def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants
         "voices.name_min_speech_ms": 10000, "voices.same_person_min_score": 0.6, "voices.twin_min_score": 0.6,
         "voices.twin_max_overlap_share": 0.1}
     assert (speakers.DISPLAY, speakers.NEAREST_MS, speakers.JOIN_GAP_MS) == ("Speaker {letter}", 500, 2000)
-    assert (pipeline.UNLABELLED_WARN_SHARE, pipeline.UNLABELLED_WARN_MIN) == (0.02, 20)
+    assert (wording.UNLABELLED_WARN_SHARE, wording.UNLABELLED_WARN_MIN) == (0.02, 20)
     assert (srt.MAX_LINE, srt.MIN_CUE_MS, srt.MAX_CUE_MS, srt.MAX_LINES) == (42, 1000, 7000, 2)
     assert (text.PARAGRAPH_PAUSE_MS, text.PARAGRAPH_MAX_MS) == (2000, 60000)
     assert type(settings.DEFAULTS.speakers.unlabelled_warn_share) is float
@@ -359,8 +360,8 @@ def outputs(values: settings.Settings) -> tuple:
     said = pipeline._said(words, content, values)
     return (said, srt.cues(words, said.sentences, said.names, values.subtitles),
             text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms),
-            pipeline.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
-                                        values.speakers.unlabelled_warn_min_words))
+            wording.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
+                                       values.speakers.unlabelled_warn_min_words))
 
 
 def observed(values: settings.Settings) -> dict:
@@ -395,10 +396,10 @@ def test_each_setting_alone_changes_what_it_shapes(section, key, value, change):
 
 def test_the_unlabelled_warning_takes_its_share_and_minimum():
     labels = ["speaker_1"] * 7 + [None] * 3
-    assert pipeline.unlabelled_warning(labels) is None  # 3 words, under 20
-    assert pipeline.unlabelled_warning(labels, 0.3, 3) == (
+    assert wording.unlabelled_warning(labels) is None  # 3 words, under 20
+    assert wording.unlabelled_warning(labels, 0.3, 3) == (
         "3 words (30.0%) have no speaker: nemo-speech found none at or near them")
-    assert pipeline.unlabelled_warning(labels, 0.31, 3) is None and pipeline.unlabelled_warning(labels, 0.3, 4) is None
+    assert wording.unlabelled_warning(labels, 0.31, 3) is None and wording.unlabelled_warning(labels, 0.3, 4) is None
 
 
 CHANGED = settings.Settings(
@@ -414,7 +415,7 @@ def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):
     assert before[0] != before[1]
     for module, names in ((srt, ("MAX_LINE", "MIN_CUE_MS", "MAX_CUE_MS")), (speakers, ("NEAREST_MS", "JOIN_GAP_MS")),
                           (text, ("PARAGRAPH_PAUSE_MS", "PARAGRAPH_MAX_MS")),
-                          (pipeline, ("UNLABELLED_WARN_SHARE", "UNLABELLED_WARN_MIN"))):
+                          (wording, ("UNLABELLED_WARN_SHARE", "UNLABELLED_WARN_MIN"))):
         for name in names:
             monkeypatch.setattr(module, name, 3)
     monkeypatch.setattr(speakers, "DISPLAY", "Nobody {letter}")
@@ -422,12 +423,12 @@ def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):
 
 
 def test_the_unlabelled_warning_needs_a_word_without_a_speaker_whatever_its_minimum():
-    assert pipeline.unlabelled_warning([], 0, 0) is None
-    assert pipeline.unlabelled_warning(["speaker_1"] * 5, 0, 0) is None
-    assert pipeline.unlabelled_warning(["speaker_1", None], 0.5, 1) == (
+    assert wording.unlabelled_warning([], 0, 0) is None
+    assert wording.unlabelled_warning(["speaker_1"] * 5, 0, 0) is None
+    assert wording.unlabelled_warning(["speaker_1", None], 0.5, 1) == (
         "1 word (50.0%) has no speaker: nemo-speech found none at or near them")
-    assert pipeline.unlabelled_warning(["speaker_1", None], 0.51, 1) is None
-    assert pipeline.unlabelled_warning(["speaker_1"] * 3 + [None] * 2, 0.1, 3) is None
+    assert wording.unlabelled_warning(["speaker_1", None], 0.51, 1) is None
+    assert wording.unlabelled_warning(["speaker_1"] * 3 + [None] * 2, 0.1, 3) is None
 
 
 def test_with_no_shortest_time_a_cue_still_lasts_a_millisecond():

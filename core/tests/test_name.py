@@ -24,6 +24,7 @@ import pytest
 from conftest import NO_EXTRA, ffmpeg_or_skip
 from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
                               srt, transcript, voiceprint)
+from local_transcribe.pipeline import wording
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
 from test_voiceprint import REAL_EMBEDDER, wav_bytes
@@ -274,7 +275,7 @@ def test_name_register_registers_every_speaker_named_all_or_nothing(made, prebui
         monkeypatch.setitem(sys.modules, module, None)
     b_score = naming.cosine(vectors["speaker_2"]["vector"], library.read().find("Quibbix").reference())
     assert name(second) == (0, [
-        f"named by voice: A Zorblat (1.00), B Quibbix ({pipeline._beside(b_score, 0.6)})", files_line(second)])
+        f"named by voice: A Zorblat (1.00), B Quibbix ({wording._beside(b_score, 0.6)})", files_line(second)])
 
 
 REMOVED_UNREAD = "cannot be read: people removed from the voice library may be named again until it is corrected"
@@ -341,28 +342,28 @@ def test_the_lines_of_named_speakers_unknown_names_and_each_kind_of_question():
     letters = {f"speaker_{n}": letter for n, letter in zip(range(1, 6), "ABCDE")}
     folder = Path("/projects/talk.mp3.transcript")
     c = f'local-transcribe name "{folder}"'
-    assert pipeline._told(outcomes, letters, folder) == [
+    assert wording._told(outcomes, letters, folder) == [
         "named by voice: A Zorblat (0.91), E Plorvic (0.77)",
         f'B: Quibbix or Vexmorn? (0.62, 0.58); if Quibbix: {c} B "Quibbix", if Vexmorn: {c} B "Vexmorn"',
         f'C: is this Zorblat too? (0.71 with A); if so: {c} C "Zorblat", if not: {c} C --not "Zorblat"',
         "D: Grozzik is not in the voice library (kept as named)"]
     # A score is shown on its side of the limits it was read against: 0.5996 is under name_min_score's 0.6
     asked = {"speaker_1": naming.Outcome("Speaker A", None, None, 0.5996, ask(["1"], ["Zorblat"], [0.5996]))}
-    assert pipeline._told(asked, letters, folder, settings.DEFAULTS.voices)[0].startswith(
+    assert wording._told(asked, letters, folder, settings.DEFAULTS.voices)[0].startswith(
         "A: is this Zorblat? (0.5996); if so")
     # With files the library leaves out, a person not in it may be in one: any, or those it may hold
     hedged = ["D: Grozzik is not in the voice library, or in a file it leaves out (kept as named)"]
     unknown = {"speaker_4": outcomes["speaker_4"]}
-    assert pipeline._told(unknown, letters, folder, unreadable=True) == hedged
-    assert pipeline._told(unknown, letters, folder, left_out=frozenset({"9" * 32})) == hedged
-    assert pipeline._told(unknown, letters, folder, left_out=frozenset({"1" * 32})) == [
+    assert wording._told(unknown, letters, folder, unreadable=True) == hedged
+    assert wording._told(unknown, letters, folder, left_out=frozenset({"9" * 32})) == hedged
+    assert wording._told(unknown, letters, folder, left_out=frozenset({"1" * 32})) == [
         "D: Grozzik is not in the voice library (kept as named)"]
 
 
 @pytest.mark.parametrize("text", ["Zorblat", "l'\u00e9t\u00e9", "Zor \"Z\" Blat", "/videos/50$ talk", "a`b", "a\\b",
                                   "Zorblat!", "it's $5", "/videos/l'\u00e9t\u00e9 50$"])
 def test_a_printed_argument_is_read_back_as_it_is_by_bash_in_double_quotes_unless_it_must_not_be(text):
-    word = pipeline.shell_word(text, windows=False)
+    word = wording.shell_word(text, windows=False)
     assert shlex.split(f"name {word}") == ["name", text]
     assert (word == f'"{text}"') == (not set(text) & set('"$`\\!'))
 
@@ -375,14 +376,14 @@ def test_a_printed_argument_is_read_back_as_it_is_by_bash_in_double_quotes_unles
     ("\u201cZorblat\u201d", "'\u201cZorblat\u201d'"),
 ])
 def test_a_printed_argument_is_quoted_as_powershell_reads_it_on_windows(text, word):
-    assert pipeline.shell_word(text, windows=True) == word
+    assert wording.shell_word(text, windows=True) == word
 
 
 def test_a_question_about_a_name_a_shell_would_change_prints_a_command_that_gives_it_back():
     name, folder = 'Zor "Z" Blat', Path("/projects/50$ talk.mp3.transcript")
     asked = {"speaker_1": naming.Outcome("Speaker A", None, None, 0.55, naming.Ask(["1"], [name], [0.55]))}
-    (line,) = pipeline._told(asked, {"speaker_1": "A"}, folder)
-    w = pipeline.shell_word
+    (line,) = wording._told(asked, {"speaker_1": "A"}, folder)
+    w = wording.shell_word
     assert line == (f"A: is this {name}? (0.55); if so: local-transcribe name {w(str(folder))} A {w(name)}, if not: "
                     f"local-transcribe name {w(str(folder))} A --not {w(name)}")
     if sys.platform != "win32":
