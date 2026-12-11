@@ -100,7 +100,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     engine = transcription_step.Transcription(
         server_bin, attempts, model, fetch, logs, report,
         key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked),
-        stored=lambda expected: None if redo else transcription_step._stored_transcription(earlier_result, expected),
+        stored=lambda expected: None if redo else transcription_step.stored_transcription(earlier_result, expected),
         # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
         # without a record (Milestone 1, or whisper.json deleted), only project.json names one
         keep=(logfiles.result_logs(earlier_record.get("device"), logs, folder)

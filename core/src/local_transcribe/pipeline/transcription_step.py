@@ -190,7 +190,7 @@ def audio_step(source: Path, recorded_source: dict, wav: Path, stored: dict | No
     return {**expected, "output": {"pcm_sha256": media.pcm_sha256(wav)}}, False
 
 
-def _stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | None:
+def stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | None:
     """(whisper.json's content `result`, its transcription record) when its record has the expected key and holds what
     project.json takes from it."""
     record = steps.stored(result, "transcribe")
