@@ -84,7 +84,7 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
     speech_ms = sum(b - a for a, b in picked) * 1000 // voiceprint.FPS
     if speech_ms < values.voices.min_speech_ms:
         raise ValueError("the ranges give "
-                         f"{wording._beside(speech_ms / 1000, values.voices.min_speech_ms / 1000, decimals=1)} "
+                         f"{wording.beside(speech_ms / 1000, values.voices.min_speech_ms / 1000, decimals=1)} "
                          "s of speech (20 ranges at most, evenly spread, and 10 s at most of each), under "
                          f"voices.min_speech_ms = {values.voices.min_speech_ms}")
     with tempfile.TemporaryDirectory() as tmp:

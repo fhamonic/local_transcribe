@@ -273,7 +273,7 @@ def test_name_register_registers_every_speaker_named_all_or_nothing(made, prebui
         monkeypatch.setitem(sys.modules, module, None)
     b_score = naming.cosine(vectors["speaker_2"]["vector"], library.read().find("Quibbix").reference())
     assert name(second) == (0, [
-        f"named by voice: A Zorblat (1.00), B Quibbix ({wording._beside(b_score, 0.6)})", files_line(second)])
+        f"named by voice: A Zorblat (1.00), B Quibbix ({wording.beside(b_score, 0.6)})", files_line(second)])
 
 
 REMOVED_UNREAD = "cannot be read: people removed from the voice library may be named again until it is corrected"

@@ -11,7 +11,7 @@ UNLABELLED_WARN_SHARE = settings.DEFAULTS.speakers.unlabelled_warn_share
 UNLABELLED_WARN_MIN = settings.DEFAULTS.speakers.unlabelled_warn_min_words
 
 
-def _beside(value: float, *limits: float, decimals: int = 2) -> str:
+def beside(value: float, *limits: float, decimals: int = 2) -> str:
     """`value` for a message, where it is read against `limits`: with `decimals` decimals, or more when those would
     put it on the other side of one of them (0.5996, under 0.6, is not 0.60)."""
     for n in range(decimals, 17):
@@ -52,7 +52,7 @@ def _told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: 
     side of the `limits` it was read against. A person not in the library may be in a file it leaves out: any, with
     `unreadable`; else those whose ids are in `left_out`."""
     command = f"local-transcribe name {shell_word(str(folder))}"
-    voiced = [f"{letters[label]} {o.name} ({_beside(o.score, limits.name_min_score)})" for label, o in outcomes.items()
+    voiced = [f"{letters[label]} {o.name} ({beside(o.score, limits.name_min_score)})" for label, o in outcomes.items()
               if o.by == naming.VOICE]
     lines = [f"named by voice: {', '.join(voiced)}"] if voiced else []
     for label, o in outcomes.items():
@@ -62,13 +62,13 @@ def _told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: 
         if o.ask is None:
             continue
         names = o.ask.names
-        scores = [_beside(s, limits.name_min_score, limits.ask_min_score) for s in o.ask.scores]
+        scores = [beside(s, limits.name_min_score, limits.ask_min_score) for s in o.ask.scores]
         if len(names) == 2:
             lines.append(f"{b}: {names[0]} or {names[1]}? ({scores[0]}, {scores[1]}); if {names[0]}: {command} "
                          f"{b} {shell_word(names[0])}, if {names[1]}: {command} {b} {shell_word(names[1])}")
             continue
         if o.ask.too:
-            twin = (f"{_beside(o.ask.twin, limits.twin_min_score)} with {letters[o.ask.twin_label]}"
+            twin = (f"{beside(o.ask.twin, limits.twin_min_score)} with {letters[o.ask.twin_label]}"
                     if o.ask.twin is not None else scores[0])
             question = f"is this {names[0]} too? ({twin})"
         else:
