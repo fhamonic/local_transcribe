@@ -44,9 +44,9 @@ def shell_word(text: str, windows: bool = os.name == "nt") -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
-def _told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: Path,
-          limits: settings.Voices = settings.DEFAULTS.voices, unreadable: bool = False,
-          left_out: frozenset[str] = frozenset()) -> list[str]:
+def told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: Path,
+         limits: settings.Voices = settings.DEFAULTS.voices, unreadable: bool = False,
+         left_out: frozenset[str] = frozenset()) -> list[str]:
     """What a run says of naming: the speakers named by voice, on one line; then, a line each, the names the voice
     library does not know (E1), and the questions, with the commands that answer them. Each score is shown on its
     side of the `limits` it was read against. A person not in the library may be in a file it leaves out: any, with

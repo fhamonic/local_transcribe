@@ -51,7 +51,7 @@ What the commands share:
   edits.
 - **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, and how a recorded source
   path and the names taken from it are read.
-- **wording.py**: what a run says in words: `_told`, `shell_word`, `unlabelled_warning` and the counts and scores of
+- **wording.py**: what a run says in words: `told`, `shell_word`, `unlabelled_warning` and the counts and scores of
   the messages.
 - **logfiles.py**: the engines' attempt folders under `logs/`: `clear_logs`, `remove_log` and `result_logs`.
 

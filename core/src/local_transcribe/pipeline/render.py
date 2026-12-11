@@ -145,7 +145,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     rendered = _Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
     write(project_path, final(rendered, exported.entries))
     if voices.people or voices.decisions:
-        for line in wording._told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):
+        for line in wording.told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):
             report(line)
     # The files that hold this run's output: the subtitles may have gone to their copy with the speakers
     files = "; ".join(f"{what}: {held}" if held else f"{what}: none written ({path} kept)"
