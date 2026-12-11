@@ -19,7 +19,7 @@ import fake_nemo_speech
 import fake_whisper_server
 from local_transcribe import (fileio, media, models, pipeline, proc, settings, supervisor, text, voiceprint, vulkan,
                               whisper)
-from local_transcribe.pipeline import protected_exports, render, wording
+from local_transcribe.pipeline import protected_exports, render, transcription_step, wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -1345,7 +1345,7 @@ def changed_manifest(monkeypatch, name: str, field: str, value: str) -> None:
 
 
 @pytest.mark.parametrize("name, field, value", [("large-v3", "sha256", "0" * 64), ("large-v3", "dtw", "large.v3.turbo"),
-                                                (pipeline.VAD_MODEL, "sha256", "0" * 64)])
+                                                (transcription_step.VAD_MODEL, "sha256", "0" * 64)])
 def test_a_model_changed_under_the_same_name_transcribes_again(run, monkeypatch, name, field, value):
     folder = run()
     changed_manifest(monkeypatch, name, field, value)
