@@ -213,7 +213,7 @@ class Diarization:
         self.clear_logs()
         self.check_memory(duration)
         for n, attempt in enumerate(attempts):
-            attempt_dir = supervisor._new_log_dir(self.logs)
+            attempt_dir = supervisor.new_log_dir(self.logs)
             log = (attempt_dir / nemo.LOG).relative_to(self.folder).as_posix()
             self.report(f"diarizing with nemo-speech: {attempt.description}")
             try:

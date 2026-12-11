@@ -43,7 +43,7 @@ def project(nemo_engine, tmp_path) -> Path:
 
 
 def run(binary: Path, attempt: supervisor.Attempt, model: Path, folder: Path) -> nemo.Result:
-    return nemo.run(binary, attempt, model, folder, "audio.wav", supervisor._new_log_dir(folder / "logs/diarize"),
+    return nemo.run(binary, attempt, model, folder, "audio.wav", supervisor.new_log_dir(folder / "logs/diarize"),
                     diarize.wav_seconds(folder / "audio.wav"), report=lambda message: None)
 
 

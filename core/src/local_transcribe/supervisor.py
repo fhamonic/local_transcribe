@@ -261,7 +261,7 @@ def _check(srv: Server) -> str:
     return ""
 
 
-def _new_log_dir(log_dir: Path) -> Path:
+def new_log_dir(log_dir: Path) -> Path:
     # Numbered after the folders already there: numbering from 0 on each call would let the CPU fallback overwrite the
     # log of the GPU attempt that failed
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -283,7 +283,7 @@ def start_first_working(server: Path, model: Path, vad_model: Path, dtw: str, at
     for attempt in attempts:
         report(f"starting whisper-server: {attempt.description}")
         try:
-            srv = start(server, model, vad_model, dtw, attempt, _new_log_dir(log_dir))
+            srv = start(server, model, vad_model, dtw, attempt, new_log_dir(log_dir))
         except EngineError as e:
             report(f"  not usable: {e}")
             errors.append(str(e))

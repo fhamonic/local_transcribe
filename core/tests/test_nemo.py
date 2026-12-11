@@ -314,7 +314,7 @@ class Project:
         return supervisor.ladder(self.binary, device, lister=nemo.lister(), cpu_env=nemo.cpu_env())
 
     def run(self, attempt: supervisor.Attempt, model: Path | None = None, duration_s: float = 11) -> nemo.Result:
-        self.attempt_dir = supervisor._new_log_dir(self.folder / "logs/diarize")
+        self.attempt_dir = supervisor.new_log_dir(self.folder / "logs/diarize")
         return nemo.run(self.binary, attempt, model or self.model, self.folder, "audio.wav", self.attempt_dir,
                         duration_s, report=self.told.append)
 
@@ -542,7 +542,7 @@ def test_matrix_cores_are_tried_on_amds_driver_only_on_windows(project, monkeypa
 
 def test_a_run_that_writes_nothing_does_not_pass_for_one_that_did(project, tmp_path):
     """--force overwrites an output already there; a run that writes none must not leave it to be read as its own."""
-    attempt_dir = supervisor._new_log_dir(project.folder / "logs/diarize")
+    attempt_dir = supervisor.new_log_dir(project.folder / "logs/diarize")
     (attempt_dir / nemo.OUTPUT).write_text(json.dumps({"file": "audio.wav", "segments": []}))
     silent = tmp_path / "silent/nemo-speech"
     silent.parent.mkdir()
