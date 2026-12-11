@@ -18,6 +18,7 @@ venv*/
 *.WAV
 *.mp3
 !core/tests/fixtures/jfk.mp3
+!core/tests/fixtures/two_voices.mp3
 *.m4a
 *.flac
 *.ogg
@@ -42,3 +43,14 @@ venv*/
 *.safetensors
 *.nemo
 *.log
+
+# a video's project folder, made next to it: its transcript and the speakers' names
+*.transcript/
+
+# engine builds and archives: the Windows ones carry DLLs that may not be redistributed (PLAN.md section 7)
+*.exe
+*.dll
+*.so
+*.so.*
+*.zip
+*.tar.gz
