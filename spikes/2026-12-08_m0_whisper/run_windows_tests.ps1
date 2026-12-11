@@ -7,8 +7,9 @@
     Each step writes what it saw under C:\m0\out (UTF-8), as the sheet names the files, and one line to
     out\summary.txt: OK, CHECK (a value to look at, with what was expected) or FAILED (the step stopped, with why).
     A step that fails does not stop the others. The checks the sheet does by hand are done by the script: closing the
-    window (a classic console window of its own, sent the message its X button sends), killing the core, and Ctrl+C
-    (sent to that console by a helper process). Notepad's look at the settings file is the only check left out.
+    console the core runs in (a pseudo console of the script's own, closed as a Windows Terminal tab is), killing the
+    core, and Ctrl+C (in a console window of its own, sent by a helper process). Notepad's look at the settings file is
+    the only check left out.
 
     It needs Python 3.12 (WINDOWS_TEST.md, section 7, step 1) and the shared folder; everything else it copies,
     unpacks or installs into C:\m0, as the sheet does. A full run takes about 25 minutes. With no -Only, an earlier
@@ -105,7 +106,8 @@ function Run-Native([string]$Exe, [string[]]$Arguments, [string]$Log = '', [swit
     $global:LASTEXITCODE = -1
     try {
         & $Exe @Arguments 2>&1 | ForEach-Object {
-            $s = "$_"
+            # A line on stderr comes as an error record; "$_" of an empty one is "System...RemoteException"
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $s = $_.Exception.Message } else { $s = "$_" }
             $lines.Add($s)
             if (-not $Quiet) { Write-Host $s }
         }
@@ -194,6 +196,129 @@ Start-Sleep -Milliseconds 500
 exit 0
 '@
 
+# A pseudo console of the script's own (Windows' ConPTY, which Windows Terminal is built on), to start the core in and
+# close: closing it is what closing a Windows Terminal tab does, and its programs get the close event a window's X
+# button sends. Windows decides where a console window opens (a window of conhost, or Windows Terminal's), so the script
+# would have none of its own to close. C# 5: what Windows PowerShell 5.1's Add-Type compiles. After Microsoft's ConPTY
+# sample (MiniTerm).
+$PtySource = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace LtCheck
+{
+    public class Pty
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Coord { public short X; public short Y; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct StartupInfo
+        {
+            public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+            public int dwX; public int dwY; public int dwXSize; public int dwYSize;
+            public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute; public int dwFlags;
+            public short wShowWindow; public short cbReserved2; public IntPtr lpReserved2;
+            public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct StartupInfoEx { public StartupInfo StartupInfo; public IntPtr lpAttributeList; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ProcessInformation { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CreatePipe(out IntPtr readPipe, out IntPtr writePipe, IntPtr attributes, int size);
+        [DllImport("kernel32.dll")]
+        static extern int CreatePseudoConsole(Coord size, IntPtr input, IntPtr output, uint flags, out IntPtr console);
+        [DllImport("kernel32.dll")]
+        static extern void ClosePseudoConsole(IntPtr console);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size,
+                                                     IntPtr previous, IntPtr returnSize);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes,
+                                          IntPtr threadAttributes, bool inheritHandles, uint creationFlags,
+                                          IntPtr environment, string currentDirectory, ref StartupInfoEx startupInfo,
+                                          out ProcessInformation information);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool ReadFile(IntPtr file, byte[] buffer, int count, out int read, IntPtr overlapped);
+
+        const uint ExtendedStartupInfoPresent = 0x00080000;
+        const int StartfUseStdHandles = 0x00000100;
+        static readonly IntPtr ProcThreadAttributePseudoConsole = new IntPtr(0x00020016);
+
+        IntPtr console, inputWrite, outputRead;
+        public int ProcessId;
+
+        public static Pty Start(string commandLine, string folder)
+        {
+            Pty pty = new Pty();
+            IntPtr inputRead, outputWrite;
+            if (!CreatePipe(out inputRead, out pty.inputWrite, IntPtr.Zero, 0)
+                || !CreatePipe(out pty.outputRead, out outputWrite, IntPtr.Zero, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreatePipe failed");
+            Coord size = new Coord();
+            size.X = 120;
+            size.Y = 30;
+            int result = CreatePseudoConsole(size, inputRead, outputWrite, 0, out pty.console);
+            CloseHandle(inputRead);   // the pseudo console keeps copies of its own
+            CloseHandle(outputWrite);
+            if (result != 0) throw new Win32Exception(result, "CreatePseudoConsole failed");
+            // Its output is read and dropped: unread, it would fill the pipe and stop the console, and its closing
+            Thread drain = new Thread(pty.Drain);
+            drain.IsBackground = true;
+            drain.Start();
+            IntPtr listSize = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref listSize);   // fails, giving the size
+            IntPtr list = Marshal.AllocHGlobal(listSize);
+            if (!InitializeProcThreadAttributeList(list, 1, 0, ref listSize))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "InitializeProcThreadAttributeList failed");
+            if (!UpdateProcThreadAttribute(list, 0, ProcThreadAttributePseudoConsole, pty.console, new IntPtr(IntPtr.Size),
+                                           IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "UpdateProcThreadAttribute failed");
+            StartupInfoEx info = new StartupInfoEx();
+            info.StartupInfo.cb = Marshal.SizeOf(typeof(StartupInfoEx));
+            // No standard handle of this process: else a console program takes them, not the pseudo console's
+            info.StartupInfo.dwFlags = StartfUseStdHandles;
+            info.lpAttributeList = list;
+            ProcessInformation process;
+            if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false,
+                                ExtendedStartupInfoPresent, IntPtr.Zero, folder, ref info, out process))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcess failed");
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            pty.ProcessId = process.dwProcessId;
+            return pty;
+        }
+
+        void Drain()
+        {
+            byte[] buffer = new byte[4096];
+            int read;
+            while (ReadFile(outputRead, buffer, buffer.Length, out read, IntPtr.Zero) && read > 0) { }
+        }
+
+        public void Close()
+        {
+            if (console != IntPtr.Zero)
+            {
+                ClosePseudoConsole(console);
+                console = IntPtr.Zero;
+            }
+        }
+    }
+}
+'@
+
 function Start-InWindow([string]$Name, [string[]]$Arguments) {
     # The core with `Arguments`, in a classic console window of its own (conhost, whatever the default terminal), its
     # lines in out\<Name>.log. Returns the window's process and the core launcher's (local-transcribe.exe).
@@ -201,18 +326,39 @@ function Start-InWindow([string]$Name, [string[]]$Arguments) {
     $quoted = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $line = 'cmd.exe /c ""' + $LT + '" ' + $quoted + ' > "' + $log + '" 2>&1"'
     $window = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList $line -PassThru
-    $launcher = $null
-    for ($i = 0; $i -lt 60 -and -not $launcher; $i++) {
+    $launcher = Find-Launcher $Arguments[-1] $log
+    return New-Object PSObject -Property @{ Window = $window; Pty = $null; Launcher = $launcher; Log = $log }
+}
+
+function Start-InPty([string]$Name, [string[]]$Arguments) {
+    # The core with `Arguments`, in a pseudo console of the script's own (see $PtySource), its lines in out\<Name>.log
+    if (-not ('LtCheck.Pty' -as [type])) { Add-Type -TypeDefinition $PtySource -Language CSharp }
+    $log = Join-Path $Out "$Name.log"
+    $quoted = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $line = 'cmd.exe /c ""' + $LT + '" ' + $quoted + ' > "' + $log + '" 2>&1"'
+    $pty = [LtCheck.Pty]::Start($line, $M0)
+    $launcher = Find-Launcher $Arguments[-1] $log
+    return New-Object PSObject -Property @{ Window = $null; Pty = $pty; Launcher = $launcher; Log = $log }
+}
+
+function Find-Launcher([string]$Folder, [string]$Log) {
+    # The core's launcher (local-transcribe.exe) that writes to `Folder`, held so that its exit code can be read
+    for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 500
         $found = Get-CimInstance Win32_Process -Filter "Name = 'local-transcribe.exe'" |
-            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Arguments[-1]) } | Select-Object -First 1
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Folder) } | Select-Object -First 1
         if ($found) {
             $launcher = Get-Process -Id $found.ProcessId -ErrorAction SilentlyContinue
-            if ($launcher) { [void]$launcher.Handle }   # held, so that its exit code can be read once it ends
+            if ($launcher) { [void]$launcher.Handle; return $launcher }
         }
     }
-    if (-not $launcher) { throw "the core did not start in its window (see $log)" }
-    return New-Object PSObject -Property @{ Window = $window; Launcher = $launcher; Log = $log }
+    throw "the core did not start (see $Log)"
+}
+
+function Count-Core([string]$Folder) {
+    # The core's Python processes that write to `Folder`
+    return @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Folder) }).Count
 }
 
 function Wait-Engine([string]$Engine, [string]$Folder, [int]$Seconds) {
@@ -236,17 +382,6 @@ function Wait-Engine([string]$Engine, [string]$Folder, [int]$Seconds) {
     return $false
 }
 
-function Close-Window($Started) {
-    # What the window's X button does: WM_CLOSE to the console window, which sends CTRL_CLOSE_EVENT to its programs
-    for ($i = 0; $i -lt 20 -and $Started.Window.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 250
-        $Started.Window.Refresh()
-    }
-    if ($Started.Window.MainWindowHandle -eq [IntPtr]::Zero) { return 'no window found to close' }
-    [void]$Started.Window.CloseMainWindow()
-    return 'closed'
-}
-
 function Send-CtrlC($Started) {
     $helper = Join-Path $env:TEMP 'lt_ctrl_c.ps1'
     [IO.File]::WriteAllText($helper, $CtrlCHelper, $Utf8)
@@ -264,15 +399,39 @@ function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$
     Stop-Core $folder
     Stop-Engines
     if ($Fresh) { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
-    $started = Start-InWindow $Name $Arguments
+    if ($Action -eq 'close') {
+        try {
+            $started = Start-InPty $Name $Arguments
+        } catch {
+            Stop-Core $folder
+            Write-Text $CheckFile "not run: $($_.Exception.Message)"
+            Note $Step 'CHECK' "not run: the core could not be started in a pseudo console: $($_.Exception.Message)"
+            return
+        }
+    } else {
+        $started = Start-InWindow $Name $Arguments
+    }
     if (-not (Wait-Engine $Engine $folder 300)) {
-        Stop-Process -Id $started.Window.Id -Force -ErrorAction SilentlyContinue
+        if ($started.Window) { Stop-Process -Id $started.Window.Id -Force -ErrorAction SilentlyContinue }
+        if ($started.Pty) { $started.Pty.Close() }
+        Stop-Core $folder
         throw "$Engine did not get to work within 300 s (see $($started.Log))"
     }
     $how = ''
     if ($Action -eq 'close') {
-        $how = Close-Window $started
-        Start-Sleep 5
+        $started.Pty.Close()
+        # Windows gives a program 5 s to end after a close: when the engine and the core ended, up to 15 s
+        $t0 = Get-Date
+        $engineGone, $coreGone = $null, $null
+        while (((Get-Date) - $t0).TotalSeconds -lt 15 -and ($engineGone -eq $null -or $coreGone -eq $null)) {
+            $s = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+            if ($engineGone -eq $null -and (Count-Running $Engine) -eq 0) { $engineGone = $s }
+            if ($coreGone -eq $null -and (Count-Core $folder) -eq 0) { $coreGone = $s }
+            Start-Sleep -Milliseconds 250
+        }
+        $how = 'its console closed'
+        if ($engineGone -ne $null) { $how += "; $Engine ended after $engineGone s" }
+        if ($coreGone -ne $null) { $how += "; the core after $coreGone s" } else { $how += '; the close did not reach the core: still running after 15 s' }
     } elseif ($Action -eq 'kill') {
         $corePid = (Get-CimInstance Win32_Process -Filter "Name = '$Engine.exe'" | Select-Object -First 1).ParentProcessId
         Stop-Process -Id $corePid -Force
@@ -292,13 +451,14 @@ function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$
     }
     Write-Text $CheckFile @($line, $how)
     $cancelled = (Test-Path $started.Log) -and (Select-String -Path $started.Log -Pattern '^cancelled' -Quiet)
-    Stop-Process -Id $started.Window.Id -Force -ErrorAction SilentlyContinue
+    if ($started.Window) { Stop-Process -Id $started.Window.Id -Force -ErrorAction SilentlyContinue }
+    if ($started.Pty) { $started.Pty.Close() }
     Stop-Core $folder
     Stop-Engines
     if ($Action -eq 'ctrlc') {
         Check $Step (($left -eq 0) -and ($code -eq 130) -and $cancelled) "$line, 'cancelled' printed: $cancelled" 'exit code 130, 0 left, cancelled'
-    } elseif ($how -ne 'closed' -and $Action -eq 'close') {
-        Note $Step 'CHECK' "$line; $how"
+    } elseif ($Action -eq 'close') {
+        Check $Step (($left -eq 0) -and $coreGone -ne $null) "$line ($how)" "$Engine left: 0, the core ended"
     } else {
         Check $Step ($left -eq 0) "$line ($how)" "$Engine left: 0"
     }
@@ -691,7 +851,7 @@ Step 'w6' {
     [void](LT @('transcribe', $Sample, '-o', $f) 'w6_settings.txt' -Append)
     Write-Text 'w6_settings.txt' $facts -Append
     $eighteen = @($a.Lines | Where-Object { $_ -match '  \((default|from )' }).Count
-    $refused = ($d.Lines -match 'unknown setting max_line in \[text\]').Count -gt 0
+    $refused = ($d.Lines -match 'unknown setting max_line in \[voices\] \(max_line goes under \[subtitles\]\)').Count -gt 0
     Check 'w6' (($c.Code -eq 0) -and $int -gt 30 -and $spk -eq 0 -and $d.Code -eq 1 -and $untouched -and $refused -and $listed -eq 0 -and $eighteen -eq 18) "$eighteen settings listed; $($facts -join '; ')" '18 settings, Intervenant cues only, max_line refused with exit code 1, subtitles untouched, the redirected list exit code 0'
 }
 

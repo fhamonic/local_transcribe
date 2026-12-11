@@ -18,7 +18,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\
 
 `-ExecutionPolicy Bypass` lets this one run go: Windows' default refuses scripts, and nothing in the system changes. Do not use the computer while it runs: windows open and close by themselves. Each step prints its name, then a line `OK`, `CHECK` (a value to look at, with what was expected) or `FAILED` (with why); the lines gather in `C:\m0\out\summary.txt`. A step that fails does not stop the others.
 
-- The checks done by hand below are done by the script. It starts the core in a classic console window of its own. To close it, it sends the message the window's X button sends. To kill the core, it stops the engine's parent process. For Ctrl+C, a helper process sends Ctrl+C to that console. Each acts once the engine works: `whisper-server` transcribing, or `nemo-speech` started. Only Notepad's look at the settings file (8.6) is left out; the file's bytes are checked instead.
+- The checks done by hand below are done by the script, once the engine works: `whisper-server` transcribing, or `nemo-speech` started.
+  - Closing: the core runs in a pseudo console of the script's own (Windows' ConPTY, which Windows Terminal is built on), with no window, and the script closes it as closing a Windows Terminal tab does. The core then gets the close event a window's X button sends. On 2026-12-11 a window of its own did not work: Windows gave the consoles to Windows Terminal, and the check found no window to close. If the script says `not run` for it, close the window by hand as in section 7's 8.1.
+  - Killing: it stops the engine's parent process, the core.
+  - Ctrl+C: the core runs in a console window, and a helper process sends Ctrl+C to that console.
+  - Only Notepad's look at the settings file (8.6) is left out; the file's bytes are checked instead.
 - `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `copy`. `files` and `setup` are needed once for a new core. For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
 - Without `-Only`, an earlier `C:\m0\out` is first renamed `out-<its date and time>`. The results go to the shared folder's `results\run-<date>-<time>\`: `out\` and the folders of W1 (its projects, without the models folders of links), W7 and W8.
 
@@ -715,7 +719,7 @@ Remove-Item "$f\settings.toml", "$M0\data\settings.toml"
 ```
 
 Expected:
-- The run with `max_line` under `[text]` prints `error: C:\m0\out\core_sample12\settings.toml: unknown setting max_line in [text] (max_line goes under [subtitles]): the settings of [text] are paragraph_pause_ms and paragraph_max_ms`, and `w6_settings.txt` ends `exit code 1; subtitles untouched: True`.
+- `max_line = 40`, added at the end, falls in the template's last section, `[voices]`. The run prints `error: C:\m0\out\core_sample12\settings.toml: unknown setting max_line in [voices] (max_line goes under [subtitles]): the settings of [voices] are min_speech_ms, name_min_score, ...`, and `w6_settings.txt` ends `exit code 1; subtitles untouched: True`.
 - `w6_list.txt` starts `C:\m0\out\core_sample12\settings.toml: there already, left as it is`, then lists the eighteen settings, with `speakers.name = "G\u0142os {letter}"  (from C:\m0\out\core_sample12\settings.toml)`, and ends `exit code 0`. With the option "Use Unicode UTF-8 for worldwide language support" (ANSI code page 65001), the `ł` shows as it is instead. An exit code of 1 with a `UnicodeEncodeError` is a finding.
 - With both files removed, the last run has no `setting` line and the subtitles name `Speaker A` again.
 
