@@ -8,6 +8,22 @@ Sections 1 to 6 share variables and functions: run them in one window. In anothe
 
 Windows PowerShell 5.1 writes the files of `Tee-Object`, `Out-File`, `>` and `*>` in UTF-16, and those of `Set-Content` and `Add-Content` in the ANSI code page; PowerShell 7 writes UTF-8. On Linux, `find results/out -type f -exec file {} + | grep UTF-16` lists the UTF-16 files, and `iconv -f UTF-16 -t UTF-8 <file>` converts one.
 
+## 0. The automatic run of the core's checks
+
+[run_windows_tests.ps1](run_windows_tests.ps1), copied into the shared folder, runs the core's checks below with no hand on the keyboard: section 1's copy and hashes, section 7 and section 8, then the copy of the results back to the shared folder. It needs Python 3.12 (section 7, step 1); it unpacks, installs and downloads the rest as the steps below do. A full run takes about 25 minutes. Open a Windows PowerShell window and run, with the shared folder's drive letter:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1
+```
+
+`-ExecutionPolicy Bypass` lets this one run go: Windows' default refuses scripts, and nothing in the system changes. Do not use the computer while it runs: windows open and close by themselves. Each step prints its name, then a line `OK`, `CHECK` (a value to look at, with what was expected) or `FAILED` (with why); the lines gather in `C:\m0\out\summary.txt`. A step that fails does not stop the others.
+
+- The checks done by hand below are done by the script. It starts the core in a classic console window of its own. To close it, it sends the message the window's X button sends. To kill the core, it stops the engine's parent process. For Ctrl+C, a helper process sends Ctrl+C to that console. Each acts once the engine works: `whisper-server` transcribing, or `nemo-speech` started. Only Notepad's look at the settings file (8.6) is left out; the file's bytes are checked instead.
+- `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `copy`. `files` and `setup` are needed once for a new core. For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
+- Without `-Only`, an earlier `C:\m0\out` is first renamed `out-<its date and time>`. The results go to the shared folder's `results\run-<date>-<time>\`: `out\` and the folders of W1 (its projects, without the models folders of links), W7 and W8.
+
+The sections below say what each check does and what to expect.
+
 ## 1. Files
 
 The files come first from the folder `local_transcribe_windows` on the disk both systems read (exFAT; Windows gives it a drive letter). They are copied to `C:\m0`: the models must load from the local disk, not from exFAT at each start. Downloading is the fallback for a file the shared folder lacks.
@@ -23,6 +39,7 @@ The files come first from the folder `local_transcribe_windows` on the disk both
 | `audio\sample12.wav` (the 12-minute sample, 16 kHz mono, 736 s) | none: only on the shared disk | `SHA256SUMS.txt` |
 | `nemo-speech-0.3.1-windows-x86_64-vulkan.zip` (section 6) | section 6 | section 6 |
 | `core-m1.zip`: the `core\` folder of branch `m1` (section 7) | section 7 | `SHA256SUMS.txt` |
+| `core-m2.zip`: the `core\` folder of branch `m2` (sections 7 and 8) | section 7 | `SHA256SUMS.txt` |
 
 `SHA256SUMS.txt` in the shared folder holds the sha256 of each file above, in `sha256sum` format. `results\` there receives `C:\m0\out` at the end.
 
@@ -207,7 +224,7 @@ Record `nemo_doctor.json` (device names and drivers), `nemo_times.txt`, the JSON
 
 ## 7. The app's core on Windows (optional)
 
-After sections 2 to 6. This runs the Python core in `core/` (branch `m1`) on Windows: the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names. It first ran on 2026-12-08, at commit 8fb608f (PLAN.md section 9, M1). Since then the core tries AMD's cooperative-matrix shaders on first on Windows, and the checks that showed their result only in the console save it to a file. To keep the first session's results apart, start a new session, before section 1's copy, with `Rename-Item C:\m0\out out-2026-12-08`; then section 1 copies the new `core-m1.zip`, and step 2 below replaces `C:\m0\core` with it (`core_commit.txt` names the commit).
+After sections 2 to 6. This runs the Python core in `core/` on Windows, of the branch whose zip step 2 unpacks (`$CORE`: `core-m2.zip` for the speakers of section 8, `core-m1.zip` for branch `m1`): the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names. It first ran on 2026-12-08, at commit 8fb608f (PLAN.md section 9, M1). Since then the core tries AMD's cooperative-matrix shaders on first on Windows, and the checks that showed their result only in the console save it to a file. To keep an earlier session's results apart, start a new session, before section 1's copy, with `Rename-Item C:\m0\out out-<its date>` (for the session of 2026-12-09, `out-2026-12-09`); then section 1 copies the zips, and step 2 below replaces `C:\m0\core` with `$CORE` (`core_commit.txt` names the commit).
 
 Open a new PowerShell window for this section, so that nothing set in sections 2 to 6 (`GGML_VK_DISABLE_COOPMAT`, `VK_LOADER_*`) carries over. Do not click inside a window while the core runs: in the classic console a click starts a selection, which pauses the program until Esc.
 
@@ -226,10 +243,11 @@ $M0 = 'C:\m0'
 Set-Location $M0   # not inside C:\m0\core, which the next lines replace
 py -3.12 --version
 py -3.12 -m venv "$M0\venv"
-if (Test-Path "$M0\core-m1.zip") {
+$CORE = "$M0\core-m2.zip"   # the branch to test: core-m1.zip for m1
+if (Test-Path $CORE) {
     Remove-Item "$M0\core" -Recurse -Force -ErrorAction SilentlyContinue   # a core unpacked earlier must not leave files behind
-    Expand-Archive "$M0\core-m1.zip" -DestinationPath $M0   # gives C:\m0\core with src\, tests\ and pyproject.toml
-    $z = [IO.File]::ReadAllBytes("$M0\core-m1.zip")   # git archive ends the zip with the commit id, as its comment
+    Expand-Archive $CORE -DestinationPath $M0   # gives C:\m0\core with src\, tests\ and pyproject.toml
+    $z = [IO.File]::ReadAllBytes($CORE)   # git archive ends the zip with the commit id, as its comment
     [Text.Encoding]::ASCII.GetString($z, $z.Length - 40, 40) | Tee-Object "$M0\out\core_commit.txt"
 }
 & "$M0\venv\Scripts\python.exe" -m pip install -e "$M0\core[test]"
@@ -276,7 +294,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection: with the core of branch `m2`, `833 passed, 264 skipped, 14 deselected` (on Linux all 1098 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection: with the core of branch `m2`, `834 passed, 264 skipped, 14 deselected` (on Linux all 1099 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin`, `ggml-silero-v6.2.0.bin` and, with an m2 core, `Nemotron-3-Diarization.q8_0.gguf` from `LT_MODELS_DIR`, and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -522,7 +540,7 @@ $rows | Format-List | Out-File "$M0\out\w1_matrix.txt" -Width 400
 $rows | Format-Table project, models, exit, labels -AutoSize
 ```
 
-Expected: nine rows with `exit` 0 and `labels` 2, and in `w1_matrix.txt` no `error` and nothing `left`. Without a voice library no voiceprint is made, so WeSpeaker's model is not read here: step 5's `test_the_session_from_the_models_bytes_in_a_folder_of_any_name_gives_the_vectors_of_one_from_its_path` reads it from a folder named `modèles é 日本`. `model_path` shows what nemo-speech was given:
+Expected: nine rows with `exit` 0 and `labels` 2, and in `w1_matrix.txt` no `error` and nothing `left`. nemo-speech.exe makes its input's path absolute in the ANSI code page, from its working folder's path: the core starts it in a project folder named with `日本` under that folder's short name (on 2026-12-11, before that, those three rows had no `labels` and the error `No mapping for the Unicode character exists in the target multi-byte code page`). A row with that error again means the short name did not help. Without a voice library no voiceprint is made, so WeSpeaker's model is not read here: step 5's `test_the_session_from_the_models_bytes_in_a_folder_of_any_name_gives_the_vectors_of_one_from_its_path` reads it from a folder named `modèles é 日本`. `model_path` shows what nemo-speech was given:
 - for `models-plain`, the model's own path, `"C:/m0/w1/models-plain/Nemotron-3-Diarization.q8_0.gguf"`;
 - for the two others, the model's short name (such as `"C:/m0/w1/MODELS~1/NEMOTR~1.GGU"`), when `w1_8dot3.txt` says C: makes them, or else `"logs/diarize/attempt0/nemotron.<pid>.gguf"`, a link the core removes after the run.
 
