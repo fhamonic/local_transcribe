@@ -5,7 +5,7 @@ from pathlib import Path
 from local_transcribe import models
 
 
-def _fetcher(models_dir: Path, report, progress=None):
+def fetcher(models_dir: Path, report, progress=None):
     """`fetch(name)`: the path of the model `name` in `models_dir`, downloaded and verified when needed, once per
     command."""
     fetched = {}

@@ -84,7 +84,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         seconds["audio"] = round(time.monotonic() - t, 1)
         fileio.write_json(project_path, interim)
 
-    fetch = model_fetch._fetcher(models_dir, report, progress)
+    fetch = model_fetch.fetcher(models_dir, report, progress)
     warnings = []
 
     def warn(message: str) -> None:

@@ -43,7 +43,7 @@ What the commands share:
 - **speakers_step.py**: `find_speakers`, the speakers step around diarize.py.
 - **voiceprints_step.py**: `Voiceprints` and `for_naming`: the voiceprints naming needs, made in memory or taken
   from the voice library.
-- **model_fetch.py**: `_fetcher`: the models a command needs, each fetched once.
+- **model_fetch.py**: `fetcher`: the models a command needs, each fetched once.
 - **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,
   and `render`, which writes a project's transcript, subtitles, text and project.json; with the edits carried to a
   new diarization (`carried_edits`).

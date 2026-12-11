@@ -77,7 +77,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         for line in render.left_out_warnings(voices):
             warn(line)
         new, told = render.carried_edits(decided, content, voices)
-        prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
+        prints = opened.voiceprints(values, model_fetch.fetcher(models_dir or paths.models_dir(), report, progress),
                                     report)
     if change is not None and change.speaker is None:
         new = _register_all(opened, new, voices, prints, values, change.same_person, report, warn)

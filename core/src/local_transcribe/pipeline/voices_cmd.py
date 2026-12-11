@@ -46,7 +46,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
                 f"named {known.name if known else decision.name}")
             raise ValueError(f"{letter} is {was} in {folder}: its voice is not {name}'s")
     library.checked_name(name)
-    prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
+    prints = opened.voiceprints(values, model_fetch.fetcher(models_dir or paths.models_dir(), report, progress),
                                 report)
     made = name_cmd._to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
