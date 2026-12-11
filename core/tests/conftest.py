@@ -1,7 +1,9 @@
 import os
+import urllib.parse
 from pathlib import Path
 
 import pytest
+import requests
 
 from local_transcribe import media, voiceprint
 
@@ -18,6 +20,64 @@ def no_voices_dir(monkeypatch):
     # paths.voices_dir() takes LT_VOICES_DIR over LT_DATA_DIR: one exported in the shell would lead a test that sets
     # only LT_DATA_DIR to write in that library. A test of LT_VOICES_DIR sets it itself.
     monkeypatch.delenv("LT_VOICES_DIR", raising=False)
+
+
+LOOPBACK = "127.0.0.1"  # the only host the engines listen on, and the tests' servers too
+
+
+class Network:
+    """Whether a request may leave the machine (in an engine test only), and the URLs refused in the current phase of
+    a test."""
+    open = False
+    refused: list[str] = []
+
+
+@pytest.fixture(scope="session", autouse=True)
+def loopback_only():
+    """A request through requests to any host but 127.0.0.1 fails, unless an engine test makes it: a download
+    (models.ensure) that a test no longer stands in for then fails at once and fetches nothing. For the whole session,
+    so that a session fixture's run (test_name's prebuilt) is held to it too."""
+    send = requests.adapters.HTTPAdapter.send
+
+    def local_only(self, request, *args, **kwargs):
+        if not Network.open and urllib.parse.urlsplit(request.url).hostname != LOOPBACK:
+            Network.refused.append(request.url)
+            # Not an Exception: models.ensure retries those, and a voiceprint's fetch turns them into a warning
+            pytest.fail(f"no request may leave the machine outside the engine tests: {request.url}", pytrace=False)
+        return send(self, request, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(requests.adapters.HTTPAdapter, "send", local_only)
+        yield
+
+
+def _held(item):
+    """One phase of `item` under loopback_only(), open to an engine test: a request refused during the phase fails
+    it even when the code caught the failure, or a thread died of it."""
+    engine = item.get_closest_marker("engine") is not None
+    Network.open, Network.refused = engine, []
+    try:
+        result = yield
+    finally:
+        refused, Network.open, Network.refused = Network.refused, False, []
+    if refused and not engine:
+        pytest.fail(f"requests that may not leave the machine were made: {', '.join(refused)}", pytrace=False)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    return (yield from _held(item))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    return (yield from _held(item))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    return (yield from _held(item))
 
 
 def _required_names() -> set[str]:
