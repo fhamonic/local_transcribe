@@ -55,7 +55,7 @@ def parse_devices(log: str, env: dict | None = None) -> list[Device]:
     return devices
 
 
-_NO_LIBRARY = re.compile(r"error while loading shared libraries: .*")
+NO_LIBRARY = re.compile(r"error while loading shared libraries: .*")
 
 
 class ListingFailed(EngineError):
@@ -77,7 +77,7 @@ def list_devices(server: Path, env: dict | None = None, timeout: float = 60) -> 
         raise EngineError(f"cannot run {server}: {e.strerror or e}") from e
     text = out.stdout + "\n" + out.stderr
     devices = parse_devices(text, env)
-    missing = _NO_LIBRARY.search(text)
+    missing = NO_LIBRARY.search(text)
     if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
         raise EngineError(f"{server} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
     if not devices and out.returncode != 0:  # --help exits 0 with or without a GPU

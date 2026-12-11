@@ -100,7 +100,7 @@ def list_devices(binary: Path, env: dict | None = None, timeout: float = 60, war
     except OSError as e:
         raise EngineError(f"cannot run {binary}: {e.strerror or e}") from e
     devices = vulkan.parse_devices(out.stderr, env)
-    missing = vulkan._NO_LIBRARY.search(out.stderr)
+    missing = vulkan.NO_LIBRARY.search(out.stderr)
     # Before the exit-1 rule below: a missing library is an install fault, not a machine without a GPU
     if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
         raise EngineError(f"{binary} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
