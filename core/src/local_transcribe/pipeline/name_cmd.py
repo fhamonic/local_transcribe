@@ -41,7 +41,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     opened = project_view._opened(folder)
     p, content = opened.project, opened.content
     # Named after the video on the system that made the project: on this one, a name may leave the folder
-    source = layout._recorded_source(p["source"]["path"])
+    source = layout.recorded_source(p["source"]["path"])
     for name in (f"{source.stem}.srt", f"{source.stem}.txt", f"{source.stem}.speakers.srt"):
         if not layout.plain_name(name):
             raise ValueError(f"{json.dumps(name, ensure_ascii=False)}, named after the video, is not a file name in "

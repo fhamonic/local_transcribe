@@ -115,7 +115,7 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
-def _recorded_source(path: str) -> PurePath:
+def recorded_source(path: str) -> PurePath:
     """A source path project.json records, as the system that recorded it reads it: an absolute path starts with "/"
     on POSIX, where a file name may hold a backslash, and with a drive or "\\\\" on Windows. Its name gives the
     exports' (outputs()), whichever system opens the project."""

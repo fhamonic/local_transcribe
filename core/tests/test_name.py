@@ -990,9 +990,9 @@ def test_a_project_made_on_another_system_keeps_the_names_of_its_exports(made, c
 def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windows_would_not_put_in_the_folder(
         tmp_path, capsys, monkeypatch):
     # A source path as Windows records it; and a POSIX file name may hold a backslash
-    assert layout._recorded_source("D:\\films\\talk.mp3").stem == "talk"
-    assert layout._recorded_source("\\\\server\\films\\talk.mp3").stem == "talk"
-    assert layout._recorded_source("/films/a\\b.mp3").stem == "a\\b"
+    assert layout.recorded_source("D:\\films\\talk.mp3").stem == "talk"
+    assert layout.recorded_source("\\\\server\\films\\talk.mp3").stem == "talk"
+    assert layout.recorded_source("/films/a\\b.mp3").stem == "a\\b"
     # Named on Windows (its paths' rules, on any system), a project made on Linux whose video's name Windows reads as a
     # subfolder, a parent folder, a drive or a path on one, or refuses
     plain = layout.plain_name
