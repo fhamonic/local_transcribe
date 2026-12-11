@@ -1,0 +1,16 @@
+extracting the audio (0.6 min)
+starting whisper-server: Fake GPU A (radv)
+whisper-server ready: Fake GPU A (radv), model large-v3 on Vulkan0
+language: en (fr 0.02, en 0.95)
+finding the speakers
+diarizing with nemo-speech: Fake GPU A (radv)
+2 speakers in T s on Fake GPU A (radv)
+47 words, 4 sentences in T s; subtitles: <tmp>/videos/two_voices.mp3.transcript/two_voices.srt; text: <tmp>/videos/two_voices.mp3.transcript/two_voices.txt
+
+reusing audio.wav: same source, ffmpeg and options
+reusing whisper.json: same audio, whisper-server, model and settings (large-v3, language en, made on Fake GPU A (radv)); --redo transcribes again
+reusing diarization.json: same audio, nemo-speech, model and preset (2 speakers, made on Fake GPU A (radv)); --redo diarizes again
+the speaker named Trellum Ézquiv on an earlier diarization is now B, which holds 100% of that speech
+voiceprints of 1 speaker in T s; 1 from the voice library
+named by voice: A Zorblat (1.00)
+47 words, 4 sentences; subtitles: <tmp>/videos/two_voices.mp3.transcript/two_voices.srt; text: <tmp>/videos/two_voices.mp3.transcript/two_voices.txt

@@ -1,0 +1,21 @@
+{
+ "format": 1,
+ "speakers": {
+  "turns_sha256": "a5c5bd516066b369bfdc49f8322ab3795e52ce26eee331c826f1db14585e0887",
+  "labels": {
+   "speaker_1": {
+    "name": "Trellum Ézquiv",
+    "turns": [
+     [
+      0,
+      4850
+     ],
+     [
+      30750,
+      36972
+     ]
+    ]
+   }
+  }
+ }
+}

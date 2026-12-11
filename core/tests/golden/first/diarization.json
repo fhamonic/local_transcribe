@@ -1,0 +1,112 @@
+{
+ "diarization": {
+  "speaker_1": [
+   [
+    0,
+    4.85
+   ],
+   [
+    30.75,
+    36.972
+   ]
+  ],
+  "speaker_2": [
+   [
+    4.6,
+    18.0
+   ],
+   [
+    18.6,
+    30.75
+   ]
+  ]
+ },
+ "exclusive_diarization": {
+  "speaker_1": [
+   [
+    0.0,
+    4.85
+   ],
+   [
+    30.75,
+    36.972
+   ]
+  ],
+  "speaker_2": [
+   [
+    4.85,
+    18.0
+   ],
+   [
+    18.6,
+    30.75
+   ]
+  ]
+ },
+ "speaker_embeddings": {
+  "speaker_1": null,
+  "speaker_2": null
+ },
+ "duration": 36.972,
+ "model": "nvidia/Nemotron-3-Diarization@f667ed7 q8_0, v3-offline",
+ "engine_output": {
+  "file": "audio.wav",
+  "segments": [
+   {
+    "start": 0,
+    "end": 4.85,
+    "speaker": 1
+   },
+   {
+    "start": 4.6,
+    "end": 18.0,
+    "speaker": 2
+   },
+   {
+    "start": 18.6,
+    "end": 30.75,
+    "speaker": 2
+   },
+   {
+    "start": 30.75,
+    "end": 36.972,
+    "speaker": 1
+   }
+  ]
+ },
+ "steps": {
+  "diarize": {
+   "input": {
+    "pcm_sha256": "99a9212297c5b685105c17da9d09bf7ee25701c9bc935bcc666d7e5531f7924d"
+   },
+   "engine": {
+    "file": "nemo-speech",
+    "bytes": "<not compared>",
+    "sha256": "<not compared>",
+    "libraries": []
+   },
+   "model": {
+    "name": "nemotron-3-diarization-q8_0",
+    "sha256": "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1"
+   },
+   "parameters": {
+    "preset": "v3-offline"
+   },
+   "version": "nemo-speech 0.3.1",
+   "device": {
+    "attempt": "Fake GPU A (radv)",
+    "env": {},
+    "flags": [
+     "--device",
+     "vulkan:0"
+    ],
+    "log": "logs/diarize/attempt0/nemo-speech.log",
+    "failures": [],
+    "gpu_engine_ms": {}
+   },
+   "seconds": "<not compared>",
+   "labels": 2,
+   "at_cap": false
+  }
+ }
+}

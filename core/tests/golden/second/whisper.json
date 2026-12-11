@@ -1,0 +1,921 @@
+{
+ "steps": {
+  "transcribe": {
+   "input": {
+    "pcm_sha256": "99a9212297c5b685105c17da9d09bf7ee25701c9bc935bcc666d7e5531f7924d"
+   },
+   "engine": {
+    "file": "whisper-server",
+    "bytes": "<not compared>",
+    "sha256": "<not compared>",
+    "libraries": []
+   },
+   "model": {
+    "name": "large-v3",
+    "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+    "dtw": "large.v3",
+    "vad": {
+     "name": "silero-v6.2.0",
+     "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+    }
+   },
+   "parameters": {
+    "language": "auto",
+    "request": {
+     "response_format": "verbose_json",
+     "beam_size": "5",
+     "temperature": "0.0",
+     "temperature_inc": "0.4",
+     "entropy_thold": "2.20",
+     "logprob_thold": "-0.8",
+     "no_speech_thold": "0.4",
+     "max_context": "0",
+     "suppress_nst": "true",
+     "split_on_word": "true",
+     "vad": "true",
+     "vad_threshold": "0.6",
+     "vad_min_silence_duration_ms": "500",
+     "vad_max_speech_duration_s": "20",
+     "vad_speech_pad_ms": "400",
+     "max_len": "1"
+    }
+   },
+   "device": {
+    "attempt": "Fake GPU A (radv)",
+    "backend": "Vulkan0",
+    "env": {},
+    "flags": [
+     "-dev",
+     "0"
+    ],
+    "log": "logs/attempt0/whisper-server.log",
+    "failures": []
+   },
+   "language": "en",
+   "language_probabilities": {
+    "fr": 0.02,
+    "en": 0.95
+   },
+   "language_clear": true,
+   "seconds": "<not compared>"
+  }
+ },
+ "task": "transcribe",
+ "language": "english",
+ "duration": 36.972,
+ "text": "\n And\n so,\n my\n fellow\n Americans:\n ask\n not\n what\n your\n country\n can\n do\n for\n you,\n ask\n what\n you\n can\n do\n for\n your\n country.\n My\n fellow\n citizens\n of\n the\n world:\n ask\n not\n what\n America\n will\n do\n for\n you,\n but\n what\n together\n we\n can\n do\n for\n the\n freedom\n of\n man.",
+ "segments": [
+  {
+   "id": 0,
+   "text": " And",
+   "start": 0.0,
+   "end": 0.79,
+   "tokens": [
+    0
+   ],
+   "words": [
+    {
+     "word": " And",
+     "start": 0.0,
+     "end": 0.79,
+     "t_dtw": 0,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 1,
+   "text": " so,",
+   "start": 0.79,
+   "end": 1.57,
+   "tokens": [
+    1
+   ],
+   "words": [
+    {
+     "word": " so,",
+     "start": 0.79,
+     "end": 1.57,
+     "t_dtw": 79,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "text": " my",
+   "start": 1.57,
+   "end": 2.36,
+   "tokens": [
+    2
+   ],
+   "words": [
+    {
+     "word": " my",
+     "start": 1.57,
+     "end": 2.36,
+     "t_dtw": 157,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "text": " fellow",
+   "start": 2.36,
+   "end": 3.15,
+   "tokens": [
+    3
+   ],
+   "words": [
+    {
+     "word": " fellow",
+     "start": 2.36,
+     "end": 3.15,
+     "t_dtw": 236,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "text": " Americans:",
+   "start": 3.15,
+   "end": 3.93,
+   "tokens": [
+    4
+   ],
+   "words": [
+    {
+     "word": " Americans:",
+     "start": 3.15,
+     "end": 3.93,
+     "t_dtw": 315,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "text": " ask",
+   "start": 3.93,
+   "end": 4.72,
+   "tokens": [
+    5
+   ],
+   "words": [
+    {
+     "word": " ask",
+     "start": 3.93,
+     "end": 4.72,
+     "t_dtw": 393,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "text": " not",
+   "start": 4.72,
+   "end": 5.51,
+   "tokens": [
+    6
+   ],
+   "words": [
+    {
+     "word": " not",
+     "start": 4.72,
+     "end": 5.51,
+     "t_dtw": 472,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "text": " what",
+   "start": 5.51,
+   "end": 6.29,
+   "tokens": [
+    7
+   ],
+   "words": [
+    {
+     "word": " what",
+     "start": 5.51,
+     "end": 6.29,
+     "t_dtw": 551,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "text": " your",
+   "start": 6.29,
+   "end": 7.08,
+   "tokens": [
+    8
+   ],
+   "words": [
+    {
+     "word": " your",
+     "start": 6.29,
+     "end": 7.08,
+     "t_dtw": 629,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "text": " country",
+   "start": 7.08,
+   "end": 7.87,
+   "tokens": [
+    9
+   ],
+   "words": [
+    {
+     "word": " country",
+     "start": 7.08,
+     "end": 7.87,
+     "t_dtw": 708,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "text": " can",
+   "start": 7.87,
+   "end": 8.65,
+   "tokens": [
+    10
+   ],
+   "words": [
+    {
+     "word": " can",
+     "start": 7.87,
+     "end": 8.65,
+     "t_dtw": 787,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "text": " do",
+   "start": 8.65,
+   "end": 9.44,
+   "tokens": [
+    11
+   ],
+   "words": [
+    {
+     "word": " do",
+     "start": 8.65,
+     "end": 9.44,
+     "t_dtw": 865,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "text": " for",
+   "start": 9.44,
+   "end": 10.23,
+   "tokens": [
+    12
+   ],
+   "words": [
+    {
+     "word": " for",
+     "start": 9.44,
+     "end": 10.23,
+     "t_dtw": 944,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "text": " you,",
+   "start": 10.23,
+   "end": 11.01,
+   "tokens": [
+    13
+   ],
+   "words": [
+    {
+     "word": " you,",
+     "start": 10.23,
+     "end": 11.01,
+     "t_dtw": 1023,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "text": " ask",
+   "start": 11.01,
+   "end": 11.8,
+   "tokens": [
+    14
+   ],
+   "words": [
+    {
+     "word": " ask",
+     "start": 11.01,
+     "end": 11.8,
+     "t_dtw": 1101,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "text": " what",
+   "start": 11.8,
+   "end": 12.59,
+   "tokens": [
+    15
+   ],
+   "words": [
+    {
+     "word": " what",
+     "start": 11.8,
+     "end": 12.59,
+     "t_dtw": 1180,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "text": " you",
+   "start": 12.59,
+   "end": 13.37,
+   "tokens": [
+    16
+   ],
+   "words": [
+    {
+     "word": " you",
+     "start": 12.59,
+     "end": 13.37,
+     "t_dtw": 1259,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "text": " can",
+   "start": 13.37,
+   "end": 14.16,
+   "tokens": [
+    17
+   ],
+   "words": [
+    {
+     "word": " can",
+     "start": 13.37,
+     "end": 14.16,
+     "t_dtw": 1337,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "text": " do",
+   "start": 14.16,
+   "end": 14.95,
+   "tokens": [
+    18
+   ],
+   "words": [
+    {
+     "word": " do",
+     "start": 14.16,
+     "end": 14.95,
+     "t_dtw": 1416,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "text": " for",
+   "start": 14.95,
+   "end": 15.73,
+   "tokens": [
+    19
+   ],
+   "words": [
+    {
+     "word": " for",
+     "start": 14.95,
+     "end": 15.73,
+     "t_dtw": 1495,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "text": " your",
+   "start": 15.73,
+   "end": 16.52,
+   "tokens": [
+    20
+   ],
+   "words": [
+    {
+     "word": " your",
+     "start": 15.73,
+     "end": 16.52,
+     "t_dtw": 1573,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "text": " country.",
+   "start": 16.52,
+   "end": 17.31,
+   "tokens": [
+    21
+   ],
+   "words": [
+    {
+     "word": " country.",
+     "start": 16.52,
+     "end": 17.31,
+     "t_dtw": 1652,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "text": " My",
+   "start": 17.31,
+   "end": 18.09,
+   "tokens": [
+    22
+   ],
+   "words": [
+    {
+     "word": " My",
+     "start": 17.31,
+     "end": 18.09,
+     "t_dtw": 1731,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "text": " fellow",
+   "start": 18.09,
+   "end": 18.88,
+   "tokens": [
+    23
+   ],
+   "words": [
+    {
+     "word": " fellow",
+     "start": 18.09,
+     "end": 18.88,
+     "t_dtw": 1809,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "text": " citizens",
+   "start": 18.88,
+   "end": 19.67,
+   "tokens": [
+    24
+   ],
+   "words": [
+    {
+     "word": " citizens",
+     "start": 18.88,
+     "end": 19.67,
+     "t_dtw": 1888,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "text": " of",
+   "start": 19.67,
+   "end": 20.45,
+   "tokens": [
+    25
+   ],
+   "words": [
+    {
+     "word": " of",
+     "start": 19.67,
+     "end": 20.45,
+     "t_dtw": 1967,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 26,
+   "text": " the",
+   "start": 20.45,
+   "end": 21.24,
+   "tokens": [
+    26
+   ],
+   "words": [
+    {
+     "word": " the",
+     "start": 20.45,
+     "end": 21.24,
+     "t_dtw": 2045,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "text": " world:",
+   "start": 21.24,
+   "end": 22.03,
+   "tokens": [
+    27
+   ],
+   "words": [
+    {
+     "word": " world:",
+     "start": 21.24,
+     "end": 22.03,
+     "t_dtw": 2124,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 28,
+   "text": " ask",
+   "start": 22.03,
+   "end": 22.81,
+   "tokens": [
+    28
+   ],
+   "words": [
+    {
+     "word": " ask",
+     "start": 22.03,
+     "end": 22.81,
+     "t_dtw": 2203,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 29,
+   "text": " not",
+   "start": 22.81,
+   "end": 23.6,
+   "tokens": [
+    29
+   ],
+   "words": [
+    {
+     "word": " not",
+     "start": 22.81,
+     "end": 23.6,
+     "t_dtw": 2281,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "text": " what",
+   "start": 23.6,
+   "end": 24.39,
+   "tokens": [
+    30
+   ],
+   "words": [
+    {
+     "word": " what",
+     "start": 23.6,
+     "end": 24.39,
+     "t_dtw": 2360,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "text": " America",
+   "start": 24.39,
+   "end": 25.17,
+   "tokens": [
+    31
+   ],
+   "words": [
+    {
+     "word": " America",
+     "start": 24.39,
+     "end": 25.17,
+     "t_dtw": 2439,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 32,
+   "text": " will",
+   "start": 25.17,
+   "end": 25.96,
+   "tokens": [
+    32
+   ],
+   "words": [
+    {
+     "word": " will",
+     "start": 25.17,
+     "end": 25.96,
+     "t_dtw": 2517,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 33,
+   "text": " do",
+   "start": 25.96,
+   "end": 26.75,
+   "tokens": [
+    33
+   ],
+   "words": [
+    {
+     "word": " do",
+     "start": 25.96,
+     "end": 26.75,
+     "t_dtw": 2596,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 34,
+   "text": " for",
+   "start": 26.75,
+   "end": 27.53,
+   "tokens": [
+    34
+   ],
+   "words": [
+    {
+     "word": " for",
+     "start": 26.75,
+     "end": 27.53,
+     "t_dtw": 2675,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 35,
+   "text": " you,",
+   "start": 27.53,
+   "end": 28.32,
+   "tokens": [
+    35
+   ],
+   "words": [
+    {
+     "word": " you,",
+     "start": 27.53,
+     "end": 28.32,
+     "t_dtw": 2753,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 36,
+   "text": " but",
+   "start": 28.32,
+   "end": 29.11,
+   "tokens": [
+    36
+   ],
+   "words": [
+    {
+     "word": " but",
+     "start": 28.32,
+     "end": 29.11,
+     "t_dtw": 2832,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 37,
+   "text": " what",
+   "start": 29.11,
+   "end": 29.89,
+   "tokens": [
+    37
+   ],
+   "words": [
+    {
+     "word": " what",
+     "start": 29.11,
+     "end": 29.89,
+     "t_dtw": 2911,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 38,
+   "text": " together",
+   "start": 29.89,
+   "end": 30.68,
+   "tokens": [
+    38
+   ],
+   "words": [
+    {
+     "word": " together",
+     "start": 29.89,
+     "end": 30.68,
+     "t_dtw": 2989,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 39,
+   "text": " we",
+   "start": 30.68,
+   "end": 31.47,
+   "tokens": [
+    39
+   ],
+   "words": [
+    {
+     "word": " we",
+     "start": 30.68,
+     "end": 31.47,
+     "t_dtw": 3068,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 40,
+   "text": " can",
+   "start": 31.47,
+   "end": 32.25,
+   "tokens": [
+    40
+   ],
+   "words": [
+    {
+     "word": " can",
+     "start": 31.47,
+     "end": 32.25,
+     "t_dtw": 3147,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 41,
+   "text": " do",
+   "start": 32.25,
+   "end": 33.04,
+   "tokens": [
+    41
+   ],
+   "words": [
+    {
+     "word": " do",
+     "start": 32.25,
+     "end": 33.04,
+     "t_dtw": 3225,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 42,
+   "text": " for",
+   "start": 33.04,
+   "end": 33.83,
+   "tokens": [
+    42
+   ],
+   "words": [
+    {
+     "word": " for",
+     "start": 33.04,
+     "end": 33.83,
+     "t_dtw": 3304,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 43,
+   "text": " the",
+   "start": 33.83,
+   "end": 34.61,
+   "tokens": [
+    43
+   ],
+   "words": [
+    {
+     "word": " the",
+     "start": 33.83,
+     "end": 34.61,
+     "t_dtw": 3383,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 44,
+   "text": " freedom",
+   "start": 34.61,
+   "end": 35.4,
+   "tokens": [
+    44
+   ],
+   "words": [
+    {
+     "word": " freedom",
+     "start": 34.61,
+     "end": 35.4,
+     "t_dtw": 3461,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 45,
+   "text": " of",
+   "start": 35.4,
+   "end": 36.19,
+   "tokens": [
+    45
+   ],
+   "words": [
+    {
+     "word": " of",
+     "start": 35.4,
+     "end": 36.19,
+     "t_dtw": 3540,
+     "probability": 0.9
+    }
+   ]
+  },
+  {
+   "id": 46,
+   "text": " man.",
+   "start": 36.19,
+   "end": 36.97,
+   "tokens": [
+    46
+   ],
+   "words": [
+    {
+     "word": " man.",
+     "start": 36.19,
+     "end": 36.97,
+     "t_dtw": 3619,
+     "probability": 0.9
+    }
+   ]
+  }
+ ],
+ "detected_language": "english",
+ "detected_language_probability": 0.95,
+ "language_probabilities": {
+  "en": 0.95,
+  "fr": 0.02
+ }
+}

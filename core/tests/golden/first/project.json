@@ -1,0 +1,249 @@
+{
+ "app": "local-transcribe-core 0.1.0",
+ "id": "<not compared>",
+ "source": {
+  "path": "<not compared>",
+  "bytes": 147888,
+  "mtime": 1765400000.0
+ },
+ "media": {
+  "duration_s": 36.972,
+  "has_audio": true,
+  "fps": null,
+  "variable_fps": false
+ },
+ "language": "en",
+ "language_probabilities": {
+  "fr": 0.02,
+  "en": 0.95
+ },
+ "language_clear": true,
+ "model": "large-v3",
+ "engine": {
+  "attempt": "Fake GPU A (radv)",
+  "backend": "Vulkan0",
+  "env": {},
+  "flags": [
+   "-dev",
+   "0"
+  ],
+  "log": "logs/attempt0/whisper-server.log",
+  "failures": []
+ },
+ "diarization": {
+  "engine": "nemo-speech 0.3.1",
+  "model": "nemotron-3-diarization-q8_0",
+  "preset": "v3-offline",
+  "attempt": "Fake GPU A (radv)",
+  "env": {},
+  "device": "vulkan:0",
+  "failures": [],
+  "log": "logs/diarize/attempt0/nemo-speech.log",
+  "gpu_engine_ms": {},
+  "labels": 2,
+  "at_cap": false,
+  "reused": false
+ },
+ "voiceprints": null,
+ "speakers": [
+  {
+   "label": "speaker_2",
+   "letter": "A",
+   "seconds": 25.3,
+   "words": 33,
+   "name": "Speaker A",
+   "person": null,
+   "by": null,
+   "score": null
+  },
+  {
+   "label": "speaker_1",
+   "letter": "B",
+   "seconds": 11.072,
+   "words": 14,
+   "name": "Speaker B",
+   "person": null,
+   "by": null,
+   "score": null
+  }
+ ],
+ "questions": [],
+ "attach": {
+  "in_turn": 46,
+  "nearest": 1,
+  "joined": 0,
+  "unlabelled": 0,
+  "unit": 0,
+  "overlapped": 1,
+  "short_runs": 0,
+  "short_runs_in_overlap": 0
+ },
+ "settings": {
+  "speakers": {
+   "name": "Speaker {letter}",
+   "nearest_ms": 500,
+   "join_gap_ms": 2000,
+   "unlabelled_warn_share": 0.02,
+   "unlabelled_warn_min_words": 20
+  },
+  "subtitles": {
+   "max_line": 42,
+   "min_cue_ms": 1000,
+   "max_cue_ms": 7000
+  },
+  "text": {
+   "paragraph_pause_ms": 2000,
+   "paragraph_max_ms": 60000
+  },
+  "voices": {
+   "min_speech_ms": 2000,
+   "name_min_score": 0.6,
+   "name_min_lead": 0.1,
+   "ask_min_score": 0.5,
+   "name_min_speech_ms": 10000,
+   "same_person_min_score": 0.6,
+   "twin_min_score": 0.6,
+   "twin_max_overlap_share": 0.1
+  }
+ },
+ "warnings": [],
+ "reused": [],
+ "seconds": {
+  "audio": "<not compared>",
+  "transcription": "<not compared>",
+  "diarization": "<not compared>",
+  "total": "<not compared>"
+ },
+ "exports": {
+  "two_voices.srt": "519b53c2c41618ec9a7ba9510fcb11fb87a5ab3ed9cc38a6c6a9c5c47f2a676d",
+  "two_voices.txt": "577a1cf460c3a24cf5f1111326d5fea9a1605bad956364e62ca8b69aabb81660"
+ },
+ "steps": {
+  "audio": {
+   "input": {
+    "file": "two_voices.mp3",
+    "bytes": 147888,
+    "mtime": 1765400000.0
+   },
+   "engine": "<not compared>",
+   "parameters": {
+    "input": [
+     "-fflags",
+     "+discardcorrupt+genpts",
+     "-err_detect",
+     "ignore_err"
+    ],
+    "output": [
+     "-vn",
+     "-sn",
+     "-dn",
+     "-map",
+     "0:a:0",
+     "-af",
+     "aresample=async=1:resampler=soxr",
+     "-ac",
+     "1",
+     "-ar",
+     "16000",
+     "-c:a",
+     "pcm_s16le"
+    ]
+   },
+   "output": {
+    "pcm_sha256": "99a9212297c5b685105c17da9d09bf7ee25701c9bc935bcc666d7e5531f7924d"
+   }
+  },
+  "transcribe": {
+   "input": {
+    "pcm_sha256": "99a9212297c5b685105c17da9d09bf7ee25701c9bc935bcc666d7e5531f7924d"
+   },
+   "engine": {
+    "file": "whisper-server",
+    "bytes": "<not compared>",
+    "sha256": "<not compared>",
+    "libraries": []
+   },
+   "model": {
+    "name": "large-v3",
+    "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+    "dtw": "large.v3",
+    "vad": {
+     "name": "silero-v6.2.0",
+     "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+    }
+   },
+   "parameters": {
+    "language": "auto",
+    "request": {
+     "response_format": "verbose_json",
+     "beam_size": "5",
+     "temperature": "0.0",
+     "temperature_inc": "0.4",
+     "entropy_thold": "2.20",
+     "logprob_thold": "-0.8",
+     "no_speech_thold": "0.4",
+     "max_context": "0",
+     "suppress_nst": "true",
+     "split_on_word": "true",
+     "vad": "true",
+     "vad_threshold": "0.6",
+     "vad_min_silence_duration_ms": "500",
+     "vad_max_speech_duration_s": "20",
+     "vad_speech_pad_ms": "400",
+     "max_len": "1"
+    }
+   },
+   "device": {
+    "attempt": "Fake GPU A (radv)",
+    "backend": "Vulkan0",
+    "env": {},
+    "flags": [
+     "-dev",
+     "0"
+    ],
+    "log": "logs/attempt0/whisper-server.log",
+    "failures": []
+   },
+   "language": "en",
+   "language_probabilities": {
+    "fr": 0.02,
+    "en": 0.95
+   },
+   "language_clear": true,
+   "seconds": "<not compared>"
+  },
+  "diarize": {
+   "input": {
+    "pcm_sha256": "99a9212297c5b685105c17da9d09bf7ee25701c9bc935bcc666d7e5531f7924d"
+   },
+   "engine": {
+    "file": "nemo-speech",
+    "bytes": "<not compared>",
+    "sha256": "<not compared>",
+    "libraries": []
+   },
+   "model": {
+    "name": "nemotron-3-diarization-q8_0",
+    "sha256": "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1"
+   },
+   "parameters": {
+    "preset": "v3-offline"
+   },
+   "version": "nemo-speech 0.3.1",
+   "device": {
+    "attempt": "Fake GPU A (radv)",
+    "env": {},
+    "flags": [
+     "--device",
+     "vulkan:0"
+    ],
+    "log": "logs/diarize/attempt0/nemo-speech.log",
+    "failures": [],
+    "gpu_engine_ms": {}
+   },
+   "seconds": "<not compared>",
+   "labels": 2,
+   "at_cap": false
+  }
+ }
+}

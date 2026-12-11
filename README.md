@@ -73,6 +73,7 @@ file for every video.
 | `LT_NEMO_SPEECH` | the `nemo-speech` binary, when `--nemo-speech` is not given |
 | `LT_FFMPEG_DIR` | the folder holding `ffmpeg` and `ffprobe` (default: the PATH) |
 | `LT_REQUIRE_ENGINE` | tests only: `1`, or a list such as `whisper,nemo,voices`, makes an engine test that would skip fail instead |
+| `LT_WRITE_GOLDEN` | tests only: `1` writes the files of `core/tests/golden/` again after a deliberate change, and fails the tests that use them |
 
 ## Exit codes
 
