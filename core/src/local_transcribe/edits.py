@@ -9,8 +9,7 @@ turns, never a voiceprint.
                              "speaker_4": {"unnamed": true, "turns": [...]},
                              "speaker_1": {"not": ["<id>", ...], "turns": [...]}}}}
 
-A label's turns are its exclusive turns when it was decided: they carry its decision to another diarization. Earlier
-builds also wrote a "removed" list in "speakers": it is read and ignored, and not written back."""
+A label's turns are its exclusive turns when it was decided: they carry its decision to another diarization."""
 import json
 from pathlib import Path
 

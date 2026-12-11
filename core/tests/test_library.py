@@ -1,6 +1,6 @@
 """The voice library: its folder, the person files and the reference made per recording, adding a sample (E3, the
 duplicates) and samples together (all or nothing), renaming, removing, the names allowed, removed.json, the samples that stand
-for a project's speakers, the registry of earlier builds ignored, `voices list`'s lines and the lock."""
+for a project's speakers, `voices list`'s lines and the lock."""
 import json
 import math
 import os
@@ -349,15 +349,6 @@ def test_a_sample_stands_for_a_projects_speaker_only_of_its_recording_label_turn
     ranges = {"kind": library.FILE_RANGES, "file": "/v.mp3", "bytes": 1, "ranges_ms": [[0, 5000]]}
     library.add("Vexmorn", library.sample(vector({2: 1.0}), 5.0, 1, "r1", ranges), same_person=False, min_score=0.6)
     assert library.read().voiceprints("r1", "t1", 2000).keys() == {"speaker_2"}
-
-
-def test_the_registry_of_earlier_builds_is_ignored_and_not_reported(voices):
-    library.add("Zorblat", sample({0: 1.0}), same_person=False, min_score=0.6)
-    (voices / "projects.json").write_text('{"format": 1, "projects": {}}')
-    found = library.read()
-    assert [p.name for p in found.people] == ["Zorblat"] and found.unreadable == []
-    library.add("Quibbix", sample({1: 1.0}, "r2"), same_person=False, min_score=0.6)
-    assert (voices / "projects.json").read_text() == '{"format": 1, "projects": {}}'
 
 
 def test_voices_list_says_each_persons_samples_and_what_to_look_at(voices):

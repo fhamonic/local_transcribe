@@ -18,8 +18,6 @@ from local_transcribe import fileio, models, naming, paths, voiceprint
 
 FORMAT = 1
 REMOVED, LOCK = "removed.json", "voices.lock"
-# Earlier builds, never released, wrote a registry of projects here: it is skipped, not reported as a file left out
-OLD_REGISTRY = "projects.json"
 MAX_NAME = 60  # characters
 CONSENT = "a voiceprint is biometric data: register someone's voice only with their agreement"
 PROJECT_SPEAKER, FILE_RANGES = "project-speaker", "file-ranges"  # the kinds of a sample's source
@@ -186,7 +184,7 @@ def read(folder: Path | None = None) -> Library:
         return Library(folder, [], frozenset(), [])
     removed, left_out, reasons, misnamed, people = _removed(folder), [], {}, {}, []
     for path in sorted(folder.glob("*.json")):
-        if path.name in (OLD_REGISTRY, REMOVED):
+        if path.name == REMOVED:
             continue
         if not _PERSON.fullmatch(path.name):
             reasons[path.name] = NOT_A_PERSONS

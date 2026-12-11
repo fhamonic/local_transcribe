@@ -77,19 +77,6 @@ def test_the_decisions_naming_takes():
     assert not edits.fixed(None)
 
 
-def test_the_removed_list_of_earlier_builds_is_read_and_ignored_and_never_written_back(tmp_path):
-    for removed in ([{"label": "speaker_5", "person": GONE, "turns": [[0, 1000]]}], "not even a list"):
-        written = {"format": 1, "speakers": {"turns_sha256": OLD, "labels": {
-            "speaker_1": {"name": "Trellum", "turns": TURNS}}, "removed": removed}}
-        write(tmp_path, written)
-        d = edits.read(tmp_path)
-        assert d == written and edits.decisions(d) == {"speaker_1": Decision(name="Trellum")}
-        assert edits.has_decisions(d) and not edits.has_decisions({"format": 1, "speakers": {
-            "turns_sha256": OLD, "labels": {}, "removed": removed}})
-        assert "removed" not in edits.decided(d, OLD, "speaker_2", TURNS, unnamed=True)["speakers"]
-        assert "removed" not in carry(d)[0]["speakers"]
-
-
 def test_name_sets_a_decision_keeping_refusals_but_its_person():
     d = edits.decided(None, NEW, "speaker_1", TURNS, person=ZORBLAT, name="Zorblat")
     assert d == data({"speaker_1": {"person": ZORBLAT, "name": "Zorblat", "turns": TURNS}}, sha=NEW)

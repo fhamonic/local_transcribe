@@ -5,10 +5,8 @@ from dataclasses import dataclass
 from local_transcribe import settings
 from local_transcribe.transcript import Sentence, Word, join, split_on_punctuation
 
-# The defaults of the layout that cues() takes, explained in settings.toml
+# The line width of the default layout that cues() takes, explained in settings.toml
 MAX_LINE = settings.DEFAULTS.subtitles.max_line  # characters per line
-MAX_CUE_MS = settings.DEFAULTS.subtitles.max_cue_ms
-MIN_CUE_MS = settings.DEFAULTS.subtitles.min_cue_ms
 MAX_LINES = 2
 
 # Punctuation that closes what is before it. French writes most of it after a space, so Whisper gives it as a word
@@ -71,13 +69,6 @@ def _lines(units: list[str], width: int) -> list[str] | None:
         if len(a) <= width and len(b) <= width and (best is None or abs(len(a) - len(b)) < best[0]):
             best = (abs(len(a) - len(b)), [a, b])
     return best[1] if best else None
-
-
-def wrap(text: str, width: int = MAX_LINE) -> list[str] | None:
-    """The text on at most MAX_LINES lines of `width`, cut at the space that balances the lines best among those
-    _units() allows; None if it does not fit."""
-    texts = [" " + t for t in text.split()]
-    return _lines([_text(texts[u]) for u in _units(texts, width)], width)
 
 
 def _texts(units: list[list[Word]], prefix: str = "") -> list[str]:

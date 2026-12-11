@@ -103,10 +103,8 @@ def test_name_right_after_transcribe_changes_no_file_and_says_nothing_new(made, 
     # A choice that changes nothing makes no edits.json
     assert command(capsys, "name", made, "A", "--auto") == (0, [files_line(made)])
     assert state(made) == before
-    # An empty voice library, with the registry of an earlier build: still nothing new said, nothing changed, and no
-    # voiceprint made
+    # An empty voice library: still nothing new said, nothing changed, and no voiceprint made
     (tmp_path / "data/voices").mkdir()
-    (tmp_path / "data/voices/projects.json").write_text("[]", encoding="utf-8")
     assert command(capsys, "name", made) == (0, [files_line(made)])
     assert state(made) == before and stand_in == []
 

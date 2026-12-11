@@ -23,39 +23,11 @@ def test_timestamp():
     assert srt.timestamp(3_723_045) == "01:02:03,045"
 
 
-def test_wrap_balances_two_lines_and_refuses_what_does_not_fit():
-    assert srt.wrap("short") == ["short"]
-    assert srt.wrap("ask not what your country can do for you, ask what you") == [
-        "ask not what your country", "can do for you, ask what you"]
-    assert srt.wrap("x" * 43) is None
-    assert srt.wrap(" ".join(["word"] * 30)) is None
-
-
-@pytest.mark.parametrize("text, lines", [
-    ("Il m'a dit une chose très simple : on part demain matin tôt",
-     ["Il m'a dit une chose très", "simple : on part demain matin tôt"]),
-    ("Elle dit « je reviens demain » puis il est parti en courant",
-     ["Elle dit « je reviens demain »", "puis il est parti en courant"]),
-    ("Il appelle ça la méthode des « petits pas » et ça marche bien",
-     ["Il appelle ça la méthode des", "« petits pas » et ça marche bien"]),
-    ('Elle a dit " je reviens demain " puis il est parti en courant',
-     ['Elle a dit " je reviens demain "', "puis il est parti en courant"]),
-    ('Il appelle ça la méthode des " petits pas " et ça marche bien',
-     ["Il appelle ça la méthode des", '" petits pas " et ça marche bien']),
-    ("Il ne fallait surtout pas y toucher ; et maintenant tout est cassé",
-     ["Il ne fallait surtout pas y toucher ;", "et maintenant tout est cassé"]),
-    ("Il ne fallait surtout pas y toucher ! Et maintenant tout est cassé",
-     ["Il ne fallait surtout pas y toucher !", "Et maintenant tout est cassé"]),
-])
-def test_wrap_keeps_spaced_punctuation_with_its_word(text, lines):
-    assert srt.wrap(text) == lines
-
-
 def test_a_short_sentence_is_one_cue_and_lasts_at_least_a_second():
     words = words_of("Oui.")
     cues = cues_of(words)
     assert len(cues) == 1 and cues[0].lines == ["Oui."]
-    assert cues[0].end_ms - cues[0].start_ms == srt.MIN_CUE_MS
+    assert cues[0].end_ms - cues[0].start_ms == settings.DEFAULTS.subtitles.min_cue_ms
 
 
 def test_a_long_sentence_is_cut_after_a_comma_and_every_cue_fits():
@@ -67,7 +39,7 @@ def test_a_long_sentence_is_cut_after_a_comma_and_every_cue_fits():
     assert cues[0].lines[-1].endswith(",")
     for c in cues:
         assert len(c.lines) <= srt.MAX_LINES and all(len(line) <= srt.MAX_LINE for line in c.lines)
-        assert c.end_ms - c.start_ms <= srt.MAX_CUE_MS
+        assert c.end_ms - c.start_ms <= settings.DEFAULTS.subtitles.max_cue_ms
     assert " ".join(" ".join(c.lines) for c in cues).split() == [w.text.strip() for w in words]
 
 
@@ -166,7 +138,7 @@ def test_cues_keep_the_words_order_when_word_times_go_back(starts, expected):
 
 def test_a_negative_word_time_starts_the_cue_at_zero():
     cues = cues_of([Word(" Hey.", -20, 100, 1.0)])
-    assert [(c.start_ms, c.end_ms) for c in cues] == [(0, srt.MIN_CUE_MS)]
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(0, settings.DEFAULTS.subtitles.min_cue_ms)]
     assert srt.render(cues).startswith("1\n00:00:00,000 --> 00:00:01,000\n")
 
 
@@ -209,15 +181,15 @@ def test_every_cue_is_readable_whatever_the_word_times():
         spoken = join(w.text for w in words if w.text.strip())
         assert " ".join(" ".join(c.lines) for c in cues).split() == spoken.split()
         for c in cues:
-            assert 0 <= c.start_ms < c.end_ms <= c.start_ms + srt.MAX_CUE_MS
+            assert 0 <= c.start_ms < c.end_ms <= c.start_ms + settings.DEFAULTS.subtitles.max_cue_ms
             assert all(line and line == line.strip() for line in c.lines)
             assert len(c.lines) <= srt.MAX_LINES
             assert all(len(line) <= srt.MAX_LINE for line in c.lines) or c.lines[0].split() == [c.lines[0]]
             assert not any(line[0] in "?!:;»," or line.endswith("«") for line in c.lines)
         for a, b in zip(cues, cues[1:]):
             assert a.end_ms <= b.start_ms
-            assert a.end_ms - a.start_ms >= srt.MIN_CUE_MS or a.end_ms == b.start_ms
-        assert not cues or cues[-1].end_ms - cues[-1].start_ms >= srt.MIN_CUE_MS
+            assert a.end_ms - a.start_ms >= settings.DEFAULTS.subtitles.min_cue_ms or a.end_ms == b.start_ms
+        assert not cues or cues[-1].end_ms - cues[-1].start_ms >= settings.DEFAULTS.subtitles.min_cue_ms
 
 
 def test_render():
@@ -400,7 +372,7 @@ def test_every_cue_is_readable_at_every_allowed_width_with_the_longest_name(widt
         spoken = join(w.text for w in words if w.text.strip())
         assert " ".join(" ".join(cue) for cue in lines).split() == spoken.split()
         for c, cue in zip(cues, lines):
-            assert 0 <= c.start_ms < c.end_ms <= c.start_ms + srt.MAX_CUE_MS
+            assert 0 <= c.start_ms < c.end_ms <= c.start_ms + settings.DEFAULTS.subtitles.max_cue_ms
             assert len(c.lines) <= srt.MAX_LINES and all(line and line == line.strip() for line in cue)
             assert all(len(line) <= width for line in c.lines) or cue[0].split() == [cue[0]]
             assert not any(line[0] in "?!:;»," or line.endswith("«") for line in cue)
