@@ -125,7 +125,7 @@ def _recorded_source(path: str) -> PurePath:
 _NOT_IN_WINDOWS_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
-def _plain_name(name: str, system: type[PurePath] = type(PurePath())) -> bool:
+def plain_name(name: str, system: type[PurePath] = type(PurePath())) -> bool:
     """Whether `name` is the name of a file directly in a folder as the paths of `system` (the running system's) join
     it there: no folder separator, drive or share, and no character the system refuses in a file name."""
     path = system(name)

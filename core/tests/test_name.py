@@ -995,8 +995,8 @@ def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windo
     assert layout._recorded_source("/films/a\\b.mp3").stem == "a\\b"
     # Named on Windows (its paths' rules, on any system), a project made on Linux whose video's name Windows reads as a
     # subfolder, a parent folder, a drive or a path on one, or refuses
-    plain = layout._plain_name
-    monkeypatch.setattr(layout, "_plain_name", lambda name, system=PureWindowsPath: plain(name, system))
+    plain = layout.plain_name
+    monkeypatch.setattr(layout, "plain_name", lambda name, system=PureWindowsPath: plain(name, system))
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
     folder = tmp_path / "talk.transcript"
     folder.mkdir()
@@ -1022,15 +1022,15 @@ def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windo
 def test_an_export_is_a_file_of_the_project_folder_only_when_the_system_joins_its_name_there():
     # A Linux file name may hold a backslash, a colon or a question mark
     posix, windows = PurePosixPath, PureWindowsPath
-    assert all(layout._plain_name(n, posix) for n in ("talk.srt", "a\\b.srt", "..\\notes.txt", "Q: part 1.srt",
-                                                      "what?.srt"))
+    assert all(layout.plain_name(n, posix) for n in ("talk.srt", "a\\b.srt", "..\\notes.txt", "Q: part 1.srt",
+                                                     "what?.srt"))
     # Windows reads them as a folder, a drive or a share, or refuses them in a name
-    assert not any(layout._plain_name(n, windows) for n in (
+    assert not any(layout.plain_name(n, windows) for n in (
         "a\\b.srt", "..\\notes.txt", "Q: part 1.srt", "C:\\films\\x.srt", "\\\\nas\\s\\x.srt", "ab:c.srt", "what?.srt",
         'a"b.txt', "a|b.txt", "a\x1fb.srt"))
-    assert layout._plain_name("Chapter 2 - talk.speakers.srt", windows)
+    assert layout.plain_name("Chapter 2 - talk.speakers.srt", windows)
     for system in (posix, windows):
-        assert not any(layout._plain_name(n, system) for n in ("x/y.srt", "/x.srt", "..", "a\0b.srt"))
+        assert not any(layout.plain_name(n, system) for n in ("x/y.srt", "/x.srt", "..", "a\0b.srt"))
 
 
 def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_write_there_before_writing_anything(
