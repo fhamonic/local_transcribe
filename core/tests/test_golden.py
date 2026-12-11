@@ -88,8 +88,9 @@ def check(expected: dict[str, str], folders: tuple[str, ...] = ()) -> None:
     for name, text in expected.items():
         frozen = (GOLDEN / name).read_bytes().decode("utf-8") if (GOLDEN / name).is_file() else ""
         if text != frozen:
-            differ += difflib.unified_diff(frozen.splitlines(), text.splitlines(), f"golden/{name}", "this run",
-                                           lineterm="", n=1)
+            # The line ends kept and shown: files that differ only there differ all the same
+            differ += [line.rstrip("\n").replace("\r", "\\r") for line in difflib.unified_diff(
+                frozen.splitlines(keepends=True), text.splitlines(keepends=True), f"golden/{name}", "this run", n=1)]
     assert not differ, "\n".join(differ[:80])
 
 
