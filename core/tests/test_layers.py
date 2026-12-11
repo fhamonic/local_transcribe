@@ -1,7 +1,8 @@
 """How the modules of local_transcribe depend on one another, read from the source of the package the tests import: no
 import cycle but those allowed, a list that may only shrink; and every name a test patches on a module is defined in
-that module and imported by name nowhere, so that the patch reaches every caller. A patch that stops applying when code
-moves fails here, instead of leaving its test to pass without it."""
+that module and imported by name nowhere, or is one that a package's facade re-exports in its __all__ and that no other
+module reads where it is defined, so that the patch reaches every caller. A patch that stops applying when code moves
+fails here, instead of leaving its test to pass without it."""
 import ast
 import itertools
 from pathlib import Path
@@ -288,6 +289,25 @@ def in_strings(tree: ast.Module, modules) -> list[tuple[int, str, str]]:
     return found
 
 
+def facade(tree: ast.Module) -> set[str]:
+    """The names a package's __init__ lists in its __all__: those front ends call there."""
+    return {name for node in tree.body if isinstance(node, ast.Assign)
+            and [ast.unparse(t) for t in node.targets] == ["__all__"] for name in ast.literal_eval(node.value)}
+
+
+def readers(modules: dict[str, ast.Module], source: str, name: str) -> list[str]:
+    """The modules that read `name` from the module `source`: imported by name, or as an attribute of the module."""
+    found = []
+    for m, tree in modules.items():
+        binds = [b for node in ast.walk(tree) for b in imported(node, m, modules)]
+        aliases = {bound for bound, s, taken in binds if s == source and taken is None}
+        if (source, name) in {(s, taken) for _, s, taken in binds} or any(
+                isinstance(node, ast.Attribute) and node.attr == name and isinstance(node.value, ast.Name)
+                and node.value.id in aliases for node in ast.walk(tree)):
+            found.append(m)
+    return found
+
+
 def test_a_name_patched_on_a_module_is_defined_there_and_imported_by_name_nowhere():
     modules = sources()
     by_name = {}  # (module, name): the modules that import that name from it
@@ -304,7 +324,14 @@ def test_a_name_patched_on_a_module_is_defined_there_and_imported_by_name_nowher
         for line, module, name in patches.found + in_strings(tree, modules):
             patched += 1
             where = f"{path.name}:{line}: {module}.{name}"
-            if name not in defined(modules[module]) and name not in PATCHED_IMPORTS:
+            if name in facade(modules[module]) and name not in defined(modules[module]):
+                # Patched on the facade, it reaches front ends only: a module of the package that calls it where it is
+                # defined calls the real one
+                (source,) = {s for node in modules[module].body for bound, s, _ in imported(node, module, modules)
+                             if bound == name}
+                problems += [f"{where}: {m} reads {name} from {source}, out of the patch's reach"
+                             for m in readers(modules, source, name) if m != module]
+            elif name not in defined(modules[module]) and name not in PATCHED_IMPORTS:
                 problems.append(f"{where}: {name} is not defined in {module}")
             for importer in by_name.get((module, name), []):
                 problems.append(f"{where}: {importer} imports {name} from {module}, out of the patch's reach")
