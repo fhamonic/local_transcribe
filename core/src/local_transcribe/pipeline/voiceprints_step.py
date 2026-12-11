@@ -112,8 +112,8 @@ class Voiceprints:
         return {label: self.made[label] for label in labels}
 
 
-def _for_naming(prints: Voiceprints, voices: library.Library, decided: dict | None,
-                warn) -> tuple[dict[str, dict] | None, dict | None]:
+def for_naming(prints: Voiceprints, voices: library.Library, decided: dict | None,
+               warn) -> tuple[dict[str, dict] | None, dict | None]:
     """The voiceprints naming compares with the voice library, by label, and project.json's `voiceprints` block, None
     when none was made. Naming needs none, and none is made or read, when the library has no one to compare with (no
     sample under this version's recipe) or edits.json decides every label. Else every label gets one, since naming

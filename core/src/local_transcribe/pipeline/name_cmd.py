@@ -31,12 +31,12 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     """`name`: names the speakers of the project in `folder` again with the voice library, the settings and edits.json
     (carried to the diarization, as transcribe_video() does), after `change` if given, and renders it (render.render())
     without the source video, ffmpeg or an engine: from whisper.json and diarization.json, and the voiceprints naming
-    needs (_for_naming()), the library's samples of its speakers or made from audio.wav with the voices extra and the
-    model in `models_dir` (paths.models_dir() by default), as transcribe_video() makes them. When audio.wav is not
-    the speakers' audio, none is made, which a line says, and the user's decisions still apply. Only project.json's
-    `speakers`, `questions`, `settings` and `exports` are rewritten; it, transcript.json, the subtitles and the text
-    are written only when they change. Refusals raise ValueError (library.Refused for the library's) before anything
-    is written."""
+    needs (voiceprints_step.for_naming()), the library's samples of its speakers or made from audio.wav with the voices
+    extra and the model in `models_dir` (paths.models_dir() by default), as transcribe_video() makes them. When
+    audio.wav is not the speakers' audio, none is made, which a line says, and the user's decisions still apply. Only
+    project.json's `speakers`, `questions`, `settings` and `exports` are rewritten; it, transcript.json, the subtitles
+    and the text are written only when they change. Refusals raise ValueError (library.Refused for the library's) before
+    anything is written."""
     folder = Path(os.path.abspath(folder))
     opened = project_view._opened(folder)
     p, content = opened.project, opened.content
@@ -90,7 +90,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         report(line)
     if content is not None:
         voices = library.read() if change is not None and change.register else voices
-        vectors, _ = voiceprints_step._for_naming(prints, voices, new, warn)
+        vectors, _ = voiceprints_step.for_naming(prints, voices, new, warn)
     project_path = folder / "project.json"
     render.render(source, folder, p["language"], words, content, values, render.voices_of(voices, new, vectors),
                   p.get("exports"), warn, report,
@@ -166,7 +166,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
     telling each. All or nothing: every voiceprint is made and every sample checked (library.add_all()) before anything
     is written, and one refused refuses all, giving every reason. Returns edits.json's new content."""
     letters, sha = opened.letters, render.turns_sha256(opened.content)
-    vectors, _ = voiceprints_step._for_naming(prints, voices, decided, warn)
+    vectors, _ = voiceprints_step.for_naming(prints, voices, decided, warn)
     outcomes = render.outcomes_of(opened.content, values, render.voices_of(voices, decided, vectors))
     decisions = edits.decisions(decided)
     named, refused = {}, {}  # by label: the name its voice goes under; why it cannot

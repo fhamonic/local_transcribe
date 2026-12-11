@@ -1,6 +1,6 @@
 """Voiceprints: the pieces of speech each label's voiceprint is made from, the WAV reader, the vector of the
 embeddings, and with the voices extra the features and the Embedder's failures; then the voiceprints naming needs, made
-in memory (voiceprints_step.Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in
+in memory (voiceprints_step.Voiceprints, for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in
 Embedder, or taken from the voice library, and their failures; and in whole runs, their place among the steps, a run
 without the voices extra, and that no file holds them."""
 import io
@@ -355,7 +355,7 @@ def test_a_model_file_onnxruntime_cannot_read_is_said(tmp_path):
         voiceprint.Embedder(tmp_path / "gone.onnx")
 
 
-# Made when naming needs them: voiceprints_step.Voiceprints and _for_naming
+# Made when naming needs them: voiceprints_step.Voiceprints and for_naming
 
 SEGMENTS = [[0.0, 4.0, 1], [3.5, 8.0, 2], [8.0, 9.5, 3], [9.5, 12.0, 1]]  # speaker_3: 1.5 s alone
 LABELS = ["speaker_1", "speaker_2", "speaker_3"]
@@ -405,9 +405,9 @@ class Step:
                                             self.messages.append, checked)
 
     def naming(self, voices: library.Library, decided: dict | None = None, **options) -> tuple:
-        """_for_naming()'s (voiceprints, block); `warnings` holds this call's."""
+        """voiceprints_step.for_naming()'s (voiceprints, block); `warnings` holds this call's."""
         self.warnings = []
-        return voiceprints_step._for_naming(self.prints(**options), voices, decided, self.warnings.append)
+        return voiceprints_step.for_naming(self.prints(**options), voices, decided, self.warnings.append)
 
     def sample(self, label: str, made: dict) -> dict:
         """The library's sample of `label`'s voiceprint `made`, as `name --register` takes it."""

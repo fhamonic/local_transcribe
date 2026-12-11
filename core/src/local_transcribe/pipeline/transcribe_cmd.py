@@ -21,9 +21,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     its decisions are carried, is refused then too when it became unusable meanwhile). The audio, the transcription
     and the speakers already in the folder are kept when their step records match (PLAN.md 5.5), unless `redo`. When
     the speakers cannot be found, the run ends normally without them, with a warning; so does a run that cannot make
-    the voiceprints naming needs, which are made in memory only (_for_naming()). The subtitles and the text
-    (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to this
-    diarization, else by voice from the voice library, which is read and never created here (render.render()). The
+    the voiceprints naming needs, which are made in memory only (voiceprints_step.for_naming()). The subtitles and the
+    text (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to
+    this diarization, else by voice from the voice library, which is read and never created here (render.render()). The
     settings.toml of the data folder, then that of the project folder, change the settings that shape them
     (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
@@ -163,7 +163,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         # After both engines have stopped: the voiceprints are made on the CPU
         prints = voiceprints_step.Voiceprints(folder, content, pcm, values.voices.min_speech_ms, fetch, report,
                                               checked=True)
-        vectors, voiceprints = voiceprints_step._for_naming(prints, voices, decided, warn)
+        vectors, voiceprints = voiceprints_step.for_naming(prints, voices, decided, warn)
         if prints.seconds is not None:
             seconds["voiceprints"] = round(prints.seconds, 1)
 
