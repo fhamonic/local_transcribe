@@ -16,7 +16,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     naming the files left out they may be in), when B's voice is a sample already, and when B has no voiceprint. The
     project's files are left as they are."""
     folder = Path(os.path.abspath(folder))
-    opened = project_view._opened(folder)
+    opened = project_view.opened(folder)
     if opened.content is None:
         raise ValueError(f"{folder} has no speakers: run local-transcribe transcribe on its video with speakers")
     label = opened.label(speaker)

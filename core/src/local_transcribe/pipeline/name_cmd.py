@@ -38,7 +38,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     and the text are written only when they change. Refusals raise ValueError (library.Refused for the library's) before
     anything is written."""
     folder = Path(os.path.abspath(folder))
-    opened = project_view._opened(folder)
+    opened = project_view.opened(folder)
     p, content = opened.project, opened.content
     # Named after the video on the system that made the project: on this one, a name may leave the folder
     source = layout.recorded_source(p["source"]["path"])

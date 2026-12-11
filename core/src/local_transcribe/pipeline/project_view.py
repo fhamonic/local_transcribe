@@ -54,7 +54,7 @@ class Project:
         return library.sample(made["vector"], made["seconds"], made["pieces"], self.recording, self.source(label))
 
 
-def _opened(folder: Path) -> Project:
+def opened(folder: Path) -> Project:
     """The project in `folder`; raises ValueError when there is none, or its files are not the result its project.json
     describes. A path that is not there, a file (a video's project folder named when there is one where
     project_folder() puts it) and a project.json that cannot be read each get their own message."""
