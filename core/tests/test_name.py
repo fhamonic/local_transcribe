@@ -1038,7 +1038,7 @@ def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_wri
     # Read-only: the voiceprint is not stored for a speaker that cannot be named
     before = state(made)
     with monkeypatch.context() as m:
-        m.setattr(layout, "_writable", lambda folder: folder != made)
+        m.setattr(layout, "writable", lambda folder: folder != made)
         assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [
             f"error: {made} is not writable: A cannot be named there, so its voiceprint is not stored"])
     assert state(made) == before and not (tmp_path / "data/voices").exists()

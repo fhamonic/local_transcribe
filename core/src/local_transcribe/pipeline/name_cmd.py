@@ -121,7 +121,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     person = voices.find(change.person)
     if change.register:
         library.checked_name(change.person)
-        if not layout._writable(opened.folder):
+        if not layout.writable(opened.folder):
             raise ValueError(f"{opened.folder} is not writable: {letter} cannot be named there, so its voiceprint is "
                              "not stored")
         made = _to_add(opened, label, voices, prints, "register")
@@ -184,7 +184,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
             named[label] = o.name
     if not named and not refused:
         return decided
-    if not layout._writable(opened.folder):
+    if not layout.writable(opened.folder):
         raise ValueError(f"{opened.folder} is not writable: its speakers cannot be named there, so their voiceprints "
                          "are not stored")
     try:

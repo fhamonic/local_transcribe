@@ -49,7 +49,7 @@ What the commands share:
   new diarization (`_carried`).
 - **protected_exports.py**: `_exports` and `_export`: the subtitles and the text written without overwriting a hand's
   edits.
-- **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `_writable`, and how a recorded source
+- **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, and how a recorded source
   path and the names taken from it are read.
 - **wording.py**: what a run says in words: `_told`, `shell_word`, `unlabelled_warning` and the counts and scores of
   the messages.
@@ -95,9 +95,9 @@ stand-in, a write that stops a run halfway, a clock. A patch changes the module'
 code that looks the name up on that module when it runs.
 
 - **Code calls a name a test may patch through its module:** `models.ensure(...)`, `fileio.write_text(...)`,
-  `layout._writable(...)`. `from local_transcribe.models import ensure` would bind the real function once, and a
+  `layout.writable(...)`. `from local_transcribe.models import ensure` would bind the real function once, and a
   patch of `models.ensure` would miss that caller without failing anything.
-- **A test patches a name on the module that defines it:** `monkeypatch.setattr(layout, "_writable", ...)`, never on a
+- **A test patches a name on the module that defines it:** `monkeypatch.setattr(layout, "writable", ...)`, never on a
   module that only imports it.
 - **When a name moves to another module, nothing is left behind under its old name,** neither an alias nor an
   import, and the tests that patch or call it follow it in the same commit. A patch still aimed at the old module

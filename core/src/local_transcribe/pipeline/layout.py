@@ -78,7 +78,7 @@ def project_id(project: dict) -> str:
     return kept if isinstance(kept, str) and ID.fullmatch(kept) else secrets.token_hex(16)
 
 
-def _writable(folder: Path) -> bool:
+def writable(folder: Path) -> bool:
     """Tried rather than read from permissions, which say nothing of read-only mounts, network shares or Windows ACLs.
     Leaves no trace."""
     try:
@@ -105,7 +105,7 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
         return Path(os.path.abspath(out_dir))
     name = source.name + ".transcript"  # talk.mp3 and talk.wav must not share a project
     folder = source.parent / name
-    if not _writable(folder):
+    if not writable(folder):
         folder = paths.data_dir() / "projects" / name
         report(f"{source.parent} is not writable: the project goes to {folder}")
     recorded = _project_source(folder)
