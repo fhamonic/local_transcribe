@@ -52,7 +52,7 @@ def _is_project_of(project: dict, source: Path) -> bool:
     return isinstance(recorded, dict) and isinstance(recorded.get("path"), str) and _is_source(recorded, source)
 
 
-def _another_video(project: dict, source: Path, info: media.MediaInfo) -> str | None:
+def another_video(project: dict, source: Path, info: media.MediaInfo) -> str | None:
     """The video of the `project` a folder holds when it is not `source`'s and its decisions cannot be about
     `source`'s audio: that video is still there, or its length is not `source`'s. None otherwise: a video renamed
     since, or moved, is still the same recording, whose decisions follow it."""

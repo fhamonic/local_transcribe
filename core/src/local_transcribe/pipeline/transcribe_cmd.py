@@ -50,7 +50,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     info = media.probe(source)
     if not info.has_audio:
         raise ValueError(f"{source.name} has no audio stream")
-    if edits.has_decisions(held) and (other := layout._another_video(
+    if edits.has_decisions(held) and (other := layout.another_video(
             fileio.read_json(folder / "project.json"), source, info)):
         raise ValueError(f"{folder / edits.FILE} holds decisions on the speakers of {other}, whose project the folder "
                          f"holds: to replace that project with {source.name}'s, delete {edits.FILE}; or choose "
