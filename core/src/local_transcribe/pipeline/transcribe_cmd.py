@@ -64,7 +64,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     before = fileio.read_json(project_path)
     if not layout.is_project_of(before, source):
         before = {}
-    project = {"app": f"local-transcribe-core {__version__}", "id": layout._project_id(before),
+    project = {"app": f"local-transcribe-core {__version__}", "id": layout.project_id(before),
                "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}, "media": asdict(info)}
     # Until this run has a result, project.json goes on describing the one the folder holds, with this run's source
     earlier = {k: v for k, v in before.items() if k not in project}

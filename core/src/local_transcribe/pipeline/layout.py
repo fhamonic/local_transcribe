@@ -71,7 +71,7 @@ def another_video(project: dict, source: Path, info: media.MediaInfo) -> str | N
 ID = re.compile(r"[0-9a-f]{16,64}")
 
 
-def _project_id(project: dict) -> str:
+def project_id(project: dict) -> str:
     """The id `project` has, or a new one. Random: two folders of the same video are two projects."""
     kept = project.get("id")
     # Only hex is kept: the id is meant to name a folder of the data folder
