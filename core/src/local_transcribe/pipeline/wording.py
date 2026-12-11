@@ -21,7 +21,7 @@ def beside(value: float, *limits: float, decimals: int = 2) -> str:
     return repr(value)
 
 
-def _not_in_the_library(unreadable: bool) -> str:
+def not_in_the_library(unreadable: bool) -> str:
     """What is said of a person the voice library does not hold; with `unreadable`, it leaves out files they may be
     in (Library.may_hold())."""
     return "is not in the voice library" + (", or in a file it leaves out" if unreadable else "")
@@ -58,7 +58,7 @@ def _told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: 
     for label, o in outcomes.items():
         b = letters[label]
         if o.unknown:
-            lines.append(f"{b}: {o.name} {_not_in_the_library(unreadable or o.person in left_out)} (kept as named)")
+            lines.append(f"{b}: {o.name} {not_in_the_library(unreadable or o.person in left_out)} (kept as named)")
         if o.ask is None:
             continue
         names = o.ask.names

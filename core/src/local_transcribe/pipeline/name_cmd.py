@@ -111,7 +111,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     if change.refuse is not None:
         person = voices.find(change.refuse)
         if person is None:
-            raise ValueError(f"{change.refuse} {wording._not_in_the_library(bool(voices.may_hold(change.refuse)))}: "
+            raise ValueError(f"{change.refuse} {wording.not_in_the_library(bool(voices.may_hold(change.refuse)))}: "
                              "--not takes the name of one of its people")
         return edits.refused(decided, sha, label, turns, person.id, person.name)
     if change.unnamed:
@@ -176,7 +176,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
         if o.person is None and not free:
             report(f"{letters[label]} is not registered: it is not named")
         elif o.unknown:
-            refused[label] = (f"{o.name} {wording._not_in_the_library(bool(voices.may_hold(person=o.person)))}: name "
+            refused[label] = (f"{o.name} {wording.not_in_the_library(bool(voices.may_hold(person=o.person)))}: name "
                               f"{letters[label]} again, then register it")
         elif other is not None:
             report(f"{letters[label]} is not registered: its voice is already a sample of {other.name}")
