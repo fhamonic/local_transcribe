@@ -136,7 +136,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
              "run again with --language fr or --language en")
     diarization, diarize_record, diarized, diarize_keep, content = None, None, False, [], None
     if speakers:
-        diarization, diarize_record, diarized, diarize_keep, content = speakers_step._speakers(
+        diarization, diarize_record, diarized, diarize_keep, content = speakers_step.find_speakers(
             nemo_bin, folder, pcm, device, redo, earlier.get("diarization"), fetch, report, warn,
             whisper_gpus=lambda: vulkan.candidates(server_bin, lister=whisper_lister))
         if diarized:

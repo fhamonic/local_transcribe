@@ -8,8 +8,8 @@ from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
 
-def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, redo: bool, earlier_block, fetch,
-              report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path], dict | None]:
+def find_speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, redo: bool, earlier_block, fetch,
+                  report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path], dict | None]:
     """The speakers step: (project.json's `diarization` block, the step's record or None when it failed, whether this
     run made the result, the log folders to remove once project.json names it, diarization.json's content or None
     when it failed). An engine that is missing or fails leaves the run without speakers and with a warning;
