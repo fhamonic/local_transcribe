@@ -103,7 +103,7 @@ class Rendered:
     questions: list[dict]  # project.json's `questions`
 
 
-def _in_ms(turns: list) -> list[list[int]]:
+def in_ms(turns: list) -> list[list[int]]:
     return [[round(a * 1000), round(b * 1000)] for a, b in turns]
 
 
@@ -113,7 +113,7 @@ def _outcomes(content: dict, values: settings.Settings, voices: _Voices) -> dict
     shown = speakers.display(letters, values.speakers.name)
     vectors = voices.vectors or {}
     labels = [naming.Label(label, shown[label], vectors.get(label, {}).get("vector"),
-                           vectors.get(label, {}).get("seconds", 0.0), _in_ms(content["diarization"].get(label, [])))
+                           vectors.get(label, {}).get("seconds", 0.0), in_ms(content["diarization"].get(label, [])))
               for label in letters]
     return naming.decide(labels, voices.people, voices.decisions, values.voices)
 
@@ -170,7 +170,7 @@ def carried_edits(decided: dict | None, content: dict, voices: library.Library) 
     exclusive = content["exclusive_diarization"]
     sha, letters = _turns_sha256(content), speakers.letters(exclusive)
     kept, dropped = edits.without(decided, voices.removed, sha, letters)
-    carried, moved = edits.carry(kept, sha, {label: _in_ms(t) for label, t in exclusive.items()}, letters,
+    carried, moved = edits.carry(kept, sha, {label: in_ms(t) for label, t in exclusive.items()}, letters,
                                  lambda i: (p := voices.get(i)) and p.name)
     return carried, dropped + moved
 

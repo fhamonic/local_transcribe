@@ -106,7 +106,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     project folder is known to be writable. A name that is no person's, while the library leaves out a file that may
     be theirs (Library.may_hold()), is warned of."""
     label = opened.label(change.speaker)
-    letter, turns = opened.letters[label], render._in_ms(opened.content["exclusive_diarization"][label])
+    letter, turns = opened.letters[label], render.in_ms(opened.content["exclusive_diarization"][label])
     sha = render._turns_sha256(opened.content)
     if change.refuse is not None:
         person = voices.find(change.refuse)
@@ -209,7 +209,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
     _added([(a, f"{letters[label]}'s voiceprint") for label, a in zip(named, added)], report)
     new = decided
     for label, a in zip(named, added):
-        new = edits.decided(new, sha, label, render._in_ms(opened.content["exclusive_diarization"][label]),
+        new = edits.decided(new, sha, label, render.in_ms(opened.content["exclusive_diarization"][label]),
                             person=a.person.id, name=a.person.name)
     return new
 
