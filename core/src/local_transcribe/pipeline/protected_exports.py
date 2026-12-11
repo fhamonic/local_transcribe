@@ -32,7 +32,7 @@ def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = Fal
     replaced, `pending(hashes)` records the hashes it may then hold, for a run that stops before project.json gets the
     new entry: an entry that is a list holds such hashes, each of them the core's."""
     recorded = _recorded(exports, path)
-    new = fileio._sha256(text)
+    new = fileio.text_sha256(text)
     there = models.sha256(path) if path.is_file() else None
     if there == new:
         return new  # not replaced: a player holding it open on Windows would fail the run for nothing
@@ -86,7 +86,7 @@ def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str
     kept = export(subtitles, srt_text, ours_only=False)
     told, holds = kept, None if kept else subtitles
     # Kept, the subtitles were edited: they miss this run's names unless this run's subtitles are those recorded
-    if kept and named and fileio._sha256(srt_text) not in _hashes(known[subtitles.name]):
+    if kept and named and fileio.text_sha256(srt_text) not in _hashes(known[subtitles.name]):
         if export(speakers_srt, srt_text, ours_only=True) is None:
             holds = speakers_srt
             told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
