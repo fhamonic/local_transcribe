@@ -108,6 +108,8 @@ without the voices extra. Their docstrings give the commands.
 
 - [core/](core/): the Python package `local_transcribe` ([src/local_transcribe/](core/src/local_transcribe/)) and its
   tests ([tests/](core/tests/)).
+- [docs/](docs/): [architecture.md](docs/architecture.md), the core's modules, the rules their imports follow and
+  the rule that keeps the tests' patches working.
 - [tests/windows/](tests/windows/): the Windows test sheet and its script.
 - [.github/workflows/](.github/workflows/): the core's tests at every push ([core.yml](.github/workflows/core.yml)),
   and the build of `whisper-server` with Vulkan for Windows and Linux

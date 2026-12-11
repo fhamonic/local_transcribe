@@ -432,10 +432,12 @@ The repository on 2026-12-11:
 ```
 README.md            what the tool is, installing it from source, its commands
 PLAN.md              this plan
+docs/                architecture.md: the core's modules, the rules of their imports and of the tests' patches
 core/                the Python package local_transcribe
   pyproject.toml
-  src/local_transcribe/   flat modules; models.json (the manifest of models), settings.toml (the shipped settings)
-                          and licences/ are package data, which a wheel carries
+  src/local_transcribe/   pipeline/, the commands behind a facade, and flat modules; models.json (the manifest of
+                          models), settings.toml (the shipped settings) and licences/ are package data, which a
+                          wheel carries
   tests/                  unit tests with stand-ins for the engines, engine tests (marked engine), fixtures/
 tests/windows/       WINDOWS_TEST.md, the Windows test sheet, and run_windows_tests.ps1, which runs its core checks
 .github/workflows/   core.yml: the core's tests at every push; whisper-vulkan.yml: whisper-server's Vulkan build, by hand

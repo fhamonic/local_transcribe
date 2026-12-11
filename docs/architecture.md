@@ -1,0 +1,117 @@
+# The core's architecture
+
+The core is the Python package `local_transcribe`, in [core/src/local_transcribe/](../core/src/local_transcribe/).
+What a command does is in the package `pipeline/`, whose `__init__.py` is the facade that front ends call; the other
+modules are flat. This page maps the modules, the rules their imports follow and the rule that keeps the tests'
+patches working when code moves. [PLAN.md](../PLAN.md) section 8 gives the layout's target.
+
+## The facade
+
+`local_transcribe.pipeline` defines nothing. It imports the nine names its `__all__` lists from the modules that
+define them, and front ends call them there, as `pipeline.transcribe_video(...)`. Today the command line, cli.py, is
+the only module that imports it; the local API of M3 will be the second.
+
+| Name | Defined in | What it is |
+|---|---|---|
+| `transcribe_video` | transcribe_cmd.py | `transcribe`: a video in, a project folder out |
+| `name_project` | name_cmd.py | `name`: a project's speakers named again, after a `Change` |
+| `Change` | name_cmd.py | what `name PROJECT B ...` changes |
+| `add_from_project` | voices_cmd.py | `voices add NAME --project DIR --speaker B` |
+| `add_from_file` | voices_cmd.py | `voices add NAME --file VIDEO --range A-B ...` |
+| `remove_person` | voices_cmd.py | `voices remove NAME` |
+| `rename_person` | voices_cmd.py | `voices rename OLD NEW` |
+| `whisper_models` | transcription_step.py | the manifest's Whisper models, which `--model` takes besides `auto` |
+| `project_folder` | layout.py | where a video's project goes, which `settings VIDEO` needs |
+
+A new command is defined in its own module and added to the facade's imports and `__all__`. A private name never goes
+there.
+
+## The modules
+
+### pipeline/
+
+The commands:
+- **transcribe_cmd.py**: `transcribe_video`, which runs the steps in order and writes the project.
+- **name_cmd.py**: `Change` and `name_project`, with `_changed`, `_register_all`, and `_to_add` and `_added`, which
+  voices_cmd also calls.
+- **voices_cmd.py**: `add_from_project`, `add_from_file`, `remove_person` and `rename_person`.
+
+What the commands share:
+- **project_view.py**: `_Project` and `_opened`: a finished project folder as `name` and `voices add` read it.
+- **transcription_step.py**: the audio step (`_audio_step`) and the transcription step (`Transcription`, the ladder of
+  whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`, and `whisper_models`.
+- **speakers_step.py**: `_speakers`, the speakers step around diarize.py.
+- **voiceprints_step.py**: `_Voiceprints` and `_for_naming`: the voiceprints naming needs, made in memory or taken
+  from the voice library.
+- **model_fetch.py**: `_fetcher`: the models a command needs, each fetched once.
+- **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,
+  and `_render`, which writes a project's transcript, subtitles, text and project.json; with the edits carried to a
+  new diarization (`_carried`).
+- **protected_exports.py**: `_exports` and `_export`: the subtitles and the text written without overwriting a hand's
+  edits.
+- **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `_writable`, and how a recorded source
+  path and the names taken from it are read.
+- **wording.py**: what a run says in words: `_told`, `shell_word`, `unlabelled_warning` and the counts and scores of
+  the messages.
+- **logfiles.py**: the engines' attempt folders under `logs/`: `_clear_logs`, `_remove_log` and `_result_logs`.
+
+### The flat modules
+
+- **The command line:** cli.py, and `__main__.py` for `python -m local_transcribe`.
+- **What a project holds:** transcript.py (words and sentences), speakers.py (words to speakers), naming.py (speakers
+  to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files).
+- **The exports:** srt.py (the subtitles) and text.py (the text).
+- **What is stored:** fileio.py (the one route for writing files), library.py (the voice library), models.py (the
+  model files), paths.py (where the app keeps its files), steps.py (the step records and their keys).
+- **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs), nemo.py and
+  diarize.py (nemo-speech and the speakers' turns), voiceprint.py (the voiceprints, with the voices extra), media.py
+  (ffmpeg), proc.py (child processes), http.py (requests to the engines on 127.0.0.1).
+
+## The layer rules
+
+Imports go one way, down this list, and form no cycle:
+
+1. **Front ends** import the facade, `local_transcribe.pipeline`, and nothing else of the package's `pipeline/`.
+   Today that is cli.py alone.
+2. **The facade** imports the commands' modules, and layout.py and transcription_step.py for `project_folder` and
+   `whisper_models`.
+3. **The commands** import what they share, below. voices_cmd.py imports name_cmd.py, for `_to_add` and `_added`:
+   that is the only import between commands. Nothing below the commands imports them.
+4. **project_view.py** imports render.py, voiceprints_step.py and layout.py.
+5. **render.py** imports protected_exports.py, layout.py and wording.py; protected_exports.py imports layout.py.
+6. **The steps:** transcription_step.py and speakers_step.py import logfiles.py; voiceprints_step.py and
+   model_fetch.py import no module of `pipeline/`.
+7. **layout.py, wording.py and logfiles.py** import flat modules only.
+8. **The flat modules** never import `pipeline` or its modules, cli.py's import of the facade apart.
+
+[test_layers.py](../core/tests/test_layers.py) fails on any import cycle; the list of the cycles it allows is empty
+and may only shrink.
+
+## The patch-point rule
+
+The tests replace functions and constants of the package with `monkeypatch.setattr(module, "name", ...)`: an engine's
+stand-in, a write that stops a run halfway, a clock. A patch changes the module's attribute, so it reaches only the
+code that looks the name up on that module when it runs.
+
+- **Code calls a name a test may patch through its module:** `models.ensure(...)`, `fileio.write_text(...)`,
+  `layout._writable(...)`. `from local_transcribe.models import ensure` would bind the real function once, and a
+  patch of `models.ensure` would miss that caller without failing anything.
+- **A test patches a name on the module that defines it:** `monkeypatch.setattr(layout, "_writable", ...)`, never on a
+  module that only imports it.
+- **When a name moves to another module, nothing is left behind under its old name,** neither an alias nor an
+  import, and the tests that patch or call it follow it in the same commit. A patch still aimed at the old module
+  then raises AttributeError instead of passing without effect.
+- **Two exceptions.** A test may patch `sys` or `time` on the module that imports them, as the voiceprints' timing
+  test patches `voiceprints_step.time`. Such a patch left on a module that still imports `time` succeeds without
+  reaching anything, so a test of this kind must fail when its patch is taken out. And a test may patch a name of the
+  facade's `__all__` on the facade, where front ends call it, as test_cli.py patches `pipeline.transcribe_video`, as
+  long as no module of the package reads that name where it is defined.
+- **The tests import a module of `pipeline/` by name,** `from local_transcribe.pipeline import layout`. A test with a
+  local of the same name reaches the module through the package instead, as `pipeline.speakers_step`.
+
+test_layers.py checks this: every name a test patches on a module must be defined there, or be `sys` or `time`, or
+be in the facade's `__all__` and read by no other module where it is defined; and no module may import a patched
+name by name. Some patches would not fail a test at once if code stopped reaching them: a missed `models.ensure`
+would download a model (the tests refuse any request that leaves the machine), a missed `voiceprint.Embedder` would
+need the real model, a missed `vulkan.other_driver_envs` would read the machine's drivers, and a missed
+`whisper.STALL_S` would wait 20 minutes. Moving the modules that define them needs that much more care.

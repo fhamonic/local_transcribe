@@ -1,6 +1,6 @@
 """What front ends call, the command line now and the local API of M3 later: the commands on a video, on a project and
 on the voice library, which __all__ lists. Each is defined in a module of this package, with the steps and helpers it
-calls."""
+calls: docs/architecture.md maps them."""
 from local_transcribe.pipeline.layout import project_folder
 from local_transcribe.pipeline.name_cmd import Change, name_project
 from local_transcribe.pipeline.transcribe_cmd import transcribe_video
