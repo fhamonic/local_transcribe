@@ -10,7 +10,7 @@ from local_transcribe.pipeline import layout, render, voiceprints_step
 
 
 @dataclass(frozen=True)
-class _Project:
+class Project:
     """A project folder as `name` and `voices add` read it, without the source video or any engine."""
     folder: Path
     project: dict  # project.json
@@ -54,7 +54,7 @@ class _Project:
         return library.sample(made["vector"], made["seconds"], made["pieces"], self.recording, self.source(label))
 
 
-def _opened(folder: Path) -> _Project:
+def _opened(folder: Path) -> Project:
     """The project in `folder`; raises ValueError when there is none, or its files are not the result its project.json
     describes. A path that is not there, a file (a video's project folder named when there is one where
     project_folder() puts it) and a project.json that cannot be read each get their own message."""
@@ -97,4 +97,4 @@ def _opened(folder: Path) -> _Project:
         except (KeyError, TypeError) as e:
             raise ValueError(f"{folder / 'diarization.json'} cannot be read ({e!r}): {again}") from None
     letters = speakers.letters(content["exclusive_diarization"]) if content is not None else {}
-    return _Project(folder, p, content, letters)
+    return Project(folder, p, content, letters)

@@ -100,7 +100,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
                   always=False)
 
 
-def _changed(opened: project_view._Project, decided: dict | None, change: Change, voices: library.Library,
+def _changed(opened: project_view.Project, decided: dict | None, change: Change, voices: library.Library,
              prints: voiceprints_step.Voiceprints, values: settings.Settings, report) -> dict:
     """edits.json's content with `change` made; with `register`, the sample added to the library first, once the
     project folder is known to be writable. A name that is no person's, while the library leaves out a file that may
@@ -139,7 +139,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     return edits.decided(decided, sha, label, turns, name=name)
 
 
-def _to_add(opened: project_view._Project, label: str, voices: library.Library, prints: voiceprints_step.Voiceprints,
+def _to_add(opened: project_view.Project, label: str, voices: library.Library, prints: voiceprints_step.Voiceprints,
             verb: str) -> dict:
     """`label`'s voiceprint, made to be added to the voice library. Refused (`verb`, "register" or "add", says what
     for) when it is a sample already, before anything is made; when it cannot be made; and when its label has too
@@ -157,7 +157,7 @@ def _to_add(opened: project_view._Project, label: str, voices: library.Library, 
     return made
 
 
-def _register_all(opened: project_view._Project, decided: dict | None, voices: library.Library,
+def _register_all(opened: project_view.Project, decided: dict | None, voices: library.Library,
                   prints: voiceprints_step.Voiceprints, values: settings.Settings, same_person: bool, report,
                   warn) -> dict | None:
     """`name PROJECT --register`: the voiceprint of every speaker named, by the user (a person of the voice library,

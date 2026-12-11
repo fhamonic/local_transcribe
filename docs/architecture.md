@@ -37,7 +37,7 @@ The commands:
 - **voices_cmd.py**: `add_from_project`, `add_from_file`, `remove_person` and `rename_person`.
 
 What the commands share:
-- **project_view.py**: `_Project` and `_opened`: a finished project folder as `name` and `voices add` read it.
+- **project_view.py**: `Project` and `_opened`: a finished project folder as `name` and `voices add` read it.
 - **transcription_step.py**: the audio step (`audio_step`) and the transcription step (`Transcription`, the ladder of
   whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`, and `whisper_models`.
 - **speakers_step.py**: `find_speakers`, the speakers step around diarize.py.
