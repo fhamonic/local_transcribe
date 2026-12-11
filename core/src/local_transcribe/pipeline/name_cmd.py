@@ -167,7 +167,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
     is written, and one refused refuses all, giving every reason. Returns edits.json's new content."""
     letters, sha = opened.letters, render._turns_sha256(opened.content)
     vectors, _ = voiceprints_step._for_naming(prints, voices, decided, warn)
-    outcomes = render._outcomes(opened.content, values, render._voices(voices, decided, vectors))
+    outcomes = render.outcomes_of(opened.content, values, render._voices(voices, decided, vectors))
     decisions = edits.decisions(decided)
     named, refused = {}, {}  # by label: the name its voice goes under; why it cannot
     for label, o in outcomes.items():

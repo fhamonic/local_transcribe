@@ -969,11 +969,11 @@ def test_naming_gets_each_labels_overlapping_turns_and_the_speech_of_its_voicepr
                "diarization": {"speaker_1": [[0.0, 30.0]], "speaker_2": [[20.0, 40.0]]}}
     vectors = {"speaker_1": {"vector": unit({1: 0.9, 200: 0.436}), "seconds": 30.0},
                "speaker_2": {"vector": unit({1: 0.85, 200: 0.527}), "seconds": 30.0}}
-    out = render._outcomes(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
+    out = render.outcomes_of(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
     assert out["speaker_1"].by == "voice" and out["speaker_2"].ask.too
     # A's voiceprint was made from 9.99 s of pieces, whatever its turns: only asked
     vectors["speaker_1"]["seconds"] = 9.99
-    out = render._outcomes(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
+    out = render.outcomes_of(content, settings.DEFAULTS, render._Voices(vectors, [zorblat], {}))
     assert out["speaker_1"].by is None and out["speaker_1"].ask.people == [zorblat.id]
 
 

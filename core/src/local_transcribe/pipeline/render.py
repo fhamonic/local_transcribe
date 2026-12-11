@@ -107,7 +107,7 @@ def in_ms(turns: list) -> list[list[int]]:
     return [[round(a * 1000), round(b * 1000)] for a, b in turns]
 
 
-def _outcomes(content: dict, values: settings.Settings, voices: _Voices) -> dict[str, naming.Outcome]:
+def outcomes_of(content: dict, values: settings.Settings, voices: _Voices) -> dict[str, naming.Outcome]:
     """naming.decide() for the labels of diarization.json's `content`, in letter order."""
     letters = speakers.letters(content["exclusive_diarization"])
     shown = speakers.display(letters, values.speakers.name)
@@ -129,7 +129,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     `final(rendered, exports)` gives the project.json to write at the end. With `always`, transcript.json and
     project.json are written even when they hold that already (a run's result); else only when they change. `took` goes
     after the counts in the last line."""
-    outcomes = _outcomes(content, values, voices) if content is not None else {}
+    outcomes = outcomes_of(content, values, voices) if content is not None else {}
     said = _said(words, content, values, {label: o.name for label, o in outcomes.items()})
     if said.attachment is not None:
         unlabelled = wording.unlabelled_warning(said.labels, values.speakers.unlabelled_warn_share,
