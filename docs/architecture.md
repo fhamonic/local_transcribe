@@ -53,7 +53,7 @@ What the commands share:
   path and the names taken from it are read.
 - **wording.py**: what a run says in words: `_told`, `shell_word`, `unlabelled_warning` and the counts and scores of
   the messages.
-- **logfiles.py**: the engines' attempt folders under `logs/`: `clear_logs`, `_remove_log` and `_result_logs`.
+- **logfiles.py**: the engines' attempt folders under `logs/`: `clear_logs`, `remove_log` and `_result_logs`.
 
 ### The flat modules
 

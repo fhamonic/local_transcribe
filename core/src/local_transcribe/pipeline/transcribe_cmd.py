@@ -198,5 +198,5 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
                    final=final, always=True, took=took)
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
-        logfiles._remove_log(log)
+        logfiles.remove_log(log)
     return subtitles

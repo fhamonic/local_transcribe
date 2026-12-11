@@ -11,7 +11,7 @@ from local_transcribe import nemo, supervisor
 _ATTEMPT_FILES = ("whisper-server.log", nemo.LOG, nemo.CONFIG, nemo.OUTPUT, nemo.OUTPUT + ".tmp")
 
 
-def _remove_log(folder: Path) -> None:
+def remove_log(folder: Path) -> None:
     # A log a viewer holds open on Windows cannot be removed: it stays, and attempt folders are numbered around it
     for path in [*(folder / name for name in _ATTEMPT_FILES), *folder.glob("nemotron.*.gguf")]:
         with contextlib.suppress(OSError):
@@ -26,7 +26,7 @@ def clear_logs(logs: Path, keep: list[Path]) -> None:
     # one step's: whisper's logs/attempt*, or the speakers' logs/diarize/attempt*
     for folder in logs.glob("attempt*"):
         if folder not in keep:
-            _remove_log(folder)
+            remove_log(folder)
 
 
 _ITS_LOG = supervisor.ITS_LOG  # ends a failure that has a log, before the log's path
