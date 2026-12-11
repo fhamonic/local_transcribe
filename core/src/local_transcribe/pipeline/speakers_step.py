@@ -22,8 +22,8 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
     path, logs = folder / "diarization.json", folder / "logs/diarize"
     earlier = fileio.read_json(path)
     # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
-    keep = (logfiles._result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
-            + logfiles._result_logs(earlier_block, logs, folder))
+    keep = (logfiles.result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
+            + logfiles.result_logs(earlier_block, logs, folder))
     step = diarize.Diarization(binary, folder, pcm_sha256, device, None if redo else earlier, fetch, report, warn,
                                clear_logs=lambda: logfiles.clear_logs(logs, keep), whisper_gpus=whisper_gpus)
     try:

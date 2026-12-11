@@ -32,7 +32,7 @@ def clear_logs(logs: Path, keep: list[Path]) -> None:
 _ITS_LOG = supervisor.ITS_LOG  # ends a failure that has a log, before the log's path
 
 
-def _result_logs(device, logs: Path, folder: Path) -> list[Path]:
+def result_logs(device, logs: Path, folder: Path) -> list[Path]:
     """The attempt folders of `logs` that hold the logs a device record names, and are there: a result's own, and
     those of the attempts that failed with a log before it. Paths in a record are relative to the project `folder`."""
     if not isinstance(device, dict):
