@@ -9,27 +9,13 @@ from pathlib import Path
 
 from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, paths, settings, speakers,
                               steps, supervisor, transcript, voiceprint, vulkan, whisper)
-from local_transcribe.pipeline import (layout, logfiles, render, speakers_step, transcription_step, voiceprints_step,
-                                       wording)
+from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
+                                       voiceprints_step, wording)
 from local_transcribe.pipeline.layout import project_folder
 from local_transcribe.pipeline.transcription_step import whisper_models
 
 __all__ = ["transcribe_video", "name_project", "Change", "add_from_project", "add_from_file", "remove_person",
            "rename_person", "whisper_models", "project_folder"]
-
-
-def _fetcher(models_dir: Path, report, progress=None):
-    """`fetch(name)`: the path of the model `name` in `models_dir`, downloaded and verified when needed, once per
-    command."""
-    fetched = {}
-
-    def fetch(name: str) -> Path:
-        if name not in fetched:
-            on_progress = progress and (lambda have, total: progress(f"downloading {name}", 100 * have / total))
-            fetched[name] = models.ensure(name, models_dir, on_progress=on_progress, on_wait=lambda: report(
-                f"waiting for another copy of local-transcribe to finish fetching {name}"))
-        return fetched[name]
-    return fetch
 
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
@@ -105,7 +91,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         seconds["audio"] = round(time.monotonic() - t, 1)
         fileio.write_json(project_path, interim)
 
-    fetch = _fetcher(models_dir, report, progress)
+    fetch = model_fetch._fetcher(models_dir, report, progress)
     warnings = []
 
     def warn(message: str) -> None:
@@ -381,7 +367,8 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         for line in render._left_out(voices):
             warn(line)
         new, told = render._carried(decided, content, voices)
-        prints = opened.voiceprints(values, _fetcher(models_dir or paths.models_dir(), report, progress), report)
+        prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
+                                    report)
     if change is not None and change.speaker is None:
         new = _register_all(opened, new, voices, prints, values, change.same_person, report, warn)
     elif change is not None:
@@ -565,7 +552,8 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
                 f"named {known.name if known else decision.name}")
             raise ValueError(f"{letter} is {was} in {folder}: its voice is not {name}'s")
     library.checked_name(name)
-    prints = opened.voiceprints(values, _fetcher(models_dir or paths.models_dir(), report, progress), report)
+    prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
+                                report)
     made = _to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
     _added([(added, f"the voiceprint of {letter} in {folder}")], report)
