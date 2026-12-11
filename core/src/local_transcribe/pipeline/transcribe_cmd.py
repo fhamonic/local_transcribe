@@ -123,7 +123,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             report(f"reusing whisper.json: same audio, whisper-server, model and settings ({details}); --redo "
                    "transcribes again")
         # A GPU that detected the language before it failed warned about its own detection, not the reused one's
-        unclear = transcription_step._unclear(record["language"]) if record.get("language_clear") is False else None
+        unclear = transcription_step.unclear(record["language"]) if record.get("language_clear") is False else None
         if engine.unclear not in (None, unclear):
             warnings.remove(engine.unclear)
         if unclear is not None:

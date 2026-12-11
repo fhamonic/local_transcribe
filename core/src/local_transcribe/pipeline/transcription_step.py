@@ -24,7 +24,7 @@ def whisper_models() -> list[str]:
     return [name for name, entry in models.manifest().items() if "dtw" in entry]
 
 
-def _unclear(language: str) -> str:
+def unclear(language: str) -> str:
     return (f"no clear French or English speech in the first {whisper.DETECT_S / 60:.0f} min: transcribing in "
             f"{FULL_NAMES[language]}; if that is wrong, run again with --language fr or --language en")
 
@@ -167,7 +167,7 @@ class Transcription:
             language = whisper.LANGUAGES[0]
         self.report(f"language: {language} (fr {detection.get('fr', 0):.2f}, en {detection.get('en', 0):.2f})")
         if not detection.clear:
-            self.unclear = _unclear(language)
+            self.unclear = unclear(language)
             warn(self.unclear)
         return language
 
