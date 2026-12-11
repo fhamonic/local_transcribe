@@ -193,7 +193,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
 
     took = (f" in {record['seconds']:.0f} s ({info.duration_s / max(record['seconds'], 1e-9):.1f}x real time)"
             if made else "")
-    render.render(source, folder, language, words, content, values, render._voices(voices, decided, vectors), exports,
+    render.render(source, folder, language, words, content, values, render.voices_of(voices, decided, vectors), exports,
                   warn, report, record=lambda known: fileio.write_json(project_path, {**interim, "exports": known}),
                   final=final, always=True, took=took)
     # Only now: until project.json names the new results, it names these logs

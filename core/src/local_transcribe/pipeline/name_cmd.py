@@ -92,7 +92,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         voices = library.read() if change is not None and change.register else voices
         vectors, _ = voiceprints_step._for_naming(prints, voices, new, warn)
     project_path = folder / "project.json"
-    render.render(source, folder, p["language"], words, content, values, render._voices(voices, new, vectors),
+    render.render(source, folder, p["language"], words, content, values, render.voices_of(voices, new, vectors),
                   p.get("exports"), warn, report,
                   record=lambda known: fileio.write_json(project_path, {**p, "exports": known}),
                   final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
@@ -167,7 +167,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
     is written, and one refused refuses all, giving every reason. Returns edits.json's new content."""
     letters, sha = opened.letters, render.turns_sha256(opened.content)
     vectors, _ = voiceprints_step._for_naming(prints, voices, decided, warn)
-    outcomes = render.outcomes_of(opened.content, values, render._voices(voices, decided, vectors))
+    outcomes = render.outcomes_of(opened.content, values, render.voices_of(voices, decided, vectors))
     decisions = edits.decisions(decided)
     named, refused = {}, {}  # by label: the name its voice goes under; why it cannot
     for label, o in outcomes.items():

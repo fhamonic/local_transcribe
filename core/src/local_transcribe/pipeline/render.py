@@ -175,7 +175,7 @@ def carried_edits(decided: dict | None, content: dict, voices: library.Library) 
     return carried, dropped + moved
 
 
-def _voices(voices: library.Library, decided: dict | None, vectors: dict[str, dict] | None) -> _Voices:
+def voices_of(voices: library.Library, decided: dict | None, vectors: dict[str, dict] | None) -> _Voices:
     decisions = edits.decisions(decided)
     left_out = frozenset(d.person for d in decisions.values() if d.person is not None and voices.get(d.person) is None
                          and voices.may_hold(person=d.person))
