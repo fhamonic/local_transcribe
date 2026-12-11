@@ -152,7 +152,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     now = fileio.read_json(project_path)
     exports = now.get("exports") if now.get("id") == project["id"] else earlier.get("exports")
     if content is not None:
-        for line in render._left_out(voices):
+        for line in render.left_out_warnings(voices):
             warn(line)
         carried, told = render.carried_edits(decided, content, voices)
         if carried is not decided:

@@ -182,7 +182,7 @@ def _voices(voices: library.Library, decided: dict | None, vectors: dict[str, di
     return _Voices(vectors, voices.candidates(), decisions, left_out)
 
 
-def _left_out(voices: library.Library) -> list[str]:
+def left_out_warnings(voices: library.Library) -> list[str]:
     """A warning per file the voice library leaves out, as `voices list` gives them; but removed.json's, which says
     what is lost while it cannot be read."""
     return [f"{voices.folder / name} cannot be read: people removed from the voice library may be named again until "

@@ -74,7 +74,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
 
     new, told, vectors, prints = decided, [], None, None
     if content is not None:
-        for line in render._left_out(voices):
+        for line in render.left_out_warnings(voices):
             warn(line)
         new, told = render.carried_edits(decided, content, voices)
         prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
