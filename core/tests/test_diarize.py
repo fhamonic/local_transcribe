@@ -1,5 +1,5 @@
 """Speakers: the exclusive turns, and the speakers step against fake_nemo_speech.py: alone
-(pipeline._speakers) for its ladder, faults, reuse and warnings, and in whole runs through the shared stub of
+(speakers_step._speakers) for its ladder, faults, reuse and warnings, and in whole runs through the shared stub of
 test_pipeline.py for its records, its place among the steps, its logs and the run's outcome."""
 import ctypes
 import dataclasses
@@ -14,8 +14,8 @@ import pytest
 import requests
 
 import fake_nemo_speech
-from local_transcribe import cli, diarize, fileio, media, models, nemo, pipeline, srt, steps, supervisor, vulkan
-from local_transcribe.pipeline import render
+from local_transcribe import cli, diarize, fileio, media, models, nemo, srt, steps, supervisor, vulkan
+from local_transcribe.pipeline import render, speakers_step
 from local_transcribe.speakers import attach
 from local_transcribe.transcript import Word, sentences
 from test_pipeline import (A, B, GPUS, M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Stopped,
@@ -129,9 +129,9 @@ def diarized(nemo_runs) -> list[str]:
 
 
 class Speakers:
-    """pipeline._speakers alone, as transcribe_video calls it once the transcription is done, on a project folder that
-    holds 11 s of audio: the speakers step without the fake server's transcription, which costs five times as much.
-    The stand-in lists the GPUs test_pipeline's do, and stands for whisper-server's list too."""
+    """speakers_step._speakers alone, as transcribe_video calls it once the transcription is done, on a project folder
+    that holds 11 s of audio: the speakers step without the fake server's transcription, which costs five times as
+    much. The stand-in lists the GPUs test_pipeline's do, and stands for whisper-server's list too."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
         self.monkeypatch = monkeypatch
@@ -161,7 +161,7 @@ class Speakers:
         hold it."""
         self.monkeypatch.setenv("FAKE_NEMO_FAULTS", faults)
         self.warnings = []
-        self.block, record, made, _, self.content = pipeline._speakers(
+        self.block, record, made, _, self.content = speakers_step._speakers(
             self.nemo, self.folder, self.pcm, device, redo, self.block, self.fetch, self.messages.append,
             self.warnings.append, whisper_gpus=lambda: vulkan.candidates(self.nemo, lister=nemo.lister()))
         return self.block, record, made

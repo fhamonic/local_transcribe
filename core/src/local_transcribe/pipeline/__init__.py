@@ -13,7 +13,7 @@ import requests
 
 from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, paths, proc, settings,
                               speakers, steps, supervisor, transcript, voiceprint, vulkan, whisper)
-from local_transcribe.pipeline import layout, logfiles, render, voiceprints_step, wording
+from local_transcribe.pipeline import layout, logfiles, render, speakers_step, voiceprints_step, wording
 from local_transcribe.pipeline.layout import project_folder
 from local_transcribe.proc import EngineError
 
@@ -225,40 +225,6 @@ def _listed_once(lister):
     return listing
 
 
-def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, redo: bool, earlier_block, fetch,
-              report, warn, whisper_gpus) -> tuple[dict, dict | None, bool, list[Path], dict | None]:
-    """The speakers step: (project.json's `diarization` block, the step's record or None when it failed, whether this
-    run made the result, the log folders to remove once project.json names it, diarization.json's content or None
-    when it failed). An engine that is missing or fails leaves the run without speakers and with a warning;
-    diarization.json is written when the run made a result, and when a reused one's turns are not those its
-    engine_output gives under this code."""
-    if binary is None:
-        reason = diarize.not_installed()
-        warn(f"no speakers: {reason}")
-        return {"failures": [], "error": reason}, None, False, [], None
-    path, logs = folder / "diarization.json", folder / "logs/diarize"
-    earlier = fileio._read_json(path)
-    # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
-    keep = (logfiles._result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
-            + logfiles._result_logs(earlier_block, logs, folder))
-    step = diarize.Diarization(binary, folder, pcm_sha256, device, None if redo else earlier, fetch, report, warn,
-                               clear_logs=lambda: logfiles._clear_logs(logs, keep), whisper_gpus=whisper_gpus)
-    try:
-        data, record, made = step.run()
-    except EngineError as e:
-        warn(f"no speakers: {e}")
-        return {"failures": step.failures, "error": str(e)}, None, False, [], None
-    if made:
-        fileio.write_json(path, data)
-    else:
-        # From NeMo's own output: a file made under another overlap rule, or edited by hand, gives this code's turns
-        rebuilt = diarize.turns(data["engine_output"])
-        if any(data[k] != turns for k, turns in rebuilt.items()):
-            data = {**data, **rebuilt}
-            fileio.write_json(path, data)
-    return diarize.summary(record, reused=not made), record, made, keep, data
-
-
 def _fetcher(models_dir: Path, report, progress=None):
     """`fetch(name)`: the path of the model `name` in `models_dir`, downloaded and verified when needed, once per
     command."""
@@ -394,7 +360,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
              "--language fr or --language en")
     diarization, diarize_record, diarized, diarize_keep, content = None, None, False, [], None
     if speakers:
-        diarization, diarize_record, diarized, diarize_keep, content = _speakers(
+        diarization, diarize_record, diarized, diarize_keep, content = speakers_step._speakers(
             nemo_bin, folder, pcm, device, redo, earlier.get("diarization"), fetch, report, warn,
             whisper_gpus=lambda: vulkan.candidates(server_bin, lister=whisper_lister))
         if diarized:

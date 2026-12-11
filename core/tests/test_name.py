@@ -1094,7 +1094,7 @@ def test_a_name_run_during_a_transcription_is_neither_undone_nor_taken_for_hand_
         "turns_sha256": "0" * 64, "labels": {"speaker_7": {"name": "Trellum", "turns": b_turns}}}})
     run = Run(tmp_path / "engines", monkeypatch)
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
-    speakers_step, said, written = pipeline._speakers, [], []
+    speakers_step, said, written = pipeline.speakers_step._speakers, [], []
 
     def meanwhile(*args, **kwargs):
         found = speakers_step(*args, **kwargs)
@@ -1104,7 +1104,7 @@ def test_a_name_run_during_a_transcription_is_neither_undone_nor_taken_for_hand_
         (made / settings.FILE).unlink()
         written.append(read(made / "talk.srt"))
         return found
-    monkeypatch.setattr(pipeline, "_speakers", meanwhile)
+    monkeypatch.setattr(pipeline.speakers_step, "_speakers", meanwhile)
     run(out=made, source=prebuilt / "videos/talk.mp3")
     assert said[-1] == files_line(made) and run.messages[-1] == files_line(made)
     assert not [m for m in run.messages if m.startswith("warning:")]
