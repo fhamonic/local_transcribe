@@ -52,15 +52,15 @@ def _export(path: Path, text: str, exports, warn, pending, ours_only: bool = Fal
 
 @dataclass(frozen=True)
 class _Exported:
-    """What _exports() did: project.json's `exports`, and the files that hold this run's subtitles and text, None for
-    one that was kept and so holds none."""
+    """What write_exports() did: project.json's `exports`, and the files that hold this run's subtitles and text, None
+    for one that was kept and so holds none."""
     entries: dict
     subtitles: Path | None
     text: Path | None
 
 
-def _exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str, named: bool, plain: str, earlier,
-             warn, record) -> _Exported:
+def write_exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text: str, named: bool, plain: str, earlier,
+                  warn, record) -> _Exported:
     """Writes the subtitles `srt_text` and the text `plain` through _export(): project.json's `exports` then has an
     entry per file the core wrote. Subtitles edited by hand are kept; when this run names speakers (`named`) and its
     subtitles are none of those recorded for the edited ones, they go to `speakers_srt` instead. In any other run,

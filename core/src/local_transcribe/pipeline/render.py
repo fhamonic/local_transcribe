@@ -123,11 +123,12 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
             took: str = "") -> _Rendered:
     """What transcribe_video() and name_project() share once the words and the speakers' turns are known: naming the
     speakers (naming.decide(), with `voices`), the words' speakers, transcript.json, the subtitles and the text of
-    `source` (through _exports(), which keeps files edited by hand), the last write of project.json and the lines that
-    tell what was named and asked (when the library has a person or the user a decision) and which files hold the
-    result. `record(exports)` writes project.json before an export is replaced; `final(rendered, exports)` gives the
-    project.json to write at the end. With `always`, transcript.json and project.json are written even when they hold
-    that already (a run's result); else only when they change. `took` goes after the counts in the last line."""
+    `source` (through protected_exports.write_exports(), which keeps files edited by hand), the last write of
+    project.json and the lines that tell what was named and asked (when the library has a person or the user a decision)
+    and which files hold the result. `record(exports)` writes project.json before an export is replaced;
+    `final(rendered, exports)` gives the project.json to write at the end. With `always`, transcript.json and
+    project.json are written even when they hold that already (a run's result); else only when they change. `took` goes
+    after the counts in the last line."""
     outcomes = _outcomes(content, values, voices) if content is not None else {}
     said = _said(words, content, values, {label: o.name for label, o in outcomes.items()})
     if said.attachment is not None:
@@ -140,8 +141,8 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     write(transcript_path, _transcript(language, words, said))
     srt_text = srt.render(srt.cues(words, said.sentences, said.names, values.subtitles))
     plain = text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms)
-    exported = protected_exports._exports(subtitles, speakers_srt, text_path, srt_text, said.names is not None, plain,
-                                          earlier_exports, warn, record)
+    exported = protected_exports.write_exports(subtitles, speakers_srt, text_path, srt_text, said.names is not None,
+                                               plain, earlier_exports, warn, record)
     rendered = _Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
     write(project_path, final(rendered, exported.entries))
     if voices.people or voices.decisions:

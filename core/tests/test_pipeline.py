@@ -1141,12 +1141,12 @@ def sha256(text: str) -> str:
 
 
 def exported(folder: Path, earlier: dict, named: bool = True) -> tuple[dict, list[str], list[dict], tuple]:
-    """protected_exports._exports of the subtitles "subtitles" and the text "text" in `folder`: (the exports, the
+    """protected_exports.write_exports of the subtitles "subtitles" and the text "text" in `folder`: (the exports, the
     warnings, the entries recorded before each file was replaced, the names of the files that hold the subtitles and
     the text, None for none)."""
     warnings, recorded = [], []
-    done = protected_exports._exports(folder / "talk.srt", folder / "talk.speakers.srt", folder / "talk.txt",
-                                      "subtitles", named, "text", earlier, warnings.append, recorded.append)
+    done = protected_exports.write_exports(folder / "talk.srt", folder / "talk.speakers.srt", folder / "talk.txt",
+                                           "subtitles", named, "text", earlier, warnings.append, recorded.append)
     return done.entries, warnings, recorded, tuple(p and p.name for p in (done.subtitles, done.text))
 
 
@@ -1222,8 +1222,8 @@ def test_a_removed_copy_is_told_before_the_text_is_exported(tmp_path):
     earlier = {"talk.srt": sha256("old"), "talk.speakers.srt": sha256("aside")}
     warnings = []
     with stopped_at("talk.txt", written=False), pytest.raises(Stopped):
-        protected_exports._exports(tmp_path / "talk.srt", tmp_path / "talk.speakers.srt", tmp_path / "talk.txt",
-                                   "subtitles", False, "text", earlier, warnings.append, lambda known: None)
+        protected_exports.write_exports(tmp_path / "talk.srt", tmp_path / "talk.speakers.srt", tmp_path / "talk.txt",
+                                        "subtitles", False, "text", earlier, warnings.append, lambda known: None)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.srt"]
     assert warnings == ["talk.srt was edited since it was written: kept as it is, without this run's changes; to have "
                         "it written again, delete it and run again; talk.speakers.srt, an earlier run's subtitles "

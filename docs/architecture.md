@@ -47,7 +47,7 @@ What the commands share:
 - **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,
   and `_render`, which writes a project's transcript, subtitles, text and project.json; with the edits carried to a
   new diarization (`_carried`).
-- **protected_exports.py**: `_exports` and `_export`: the subtitles and the text written without overwriting a hand's
+- **protected_exports.py**: `write_exports` and `_export`: the subtitles and the text written without overwriting a hand's
   edits.
 - **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, and how a recorded source
   path and the names taken from it are read.
