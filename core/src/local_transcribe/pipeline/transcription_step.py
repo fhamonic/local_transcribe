@@ -200,7 +200,7 @@ def _stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | N
     return result, record
 
 
-def _listed_once(lister):
+def listed_once(lister):
     """`lister(binary, env)` asking the engine once per driver environment: `--device gpu:N` needs whisper-server's
     GPUs again to find the same GPU for nemo-speech, after its ladder has listed them."""
     listings = {}

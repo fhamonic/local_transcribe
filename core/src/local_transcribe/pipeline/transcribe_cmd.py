@@ -55,7 +55,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         raise ValueError(f"{folder / edits.FILE} holds decisions on the speakers of {other}, whose project the folder "
                          f"holds: to replace that project with {source.name}'s, delete {edits.FILE}; or choose "
                          "another output folder")
-    whisper_lister = transcription_step._listed_once(vulkan.list_devices)
+    whisper_lister = transcription_step.listed_once(vulkan.list_devices)
     attempts = supervisor.ladder(server_bin, device, report, lister=whisper_lister)
 
     folder.mkdir(parents=True, exist_ok=True)
