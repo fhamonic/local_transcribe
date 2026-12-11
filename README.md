@@ -23,7 +23,8 @@ python3 -m venv .venv
 ```
 
 On Windows the same lines run with `py -3.12 -m venv .venv` and `.venv\Scripts\python.exe`. Without the voices extra
-a run still ends normally, with one warning: it makes no voiceprints.
+a run still ends normally, but makes no voiceprint: no speaker is named by voice, and once the voice library holds
+someone to compare with, the run says why in one warning.
 
 The engines are not installed by the core yet:
 
