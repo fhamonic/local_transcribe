@@ -68,14 +68,14 @@ def _another_video(project: dict, source: Path, info: media.MediaInfo) -> str | 
     return None
 
 
-_ID = re.compile(r"[0-9a-f]{16,64}")
+ID = re.compile(r"[0-9a-f]{16,64}")
 
 
 def _project_id(project: dict) -> str:
     """The id `project` has, or a new one. Random: two folders of the same video are two projects."""
     kept = project.get("id")
     # Only hex is kept: the id is meant to name a folder of the data folder
-    return kept if isinstance(kept, str) and _ID.fullmatch(kept) else secrets.token_hex(16)
+    return kept if isinstance(kept, str) and ID.fullmatch(kept) else secrets.token_hex(16)
 
 
 def _writable(folder: Path) -> bool:

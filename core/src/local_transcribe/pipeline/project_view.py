@@ -80,7 +80,7 @@ def _opened(folder: Path) -> _Project:
     if "id" not in p and "app" in p:  # Milestone 1's projects have no id
         raise ValueError(f"{folder / 'project.json'} was made by an earlier version of local-transcribe: {again}")
     try:
-        whole = (layout._ID.fullmatch(p["id"]) and isinstance(p["source"]["path"], str)
+        whole = (layout.ID.fullmatch(p["id"]) and isinstance(p["source"]["path"], str)
                  and p["language"] in whisper.LANGUAGES and isinstance(p["steps"]["audio"]["output"]["pcm_sha256"], str)
                  and steps.stored(p, "transcribe"))
     except (KeyError, TypeError):
