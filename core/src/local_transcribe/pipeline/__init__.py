@@ -15,8 +15,9 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import requests
 
-from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, naming, nemo, paths, proc,
+from local_transcribe import (__version__, diarize, edits, fileio, library, media, models, naming, paths, proc,
                               settings, speakers, srt, steps, supervisor, text, transcript, voiceprint, vulkan, whisper)
+from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
 GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE with Vulkan (PLAN.md 3.6)
@@ -135,43 +136,6 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     raise ValueError(f"{folder} holds the project of {owner}: pass -o to replace it, or choose another folder")
 
 
-# What an attempt folder can hold: whisper-server's log, or nemo-speech's log, settings file and output, the .tmp a
-# run that ended early leaves, and on Windows the model's link that a killed core could not remove
-_ATTEMPT_FILES = ("whisper-server.log", nemo.LOG, nemo.CONFIG, nemo.OUTPUT, nemo.OUTPUT + ".tmp")
-
-
-def _remove_log(folder: Path) -> None:
-    # A log a viewer holds open on Windows cannot be removed: it stays, and attempt folders are numbered around it
-    for path in [*(folder / name for name in _ATTEMPT_FILES), *folder.glob("nemotron.*.gguf")]:
-        with contextlib.suppress(OSError):
-            path.unlink(missing_ok=True)
-    with contextlib.suppress(OSError):
-        folder.rmdir()
-
-
-def _clear_logs(logs: Path, keep: list[Path]) -> None:
-    # The supervisor numbers attempt folders after those present: without this, logs of earlier runs pile up. `keep`,
-    # the logs the step's output file and project.json name, stays until project.json names a new result. `logs` is
-    # one step's: whisper's logs/attempt*, or the speakers' logs/diarize/attempt*
-    for folder in logs.glob("attempt*"):
-        if folder not in keep:
-            _remove_log(folder)
-
-
-_ITS_LOG = supervisor.ITS_LOG  # ends a failure that has a log, before the log's path
-
-
-def _result_logs(device, logs: Path, folder: Path) -> list[Path]:
-    """The attempt folders of `logs` that hold the logs a device record names, and are there: a result's own, and
-    those of the attempts that failed with a log before it. Paths in a record are relative to the project `folder`."""
-    if not isinstance(device, dict):
-        return []
-    failures = device.get("failures") if isinstance(device.get("failures"), list) else []
-    named = [device.get("log"), *(f.rpartition(_ITS_LOG)[2] for f in failures if isinstance(f, str) and _ITS_LOG in f)]
-    folders = [(folder / log).parent for log in named if isinstance(log, str)]
-    return [f for f in folders if f.parent == logs and f.name.startswith("attempt") and f.is_dir()]
-
-
 def _unclear(language: str) -> str:
     return (f"no clear French or English speech in the first {whisper.DETECT_S / 60:.0f} min: transcribing in "
             f"{FULL_NAMES[language]}; if that is wrong, run again with --language fr or --language en")
@@ -234,7 +198,7 @@ class Transcription:
             if stored is not None:
                 return (*stored, False)
             if not cleared:
-                _clear_logs(self.logs, self.keep)
+                logfiles._clear_logs(self.logs, self.keep)
                 cleared = True
             vad = self.fetch(VAD_MODEL)
             group = list(itertools.takewhile(lambda a: self.model_for(a) == model, remaining))
@@ -255,7 +219,8 @@ class Transcription:
                 reason = _device_failure(e, server)
                 if reason is None:
                     raise
-                failure = f"{server.attempt.description} failed during {step}: {reason}{_ITS_LOG}{server.log_path}"
+                failure = (f"{server.attempt.description} failed during {step}: {reason}{logfiles._ITS_LOG}"
+                           f"{server.log_path}")
                 self.failures.append(failure)
                 remaining = group[[a is server.attempt for a in group].index(True) + 1:] + remaining
                 if not remaining:
@@ -379,10 +344,10 @@ def _speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: str, r
     path, logs = folder / "diarization.json", folder / "logs/diarize"
     earlier = fileio._read_json(path)
     # diarization.json's and project.json's, as for the transcription; a failure block names the logs of its attempts
-    keep = (_result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
-            + _result_logs(earlier_block, logs, folder))
+    keep = (logfiles._result_logs((steps.stored(earlier, "diarize") or {}).get("device"), logs, folder)
+            + logfiles._result_logs(earlier_block, logs, folder))
     step = diarize.Diarization(binary, folder, pcm_sha256, device, None if redo else earlier, fetch, report, warn,
-                               clear_logs=lambda: _clear_logs(logs, keep), whisper_gpus=whisper_gpus)
+                               clear_logs=lambda: logfiles._clear_logs(logs, keep), whisper_gpus=whisper_gpus)
     try:
         data, record, made = step.run()
     except EngineError as e:
@@ -1007,8 +972,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         stored=lambda expected: None if redo else _stored_transcription(earlier_result, expected),
         # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
         # without a record (Milestone 1, or whisper.json deleted), only project.json names one
-        keep=(_result_logs(earlier_record.get("device"), logs, folder)
-              + _result_logs(earlier.get("engine"), logs, folder)),
+        keep=(logfiles._result_logs(earlier_record.get("device"), logs, folder)
+              + logfiles._result_logs(earlier.get("engine"), logs, folder)),
         progress=progress)
     result, record, made = engine.run(wav, language, warn)
     if made:
@@ -1099,7 +1064,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             always=True, took=took)
     # Only now: until project.json names the new results, it names these logs
     for log in (engine.keep if made else []) + (diarize_keep if diarized else []):
-        _remove_log(log)
+        logfiles._remove_log(log)
     return subtitles
 
 

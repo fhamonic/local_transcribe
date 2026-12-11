@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from local_transcribe import models, pipeline, proc, steps
+from local_transcribe.pipeline import logfiles
 
 # As the whisper.cpp builds ship them: whisper-vulkan-win-x64 and the Linux build
 WINDOWS = ["whisper-server.exe", "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-x64.dll", "ggml-vulkan.dll",
@@ -190,7 +191,7 @@ def test_a_log_that_cannot_be_removed_is_left_in_its_folder(tmp_path, monkeypatc
             raise PermissionError(13, "in use by another program", str(self))
         unlink(self, missing_ok=missing_ok)
     monkeypatch.setattr(Path, "unlink", held_open)
-    pipeline._clear_logs(logs, [])
+    logfiles._clear_logs(logs, [])
     assert held.is_file() and [p.name for p in logs.iterdir()] == ["attempt0"]
 
 
@@ -201,7 +202,7 @@ def test_clearing_a_steps_logs_removes_what_its_attempt_folders_can_hold_and_not
                                     "diarization.nemo.json.tmp", "nemotron.4242.gguf"])
     write_files(logs / "attempt1", ["nemo-speech.log", "notes.txt"])
     write_files(tmp_path / "logs/attempt0", ["whisper-server.log"])
-    pipeline._clear_logs(logs, [])
+    logfiles._clear_logs(logs, [])
     assert [p.name for p in logs.iterdir()] == ["attempt1"] and [p.name for p in (logs / "attempt1").iterdir()] == [
         "notes.txt"]
     # Another step's attempt folders are not this step's to clear
