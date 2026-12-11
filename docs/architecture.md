@@ -41,7 +41,7 @@ What the commands share:
 - **transcription_step.py**: the audio step (`_audio_step`) and the transcription step (`Transcription`, the ladder of
   whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`, and `whisper_models`.
 - **speakers_step.py**: `_speakers`, the speakers step around diarize.py.
-- **voiceprints_step.py**: `_Voiceprints` and `_for_naming`: the voiceprints naming needs, made in memory or taken
+- **voiceprints_step.py**: `Voiceprints` and `_for_naming`: the voiceprints naming needs, made in memory or taken
   from the voice library.
 - **model_fetch.py**: `_fetcher`: the models a command needs, each fetched once.
 - **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,

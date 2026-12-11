@@ -161,8 +161,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
                 report(line)
             decided = carried
         # After both engines have stopped: the voiceprints are made on the CPU
-        prints = voiceprints_step._Voiceprints(folder, content, pcm, values.voices.min_speech_ms, fetch, report,
-                                               checked=True)
+        prints = voiceprints_step.Voiceprints(folder, content, pcm, values.voices.min_speech_ms, fetch, report,
+                                              checked=True)
         vectors, voiceprints = voiceprints_step._for_naming(prints, voices, decided, warn)
         if prints.seconds is not None:
             seconds["voiceprints"] = round(prints.seconds, 1)

@@ -34,10 +34,10 @@ class _Project:
         made_of = (steps.stored(self.project, "diarize") or {}).get("input")
         return made_of.get("pcm_sha256") if isinstance(made_of, dict) else None
 
-    def voiceprints(self, values: settings.Settings, fetch, report) -> voiceprints_step._Voiceprints:
+    def voiceprints(self, values: settings.Settings, fetch, report) -> voiceprints_step.Voiceprints:
         """Its speakers' voiceprints, made from audio.wav once it is known to hold the speakers' audio."""
-        return voiceprints_step._Voiceprints(self.folder, self.content, self.recording, values.voices.min_speech_ms,
-                                             fetch, report, checked=False)
+        return voiceprints_step.Voiceprints(self.folder, self.content, self.recording, values.voices.min_speech_ms,
+                                            fetch, report, checked=False)
 
     def source(self, label: str) -> dict:
         """Where a sample of `label`'s voice comes from, as the voice library records it."""
@@ -50,7 +50,7 @@ class _Project:
         return library.holder(voices, {"recording": self.recording, "source": self.source(label)})
 
     def sample(self, label: str, made: dict) -> dict:
-        """The library sample of `label`'s voiceprint `made` (_Voiceprints.of())."""
+        """The library sample of `label`'s voiceprint `made` (voiceprints_step.Voiceprints.of())."""
         return library.sample(made["vector"], made["seconds"], made["pieces"], self.recording, self.source(label))
 
 

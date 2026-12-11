@@ -1,6 +1,6 @@
 """Voiceprints: the pieces of speech each label's voiceprint is made from, the WAV reader, the vector of the
 embeddings, and with the voices extra the features and the Embedder's failures; then the voiceprints naming needs, made
-in memory (voiceprints_step._Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in
+in memory (voiceprints_step.Voiceprints, _for_naming) on a synthetic audio.wav with test_pipeline.py's stand-in
 Embedder, or taken from the voice library, and their failures; and in whole runs, their place among the steps, a run
 without the voices extra, and that no file holds them."""
 import io
@@ -355,7 +355,7 @@ def test_a_model_file_onnxruntime_cannot_read_is_said(tmp_path):
         voiceprint.Embedder(tmp_path / "gone.onnx")
 
 
-# Made when naming needs them: voiceprints_step._Voiceprints and _for_naming
+# Made when naming needs them: voiceprints_step.Voiceprints and _for_naming
 
 SEGMENTS = [[0.0, 4.0, 1], [3.5, 8.0, 2], [8.0, 9.5, 3], [9.5, 12.0, 1]]  # speaker_3: 1.5 s alone
 LABELS = ["speaker_1", "speaker_2", "speaker_3"]
@@ -377,7 +377,7 @@ ELSEWHERE = people(("Zorblat", [library.sample(unit(200), 30.0, 3, "elsewhere", 
 
 class Step:
     """A project folder holding 12 s of noise as audio.wav and the diarization of SEGMENTS, whose voiceprints
-    voiceprints_step._Voiceprints makes with the stand-in Embedder; LT_DATA_DIR in tmp_path."""
+    voiceprints_step.Voiceprints makes with the stand-in Embedder; LT_DATA_DIR in tmp_path."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
@@ -400,9 +400,9 @@ class Step:
         path.touch()
         return path
 
-    def prints(self, min_speech_ms: int = 2000, fetch=None, checked: bool = True) -> voiceprints_step._Voiceprints:
-        return voiceprints_step._Voiceprints(self.folder, self.content, self.pcm, min_speech_ms, fetch or self.fetch,
-                                             self.messages.append, checked)
+    def prints(self, min_speech_ms: int = 2000, fetch=None, checked: bool = True) -> voiceprints_step.Voiceprints:
+        return voiceprints_step.Voiceprints(self.folder, self.content, self.pcm, min_speech_ms, fetch or self.fetch,
+                                            self.messages.append, checked)
 
     def naming(self, voices: library.Library, decided: dict | None = None, **options) -> tuple:
         """_for_naming()'s (voiceprints, block); `warnings` holds this call's."""
@@ -421,7 +421,7 @@ def step(tmp_path, monkeypatch):
 
 
 def rounded(v: voiceprint.Voiceprint) -> dict:
-    """label_vectors()'s voiceprint as _Voiceprints gives it."""
+    """label_vectors()'s voiceprint as voiceprints_step.Voiceprints gives it."""
     return {"vector": None if v.vector is None else [round(x, 7) for x in v.vector], "seconds": v.seconds,
             "pieces": len(v.pieces_ms), "status": voiceprints_step.MADE if v.vector is not None else LITTLE_SPEECH}
 

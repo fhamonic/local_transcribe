@@ -101,7 +101,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
 
 
 def _changed(opened: project_view._Project, decided: dict | None, change: Change, voices: library.Library,
-             prints: voiceprints_step._Voiceprints, values: settings.Settings, report) -> dict:
+             prints: voiceprints_step.Voiceprints, values: settings.Settings, report) -> dict:
     """edits.json's content with `change` made; with `register`, the sample added to the library first, once the
     project folder is known to be writable. A name that is no person's, while the library leaves out a file that may
     be theirs (Library.may_hold()), is warned of."""
@@ -139,7 +139,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     return edits.decided(decided, sha, label, turns, name=name)
 
 
-def _to_add(opened: project_view._Project, label: str, voices: library.Library, prints: voiceprints_step._Voiceprints,
+def _to_add(opened: project_view._Project, label: str, voices: library.Library, prints: voiceprints_step.Voiceprints,
             verb: str) -> dict:
     """`label`'s voiceprint, made to be added to the voice library. Refused (`verb`, "register" or "add", says what
     for) when it is a sample already, before anything is made; when it cannot be made; and when its label has too
@@ -158,7 +158,7 @@ def _to_add(opened: project_view._Project, label: str, voices: library.Library, 
 
 
 def _register_all(opened: project_view._Project, decided: dict | None, voices: library.Library,
-                  prints: voiceprints_step._Voiceprints, values: settings.Settings, same_person: bool, report,
+                  prints: voiceprints_step.Voiceprints, values: settings.Settings, same_person: bool, report,
                   warn) -> dict | None:
     """`name PROJECT --register`: the voiceprint of every speaker named, by the user (a person of the voice library,
     or a free name, who becomes one) or by voice, added as a sample of that person, then the user's decision. A

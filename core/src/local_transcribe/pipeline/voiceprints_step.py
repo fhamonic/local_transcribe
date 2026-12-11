@@ -61,7 +61,7 @@ def _made(wav: Path, turns: dict, labels, embedder, min_speech_ms: int) -> dict[
     return out
 
 
-class _Voiceprints:
+class Voiceprints:
     """The voiceprints of a project's speakers for one command: made from its audio.wav when first asked for, on the
     CPU, and kept in memory only. Voiceprints are biometric: only those the user registers are kept, in the voice
     library (PLAN.md 5.5)."""
@@ -112,7 +112,7 @@ class _Voiceprints:
         return {label: self.made[label] for label in labels}
 
 
-def _for_naming(prints: _Voiceprints, voices: library.Library, decided: dict | None,
+def _for_naming(prints: Voiceprints, voices: library.Library, decided: dict | None,
                 warn) -> tuple[dict[str, dict] | None, dict | None]:
     """The voiceprints naming compares with the voice library, by label, and project.json's `voiceprints` block, None
     when none was made. Naming needs none, and none is made or read, when the library has no one to compare with (no
