@@ -1025,7 +1025,7 @@ def test_an_export_is_a_file_of_the_project_folder_only_when_the_system_joins_it
     # A Linux file name may hold a backslash, a colon or a question mark
     posix, windows = PurePosixPath, PureWindowsPath
     assert all(layout._plain_name(n, posix) for n in ("talk.srt", "a\\b.srt", "..\\notes.txt", "Q: part 1.srt",
-                                                         "what?.srt"))
+                                                      "what?.srt"))
     # Windows reads them as a folder, a drive or a share, or refuses them in a name
     assert not any(layout._plain_name(n, windows) for n in (
         "a\\b.srt", "..\\notes.txt", "Q: part 1.srt", "C:\\films\\x.srt", "\\\\nas\\s\\x.srt", "ab:c.srt", "what?.srt",
