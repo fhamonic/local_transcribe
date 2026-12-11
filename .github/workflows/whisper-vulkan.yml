@@ -3,7 +3,7 @@
 #
 # To use: copy this file to .github/workflows/ of a PRIVATE repository, then Actions > whisper-vulkan > Run workflow.
 # The workflow checks out ggml-org/whisper.cpp itself; the repository holding it needs no other file.
-# How to test the Windows zip: spikes/2026-12-08_m0_whisper/WINDOWS_TEST.md.
+# How to test the Windows zip: tests/windows/WINDOWS_TEST.md.
 #
 # Upstream files the steps copy. The line numbers refer to these commits:
 #   [L-REL]  llama.cpp .github/workflows/release.yml at aa16847d7c49c1094d076dc8e1cdd2413b485a98

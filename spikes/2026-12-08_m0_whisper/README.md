@@ -21,7 +21,7 @@ What the binaries need from the system:
   host's loader 1.3.204 works.
 
 [`.github/workflows/whisper-vulkan.yml`](../../.github/workflows/whisper-vulkan.yml) is a GitHub Actions recipe for the same build on Windows (MSVC) and Linux, at whisper.cpp master
-140136e (it carries the fix for older AMD GPUs on Windows); `WINDOWS_TEST.md` is the test guide for a Windows
+140136e (it carries the fix for older AMD GPUs on Windows); [`WINDOWS_TEST.md`](../../tests/windows/WINDOWS_TEST.md) is the test guide for a Windows
 machine. Neither has run yet.
 
 ## What the device setup showed
@@ -58,4 +58,4 @@ the first includes compiling the GPU pipelines. Results: PLAN.md section 3.6.
 - `build_linux.sh`: the portable build
 - `bench_whisper.sh`: times one configuration (binary, or the ROCm image with `HIP_IMAGE`), records the device, VRAM
   and GTT, and the words with a DTW time
-- `WINDOWS_TEST.md`: the Windows test guide; the build recipe is `../../.github/workflows/whisper-vulkan.yml`
+- `WINDOWS_TEST.md`, now `../../tests/windows/WINDOWS_TEST.md`: the Windows test guide; the build recipe is `../../.github/workflows/whisper-vulkan.yml`
