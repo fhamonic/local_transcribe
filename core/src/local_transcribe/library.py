@@ -403,7 +403,7 @@ def remove(name: str, folder: Path | None = None, on_wait=None) -> Person:
     return person
 
 
-def _clock(ms: int) -> str:
+def clock(ms: int) -> str:
     s = ms // 1000
     return (f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}") + (
         f".{ms % 1000:03d}" if ms % 1000 else "")
@@ -416,7 +416,7 @@ def described(source) -> str:
     if source.get("kind") == PROJECT_SPEAKER:
         return f"{source.get('label')} of {source.get('folder')}"
     ranges = source.get("ranges_ms") if isinstance(source.get("ranges_ms"), list) else []
-    return f"{source.get('file')} {', '.join(f'{_clock(a)}-{_clock(b)}' for a, b in ranges)}"
+    return f"{source.get('file')} {', '.join(f'{clock(a)}-{clock(b)}' for a, b in ranges)}"
 
 
 def _under(score: float, limit: float) -> str:

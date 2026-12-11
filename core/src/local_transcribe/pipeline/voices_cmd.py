@@ -73,12 +73,12 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
     ranges = sorted((int(a), int(b)) for a, b in ranges_ms)
     for (a, b), after in zip(ranges, ranges[1:] + [None]):
         if b - a < MIN_RANGE_MS:
-            raise ValueError(f"{library._clock(a)}-{library._clock(b)} lasts under 1 s: a range lasts 1 s or more")
+            raise ValueError(f"{library.clock(a)}-{library.clock(b)} lasts under 1 s: a range lasts 1 s or more")
         if after is not None and after[0] < b:
-            raise ValueError(f"{library._clock(a)}-{library._clock(b)} and {library._clock(after[0])}-"
-                             f"{library._clock(after[1])} overlap")
+            raise ValueError(f"{library.clock(a)}-{library.clock(b)} and {library.clock(after[0])}-"
+                             f"{library.clock(after[1])} overlap")
         if b - a < SHORT_RANGE_MS:
-            report(f"warning: {library._clock(a)}-{library._clock(b)} lasts under 3 s: a voiceprint of short "
+            report(f"warning: {library.clock(a)}-{library.clock(b)} lasts under 3 s: a voiceprint of short "
                    "stretches is less reliable")
     picked = voiceprint.pieces([(a * voiceprint.FPS // 1000, b * voiceprint.FPS // 1000) for a, b in ranges])
     speech_ms = sum(b - a for a, b in picked) * 1000 // voiceprint.FPS
@@ -94,8 +94,8 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
         with voiceprint.open_wav(wav) as w:
             end_ms = w.getnframes() * 1000 // voiceprint.SR
             if ranges[-1][1] > end_ms:
-                raise ValueError(f"{library._clock(ranges[-1][0])}-{library._clock(ranges[-1][1])} ends after the "
-                                 f"audio, which lasts {library._clock(end_ms)}")
+                raise ValueError(f"{library.clock(ranges[-1][0])}-{library.clock(ranges[-1][1])} ends after the "
+                                 f"audio, which lasts {library.clock(end_ms)}")
             pcm = [voiceprint.read_pcm(w, a * voiceprint.HOP, b * voiceprint.HOP) for a, b in picked]
         embedder = voiceprint.Embedder(models.ensure(voiceprint.MODEL, models_dir, on_wait=lambda: report(
             f"waiting for another copy of local-transcribe to finish fetching {voiceprint.MODEL}")))
@@ -107,7 +107,7 @@ def add_from_file(name: str, video: Path, ranges_ms: list[tuple[int, int]], same
     added = library.add(name, library.sample(vector, speech_ms / 1000, len(picked), recording, source), same_person,
                         values.voices.same_person_min_score)
     name_cmd._added([(added, f"the voiceprint of {video.name} at "
-                             f"{', '.join(f'{library._clock(a)}-{library._clock(b)}' for a, b in ranges)}")], report)
+                             f"{', '.join(f'{library.clock(a)}-{library.clock(b)}' for a, b in ranges)}")], report)
 
 
 def remove_person(name: str, report=print) -> None:
