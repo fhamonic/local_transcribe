@@ -151,7 +151,7 @@ def _render(source: PurePath, folder: Path, language: str, words: list[transcrip
     files = "; ".join(f"{what}: {held}" if held else f"{what}: none written ({path} kept)"
                       for what, held, path in (("subtitles", exported.subtitles, subtitles),
                                                ("text", exported.text, text_path)))
-    report(f"{wording._how_many(len(words), len(said.sentences))}{took}; {files}")
+    report(f"{wording.how_many(len(words), len(said.sentences))}{took}; {files}")
     return rendered
 
 

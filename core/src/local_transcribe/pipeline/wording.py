@@ -89,7 +89,7 @@ def unlabelled_warning(labels: list[str | None], share: float = UNLABELLED_WARN_
             "speaker: nemo-speech found none at or near them")
 
 
-def _how_many(words: int, sentences: int) -> str:
+def how_many(words: int, sentences: int) -> str:
     """"1 word, 1 sentence", "14 words, 6 sentences"."""
     return ", ".join(f"{n} {what}" if n == 1 else f"{n} {what}s" for n, what in ((words, "word"),
                                                                                 (sentences, "sentence")))

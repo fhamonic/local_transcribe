@@ -1314,8 +1314,8 @@ def test_words_without_a_speaker_are_warned_from_2_percent_of_the_words_and_20_w
 
 
 def test_one_word_and_one_sentence_are_said_in_the_singular():
-    assert wording._how_many(1, 1) == "1 word, 1 sentence"
-    assert wording._how_many(14, 6) == "14 words, 6 sentences" and wording._how_many(0, 0) == "0 words, 0 sentences"
+    assert wording.how_many(1, 1) == "1 word, 1 sentence"
+    assert wording.how_many(14, 6) == "14 words, 6 sentences" and wording.how_many(0, 0) == "0 words, 0 sentences"
 
 
 def test_a_changed_engine_library_transcribes_again(run):
