@@ -74,9 +74,9 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     seconds, reused = {}, []
 
     t = time.monotonic()
-    audio, kept = transcription_step._audio_step(source, project["source"], wav,
-                                                 None if redo else steps.stored(before, "audio"), info.duration_s,
-                                                 report)
+    audio, kept = transcription_step.audio_step(source, project["source"], wav,
+                                                None if redo else steps.stored(before, "audio"), info.duration_s,
+                                                report)
     interim = {**project, **earlier, "steps": {**earlier_steps, "audio": audio}}
     if kept:
         reused.append("audio")

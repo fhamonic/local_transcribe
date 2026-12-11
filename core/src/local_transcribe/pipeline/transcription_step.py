@@ -172,8 +172,8 @@ class Transcription:
         return language
 
 
-def _audio_step(source: Path, recorded_source: dict, wav: Path, stored: dict | None, duration_s: float,
-                report) -> tuple[dict, bool]:
+def audio_step(source: Path, recorded_source: dict, wav: Path, stored: dict | None, duration_s: float,
+               report) -> tuple[dict, bool]:
     """The audio step's record, and whether the audio.wav already there was kept."""
     expected = steps.audio(recorded_source)
     if steps.same(stored, expected):
