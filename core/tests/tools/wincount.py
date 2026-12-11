@@ -9,6 +9,7 @@ Windows is listed here: a new fixture or test that skips there must be added, an
 count. A skip decided in a test's body is seen only when it is listed below by node id: the others count as passed,
 which holds while WINDOWS_TEST.md installs the voices extra."""
 import collections
+import signal
 
 # Fixtures whose body skips when sys.platform == "win32", by the file that defines them (None: any file)
 SKIP_FIXTURES = {"run": None,  # test_pipeline's, also imported by other files
@@ -30,7 +31,9 @@ def pytest_collection_modifyitems(session, config, items):
         if item.get_closest_marker("engine"):
             out["deselected (engine)"] += 1
             continue
-        if "[Signals.SIGHUP]" in item.nodeid:
+        params = item.callspec.params.values() if hasattr(item, "callspec") else ()
+        # By the parameter, not the node id: from Python 3.11 on, pytest names a signal by its number, [1]
+        if any(isinstance(v, signal.Signals) and v.name == "SIGHUP" for v in params):
             out["not collected on Windows"] += 1
             continue
         path = item.nodeid.split("::")[0]
