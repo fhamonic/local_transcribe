@@ -163,7 +163,7 @@ def _turns_sha256(content: dict) -> str:
     return steps.canonical_sha256(diarize.turns(content["engine_output"])["diarization"])
 
 
-def _carried(decided: dict | None, content: dict, voices: library.Library) -> tuple[dict | None, list[str]]:
+def carried_edits(decided: dict | None, content: dict, voices: library.Library) -> tuple[dict | None, list[str]]:
     """`decided` without the decisions naming a person removed from the voice library (edits.without()), then carried
     to diarization.json's `content` (edits.carry()): (edits.json's new content, or `decided` itself when unchanged; the
     lines that tell each drop and move)."""

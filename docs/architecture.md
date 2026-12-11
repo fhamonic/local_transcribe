@@ -46,7 +46,7 @@ What the commands share:
 - **model_fetch.py**: `_fetcher`: the models a command needs, each fetched once.
 - **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,
   and `_render`, which writes a project's transcript, subtitles, text and project.json; with the edits carried to a
-  new diarization (`_carried`).
+  new diarization (`carried_edits`).
 - **protected_exports.py**: `write_exports` and `_export`: the subtitles and the text written without overwriting a hand's
   edits.
 - **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, and how a recorded source

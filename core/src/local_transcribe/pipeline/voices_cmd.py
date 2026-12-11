@@ -25,7 +25,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     values = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE).settings
     voices = library.read()
     decided = edits.read(folder)
-    decision = edits.decisions(render._carried(decided, opened.content, voices)[0]).get(label)
+    decision = edits.decisions(render.carried_edits(decided, opened.content, voices)[0]).get(label)
     target = voices.find(name)
     if edits.fixed(decision):
         same = (decision.person == target.id if decision.person is not None and target is not None

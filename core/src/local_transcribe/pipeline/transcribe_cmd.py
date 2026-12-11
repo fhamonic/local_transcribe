@@ -154,7 +154,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     if content is not None:
         for line in render._left_out(voices):
             warn(line)
-        carried, told = render._carried(decided, content, voices)
+        carried, told = render.carried_edits(decided, content, voices)
         if carried is not decided:
             fileio.write_json(folder / edits.FILE, carried)
             for line in told:

@@ -76,7 +76,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     if content is not None:
         for line in render._left_out(voices):
             warn(line)
-        new, told = render._carried(decided, content, voices)
+        new, told = render.carried_edits(decided, content, voices)
         prints = opened.voiceprints(values, model_fetch._fetcher(models_dir or paths.models_dir(), report, progress),
                                     report)
     if change is not None and change.speaker is None:
