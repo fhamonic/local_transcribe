@@ -156,7 +156,7 @@ def render(source: PurePath, folder: Path, language: str, words: list[transcript
     return rendered
 
 
-def _turns_sha256(content: dict) -> str:
+def turns_sha256(content: dict) -> str:
     """The diarization edits.json's decisions, and the samples the voice library takes from a project's speakers, are
     about: the canonical sha256 of the overlapping turns diarize.turns() rebuilds from nemo-speech's output. Not the
     diarize step's key, which a redo on another device path keeps while the labels change."""
@@ -168,7 +168,7 @@ def carried_edits(decided: dict | None, content: dict, voices: library.Library) 
     to diarization.json's `content` (edits.carry()): (edits.json's new content, or `decided` itself when unchanged; the
     lines that tell each drop and move)."""
     exclusive = content["exclusive_diarization"]
-    sha, letters = _turns_sha256(content), speakers.letters(exclusive)
+    sha, letters = turns_sha256(content), speakers.letters(exclusive)
     kept, dropped = edits.without(decided, voices.removed, sha, letters)
     carried, moved = edits.carry(kept, sha, {label: in_ms(t) for label, t in exclusive.items()}, letters,
                                  lambda i: (p := voices.get(i)) and p.name)

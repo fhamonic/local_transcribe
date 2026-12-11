@@ -107,7 +107,7 @@ def _changed(opened: project_view._Project, decided: dict | None, change: Change
     be theirs (Library.may_hold()), is warned of."""
     label = opened.label(change.speaker)
     letter, turns = opened.letters[label], render.in_ms(opened.content["exclusive_diarization"][label])
-    sha = render._turns_sha256(opened.content)
+    sha = render.turns_sha256(opened.content)
     if change.refuse is not None:
         person = voices.find(change.refuse)
         if person is None:
@@ -165,7 +165,7 @@ def _register_all(opened: project_view._Project, decided: dict | None, voices: l
     speaker not named, whose voice is a sample already, or with too little speech of its own is left out, a line
     telling each. All or nothing: every voiceprint is made and every sample checked (library.add_all()) before anything
     is written, and one refused refuses all, giving every reason. Returns edits.json's new content."""
-    letters, sha = opened.letters, render._turns_sha256(opened.content)
+    letters, sha = opened.letters, render.turns_sha256(opened.content)
     vectors, _ = voiceprints_step._for_naming(prints, voices, decided, warn)
     outcomes = render.outcomes_of(opened.content, values, render._voices(voices, decided, vectors))
     decisions = edits.decisions(decided)

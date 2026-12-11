@@ -85,7 +85,7 @@ def voiceprints(folder: Path) -> dict:
 
 
 def turns_sha256(folder: Path) -> str:
-    return render._turns_sha256(json.loads(read(folder / "diarization.json")))
+    return render.turns_sha256(json.loads(read(folder / "diarization.json")))
 
 
 ONE, TWO = "voiceprints of 1 speaker in T s", "voiceprints of 2 speakers in T s"

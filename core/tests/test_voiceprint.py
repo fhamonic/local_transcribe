@@ -472,7 +472,7 @@ def test_the_turns_are_those_nemo_speechs_output_gives_not_the_stored_ones(step)
     made = step.prints().of(LABELS)
     step.content["diarization"]["speaker_3"] = [[0.0, 12.0]]  # edited by hand: everyone would be overlapped
     prints = step.prints()
-    assert prints.of(LABELS) == made and prints.turns_sha256 == step.sha == render._turns_sha256(step.content)
+    assert prints.of(LABELS) == made and prints.turns_sha256 == step.sha == render.turns_sha256(step.content)
 
 
 @pytest.mark.parametrize("audio", ["other samples", "gone", "not a WAV"])

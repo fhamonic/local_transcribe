@@ -71,7 +71,8 @@ class _Voiceprints:
         """`content`: diarization.json's; `recording`: the PCM sha256 of the audio its speakers were found in, which
         audio.wav must hold. With `checked`, it is known to (this run's audio step); else it is checked before the
         first voiceprint is made."""
-        # Not the stored turns, which a hand may change: those nemo-speech's output gives, as _turns_sha256() hashes
+        # Not the stored turns, which a hand may change: those nemo-speech's output gives, as
+        # render.turns_sha256() hashes
         self.wav, self.turns = folder / diarize.WAV, diarize.turns(content["engine_output"])["diarization"]
         self.turns_sha256 = steps.canonical_sha256(self.turns)
         self.recording, self.min_speech_ms, self.report = recording, min_speech_ms, report

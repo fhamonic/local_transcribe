@@ -43,7 +43,7 @@ class _Project:
         """Where a sample of `label`'s voice comes from, as the voice library records it."""
         return {"kind": library.PROJECT_SPEAKER, "project_id": self.project["id"], "folder": str(self.folder),
                 "file": self.project["source"]["path"], "label": label,
-                "turns_sha256": render._turns_sha256(self.content)}
+                "turns_sha256": render.turns_sha256(self.content)}
 
     def holder(self, voices: library.Library, label: str) -> library.Person | None:
         """The person whose sample `label`'s voice is already, whatever made it."""
