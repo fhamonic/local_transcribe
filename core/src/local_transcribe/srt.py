@@ -2,16 +2,12 @@
 import bisect
 from dataclasses import dataclass
 
-from local_transcribe import settings
-from local_transcribe.transcript import Sentence, Word, join, split_on_punctuation
+from local_transcribe import cue_units, settings
+from local_transcribe.transcript import Sentence, Word, split_on_punctuation
 
 # The line width of the default layout that cues() takes, explained in settings.toml
 MAX_LINE = settings.DEFAULTS.subtitles.max_line  # characters per line
 MAX_LINES = 2
-
-# Punctuation that closes what is before it. French writes most of it after a space, so Whisper gives it as a word
-# of its own (" ?", " :", " »"); a line or a cue must not start with it
-_CLOSING = set(".,;:!?…»›”’)]}")
 
 
 @dataclass(frozen=True)
@@ -28,33 +24,6 @@ def timestamp(ms: int) -> str:
     minutes, rest = divmod(rest, 60_000)
     seconds, millis = divmod(rest, 1000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
-
-
-def _units(texts: list[str], width: int = MAX_LINE, quotes: int = 0, lead: int = 0) -> list[slice]:
-    """The texts in runs that no line or cue break may split. A text joins the run before it when no space comes
-    before it (Whisper's "," or "."), when it is closing punctuation (" ?", " »", a straight quote that closes an open
-    one), or when the run has no letter or digit yet (an opening " «" stays with the word after it). `quotes` counts
-    the straight quotes before the texts in their sentence; `lead` the characters before the first run on its line (a
-    speaker's name)."""
-    starts, alnum = [], False
-    for i, text in enumerate(texts):
-        t = text.strip()
-        closing = t != "" and set(t) <= _CLOSING | {'"'} and ('"' not in t or quotes % 2 == 1)
-        joins = starts and (not alnum or closing or not text[:1].isspace())
-        # A run of several texts (" ... ... ...", " ♪ ♪ ♪") stops where it would no longer fit on one line. The
-        # first leaves room for `lead` only while it has no letter: after one, what it holds is punctuation that
-        # closes it, which must not start a line
-        room = width - lead if len(starts) == 1 and not alnum else width
-        if not joins or (i - starts[-1] > 1 and len(_text(texts[starts[-1]:i + 1])) > room):
-            starts.append(i)
-            alnum = False
-        alnum = alnum or any(ch.isalnum() for ch in t)
-        quotes += t.count('"')
-    return [slice(a, b) for a, b in zip(starts, starts[1:] + [len(texts)])]
-
-
-def _text(texts) -> str:
-    return " ".join(join(texts).split())
 
 
 def _lines(units: list[str], width: int) -> list[str] | None:
@@ -74,7 +43,7 @@ def _lines(units: list[str], width: int) -> list[str] | None:
 def _texts(units: list[list[Word]], prefix: str = "") -> list[str]:
     """The units' texts, the prefix glued to the first: a line break falls only between units, so the prefix stays
     with the first word."""
-    texts = [_text(w.text for w in u) for u in units]
+    texts = [cue_units.line_text(w.text for w in u) for u in units]
     texts[0] = prefix + texts[0]
     return texts
 
@@ -87,10 +56,11 @@ def _fits(units: list[list[Word]], prefix: str, layout: settings.Subtitles) -> b
 
 def _chunks(words: list[Word], prefix: str, quotes: int, layout: settings.Subtitles) -> list[list[list[Word]]]:
     """A sentence's words in chunks that each fit one cue (MAX_LINES lines of the layout's width, its longest cue),
-    each chunk a list of the sentence's _units(); the first chunk's first line starts with `prefix`. A full chunk is cut
-    after its last comma, semicolon or colon when that leaves at least 30% of it, else after its last unit."""
+    each chunk a list of the sentence's runs of cue_units.split(); the first chunk's first line starts with `prefix`.
+    A full chunk is cut after its last comma, semicolon or colon when that leaves at least 30% of it, else after its
+    last unit."""
     chunks, current = [], []
-    for unit in (words[u] for u in _units([w.text for w in words], layout.max_line, quotes, len(prefix))):
+    for unit in (words[u] for u in cue_units.split([w.text for w in words], layout.max_line, quotes, len(prefix))):
         if current and not _fits(current + [unit], "" if chunks else prefix, layout):
             cut = len(current)
             for j in range(len(current), 0, -1):

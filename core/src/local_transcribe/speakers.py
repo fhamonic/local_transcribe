@@ -5,7 +5,7 @@ import math
 import string
 from dataclasses import dataclass
 
-from local_transcribe import settings, srt
+from local_transcribe import cue_units, settings
 from local_transcribe.transcript import Word, split_on_punctuation
 
 MIN_SPAN_MS = 10  # the span whose middle is a word's anchor, at least, whatever its end and the next word's start
@@ -62,18 +62,18 @@ def _merged(label: str, turns: list) -> _Pieces:
     return _Pieces((a, b, label) for a, b in pieces)
 
 
-def units(words: list[Word], width: int = srt.MAX_LINE) -> list[range]:
+def units(words: list[Word], width: int = cue_units.MAX_LINE) -> list[range]:
     """The words in the groups no subtitle break splits (but for one without a letter, which srt.cues() may cut
     shorter to fit it beside a speaker's name), so that a speaker change at the start of one never starts a cue with
-    punctuation: within each sentence of split_on_punctuation(), srt._units() of its words that are not blank, which
-    srt.cues() groups; a blank word goes with the group before it, or with its sentence's first group. `width` must be
-    the subtitles' line width: a group without a letter stops where it would not fit one line."""
+    punctuation: within each sentence of split_on_punctuation(), cue_units.split() of its words that are not blank,
+    which srt.cues() groups; a blank word goes with the group before it, or with its sentence's first group. `width`
+    must be the subtitles' line width: a group without a letter stops where it would not fit one line."""
     texts = [w.text for w in words]
     starts = split_on_punctuation(texts)
     cuts = []
     for first, end in zip(starts, starts[1:] + [len(texts)]):
         spoken = [i for i in range(first, end) if texts[i].strip()]
-        cuts += [first] + [spoken[u.start] for u in srt._units([texts[i] for i in spoken], width)[1:]]
+        cuts += [first] + [spoken[u.start] for u in cue_units.split([texts[i] for i in spoken], width)[1:]]
     return [range(a, b) for a, b in zip(cuts, cuts[1:] + [len(texts)])]
 
 
@@ -86,7 +86,7 @@ def anchor(words: list[Word], i: int) -> float:
 
 
 def attach(words: list[Word], exclusive: dict, overlapping: dict, nearest_ms: int | None = None,
-           join_gap_ms: int | None = None, width: int = srt.MAX_LINE) -> Attachment:
+           join_gap_ms: int | None = None, width: int = cue_units.MAX_LINE) -> Attachment:
     """Each word's speaker, from diarization.json's `exclusive_diarization` and `diarization` ({label: [[start s,
     end s], ...]}). The words of a group of units() at the subtitles' `width` share the speaker of its host, its first
     word with a letter or digit (else its first word). A host takes the exclusive label at its anchor (in_turn); else

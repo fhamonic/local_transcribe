@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from local_transcribe import diarize, settings, speakers, srt
+from local_transcribe import cue_units, diarize, settings, speakers, srt
 from local_transcribe.transcript import Word, sentence_labels, sentences, speaker_starts, split_on_punctuation
 
 S1, S2, S3 = "speaker_1", "speaker_2", "speaker_3"
@@ -454,7 +454,7 @@ def test_a_speaker_change_never_splits_what_srt_keeps_together(seed):
     starts = speaker_starts(texts, att.labels)
     for first, end in zip(punctuation, punctuation[1:] + [len(words)]):
         spoken = [i for i in range(first, end) if texts[i].strip()]
-        allowed = {spoken[u.start] for u in srt._units([texts[i] for i in spoken])}
+        allowed = {spoken[u.start] for u in cue_units.split([texts[i] for i in spoken])}
         assert all(c in allowed for c in starts if first < c < end)
     cut = sentences(words, starts)
     if len(set(att.labels) - {None}) >= 2:
@@ -482,7 +482,7 @@ def test_at_every_allowed_width_a_speaker_change_never_splits_what_srt_keeps_tog
     starts = speaker_starts(texts, att.labels)
     for first, end in zip(punctuation, punctuation[1:] + [len(words)]):
         spoken = [i for i in range(first, end) if texts[i].strip()]
-        allowed = {spoken[u.start] for u in srt._units([texts[i] for i in spoken], width)}
+        allowed = {spoken[u.start] for u in cue_units.split([texts[i] for i in spoken], width)}
         assert all(c in allowed for c in starts if first < c < end)
     name = "x" * (width // 2 - 4) + " {letter}"
     cut = sentences(words, starts)

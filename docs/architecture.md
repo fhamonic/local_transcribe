@@ -60,7 +60,8 @@ What the commands share:
 - **The command line:** cli.py, and `__main__.py` for `python -m local_transcribe`.
 - **What a project holds:** transcript.py (words and sentences), speakers.py (words to speakers), naming.py (speakers
   to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files).
-- **The exports:** srt.py (the subtitles) and text.py (the text).
+- **The exports:** srt.py (the subtitles) and text.py (the text); cue_units.py, the runs of words a line or cue
+  break may not split, which speakers.py takes too.
 - **What is stored:** fileio.py (the one route for writing files), library.py (the voice library), models.py (the
   model files), paths.py (where the app keeps its files), steps.py (the step records and their keys).
 - **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs), nemo.py and
