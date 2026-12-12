@@ -27,7 +27,7 @@ def same(record, expected: dict) -> bool:
 def audio(source: dict) -> dict:
     """The audio step's key: the source's file name, bytes and mtime as project.json records them, ffmpeg's version line
     and the extraction options. Not its folder: a project moved with its video, or reached through a link, is the same
-    project (pipeline._is_source)."""
+    project (pipeline.layout._is_source)."""
     return {"input": {"file": Path(source["path"]).name, "bytes": source["bytes"], "mtime": source["mtime"]},
             "engine": media.version(), "parameters": {"input": media.INPUT_OPTIONS, "output": media.WAV_OPTIONS}}
 

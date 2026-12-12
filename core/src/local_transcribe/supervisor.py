@@ -151,8 +151,8 @@ def warm_up(url: str, timeout: float = 600) -> None:
     encoder runs on the silence: the GPU compiles its pipelines and allocates what a real request needs. AMD's packaged
     driver on Linux aborts on this request, and a card short of memory fails here rather than minutes into a video.
     ggml compiles each pipeline when a graph first uses it, so a real request can still compile some this one does not
-    use (the DTW pass over a segment's tokens, say): pipeline.Transcription moves on when a device fails then. Raises
-    if the server does not answer."""
+    use (the DTW pass over a segment's tokens, say): pipeline.transcription_step.Transcription moves on when a device
+    fails then. Raises if the server does not answer."""
     r = http.LOCAL.post(f"{url}/inference", files={"file": ("warmup.wav", silence_wav(), "audio/wav")},
                         data={**whisper.TRANSCRIBE, "language": "en", "vad": "false"}, timeout=timeout)
     r.raise_for_status()
