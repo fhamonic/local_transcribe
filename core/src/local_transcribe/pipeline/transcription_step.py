@@ -107,7 +107,7 @@ class Transcription:
                 reason = _device_failure(e, server)
                 if reason is None:
                     raise
-                failure = (f"{server.attempt.description} failed during {step}: {reason}{logfiles._ITS_LOG}"
+                failure = (f"{server.attempt.description} failed during {step}: {reason}{supervisor.ITS_LOG}"
                            f"{server.log_path}")
                 self.failures.append(failure)
                 remaining = group[[a is server.attempt for a in group].index(True) + 1:] + remaining

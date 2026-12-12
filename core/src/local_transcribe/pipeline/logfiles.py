@@ -29,15 +29,13 @@ def clear_logs(logs: Path, keep: list[Path]) -> None:
             remove_log(folder)
 
 
-_ITS_LOG = supervisor.ITS_LOG  # ends a failure that has a log, before the log's path
-
-
 def result_logs(device, logs: Path, folder: Path) -> list[Path]:
     """The attempt folders of `logs` that hold the logs a device record names, and are there: a result's own, and
     those of the attempts that failed with a log before it. Paths in a record are relative to the project `folder`."""
     if not isinstance(device, dict):
         return []
     failures = device.get("failures") if isinstance(device.get("failures"), list) else []
-    named = [device.get("log"), *(f.rpartition(_ITS_LOG)[2] for f in failures if isinstance(f, str) and _ITS_LOG in f)]
+    named = [device.get("log"),
+             *(f.rpartition(supervisor.ITS_LOG)[2] for f in failures if isinstance(f, str) and supervisor.ITS_LOG in f)]
     folders = [(folder / log).parent for log in named if isinstance(log, str)]
     return [f for f in folders if f.parent == logs and f.name.startswith("attempt") and f.is_dir()]
