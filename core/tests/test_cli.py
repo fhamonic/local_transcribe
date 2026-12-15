@@ -64,7 +64,9 @@ def test_bad_options_are_usage_errors(stub, capsys, option, message):
 def test_a_double_click_shows_what_to_do(stub, capsys):
     assert cli.main([]) == 2
     err = capsys.readouterr().err
-    assert "usage: local-transcribe" in err and "Drop a video on this program" in err and not stub.calls
+    assert "usage: local-transcribe" in err and not stub.calls
+    # No command to type: in a bundle the program is not on the PATH
+    assert err.splitlines()[-1] == "Drop a video on this program, or start it in a terminal with a video's path."
 
 
 def test_version_names_the_core_and_the_python_that_runs_it(monkeypatch, capsys):
