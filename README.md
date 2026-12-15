@@ -102,7 +102,8 @@ Without them they skip, unless `LT_REQUIRE_ENGINE` asks for them. The checks on 
 
 [core/tests/tools/](core/tests/tools/) holds two pytest plugins, loaded with `-p` and never collected: `wincount.py`
 predicts the Windows counts of that sheet from the Linux collection, and `block_extra.py` runs the tests as they run
-without the voices extra. Their docstrings give the commands.
+without the voices extra. It also holds `make_vocabulary.py`, which writes the package's `whisper_vocabulary.txt.gz`
+from a Whisper model's file. Their docstrings give the commands.
 
 ## Layout
 

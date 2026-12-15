@@ -48,7 +48,7 @@ param(
     [string]$Core = 'core.zip',
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
-    [string]$ExpectUnit = '830 passed, 265 skipped, 14 deselected',
+    [string]$ExpectUnit = '836 passed, 265 skipped, 14 deselected',
     [string]$ExpectEngine = '14 passed'
 )
 

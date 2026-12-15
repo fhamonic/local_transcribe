@@ -206,7 +206,7 @@ jobs:
           from pathlib import Path
 
           import local_transcribe
-          from local_transcribe import models, settings
+          from local_transcribe import models, settings, whisper_prompt
 
           where = Path(local_transcribe.__file__).resolve()
           if Path(sys.argv[1]).resolve() not in where.parents:
@@ -214,6 +214,10 @@ jobs:
           print(f"models.json: {len(models.manifest())} entries")
           settings.load(None)
           print(f"settings.toml: {len(resources.files('local_transcribe').joinpath(settings.FILE).read_text(encoding='utf-8'))} characters, the defaults load")
+          count = whisper_prompt.tokens("Zorblat, Quibbix, Trellum")
+          if count != 12:
+              sys.exit(f"::error::a prompt of 12 tokens is counted as {count}")
+          print(f"whisper_vocabulary.txt.gz: a prompt of {count} tokens, counted")
           licences = sorted(p.name for p in resources.files("local_transcribe").joinpath("licences").iterdir())
           if not licences:
               sys.exit("::error::no licence file in the package")

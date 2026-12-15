@@ -21,7 +21,7 @@ local-transcribe = "local_transcribe.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-local_transcribe = ["models.json", "settings.toml", "licences/*.txt"]
+local_transcribe = ["models.json", "settings.toml", "whisper_vocabulary.txt.gz", "licences/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

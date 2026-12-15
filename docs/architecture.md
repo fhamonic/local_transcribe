@@ -69,7 +69,8 @@ What the commands share:
 - **What is stored:** fileio.py (the writes that leave a file whole, of a project's JSON files and exports and of
   the voice library, and the JSON reads), library.py (the voice library), models.py (the model files), paths.py
   (where the app keeps its files), steps.py (the step records and their keys).
-- **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs), nemo.py and
+- **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs),
+  whisper_prompt.py (the prompt given to Whisper: its form, its length in tokens, what is refused), nemo.py and
   diarize.py (nemo-speech and the speakers' turns), voiceprint.py (the voiceprints, with the voices extra), media.py
   (ffmpeg), proc.py (child processes), http.py (requests to the engines on 127.0.0.1).
 
