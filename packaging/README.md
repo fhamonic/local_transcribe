@@ -66,6 +66,30 @@ Some inputs decide whether a user's earlier results are reused. A new whisper-se
 or less beside it, makes every project transcribed or diarized again; a new ffmpeg makes the audio extracted again, and
 the rest too where its samples differ.
 
+### whisper-server's builds
+
+[whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes them, but a run's artifacts expire after 90 days:
+the lock file takes them from a release of this repository. Every copy of whisper-server needs the notices of the code
+it holds, so they go with it. From a folder that holds the two archives, checked against the lock file, and the two
+texts of [licences/whisper.cpp/](licences/whisper.cpp/):
+
+```sh
+gh release create engines-140136e whisper-vulkan-linux-x64-140136e.tar.gz \
+  whisper-vulkan-win-x64-140136e-no-vc-runtime.zip THIRD_PARTY_NOTICES.txt Apache-2.0.txt \
+  --repo OWNER/NAME --target main --prerelease --title "whisper-server 140136e with Vulkan" --notes "Built from \
+whisper.cpp 140136e by run 48129257156 of whisper-vulkan.yml. THIRD_PARTY_NOTICES.txt and Apache-2.0.txt belong to both \
+archives. On Windows it needs Microsoft's Visual C++ Redistributable: https://aka.ms/vc14/vc_redist.x64.exe"
+```
+
+Published, not a draft: build_bundle.py downloads without signing in.
+
+The Windows zip of 140136e is that of run 48129257156 less `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`,
+`vcomp140.dll` and `VC_RUNTIME.txt`, taken out afterwards; its 17 other files kept their bytes. The workflow has left these
+out since, but a new run is no replacement: the .exe and .dll files hold the time they were linked, so every project
+made on Windows would be transcribed again.
+
+### ffmpeg's builds
+
 ffmpeg's builds are kept by their publisher for two years when they are the last of a month, and for two weeks
 otherwise: take one of the first kind.
 

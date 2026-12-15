@@ -3,11 +3,14 @@
 #
 # It runs only by hand, from this repository's Actions: package-cli > Run workflow. It keeps nothing to download: on a
 # public repository anyone signed in to GitHub can download a run's artifacts. The bundles go from job to job through
-# the Actions cache, and the last job deletes them. They are marked as not to be passed on, and need no licence file.
+# the Actions cache, and the last job deletes them; until then, whoever can open a pull request could have a workflow
+# read them there. They are marked as not to be passed on, and need no licence file.
 #
-# With "draft" ticked, they are built to be handed out, which takes a LICENSE file in the repository, and once every
-# check has passed they go into a draft release, which only people who can write to the repository see. Publishing it is
-# done by hand, on the release's page.
+# With "draft" ticked, on main only, they are built to be handed out, which takes a LICENSE file in the repository and
+# no own_tests_only in the lock file, and once every check has passed they go into a draft release, which only people
+# who can write to the repository see. Publishing it is done by hand, on the release's page.
+#
+# After a failure, choose "Re-run all jobs": the failed ones alone would not find the bundles again.
 #
 # Every input is named with its sha256 in packaging/bundle.lock.toml. The two whisper-server archives come from this
 # repository's release engines-140136e.
@@ -39,7 +42,13 @@ jobs:
         shell: bash
     outputs:
       version: ${{ steps.build.outputs.version }}
+      sums: ${{ steps.build.outputs.sums }}  # the sha256 of SHA256SUMS
     steps:
+      # GitHub refuses the release at the end when the branch changes a workflow; and what is given out is merged
+      - name: Only main makes a draft release
+        if: inputs.draft && github.ref != 'refs/heads/main'
+        run: echo "::error::run it on main to make a draft release"; exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +81,7 @@ jobs:
           python packaging/build_bundle.py $FOR --downloads "$RUNNER_TEMP/downloads" --out "$RUNNER_TEMP/again"
           diff dist/SHA256SUMS "$RUNNER_TEMP/again/SHA256SUMS"
           python packaging/build_bundle.py --print-version | sed 's/^/version=/' >> "$GITHUB_OUTPUT"
+          sha256sum < dist/SHA256SUMS | sed 's/^/sums=/; s/ .*//' >> "$GITHUB_OUTPUT"
           { echo '```'; cat dist/SHA256SUMS; ls -l dist; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Hand the bundles to the next jobs
@@ -122,7 +132,7 @@ jobs:
       - name: Install what the bundle takes from the system
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg libvulkan1
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libvulkan1 mesa-vulkan-drivers
 
       - name: Try the bundle
         run: |
@@ -177,6 +187,20 @@ jobs:
           python packaging/smoke_test.py $zip --models models --work "$env:RUNNER_TEMP\without" --without-vc-runtime
           if ($LASTEXITCODE -ne 0) { throw "the test ended with exit code $LASTEXITCODE" }
 
+      # nemo-speech needs the Vulkan loader, which comes with a graphics driver, even for the CPU. One runner gets
+      # LunarG's, so that the speakers are found on Windows too; the other shows what is said without one.
+      - name: Install the Vulkan loader
+        if: matrix.os == 'windows-2025'
+        run: |
+          if (Test-Path "$env:SystemRoot\System32\vulkan-1.dll") { "there already"; exit 0 }
+          $name = "VulkanRT-X64-1.4.363.0-Components"
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\$name.zip" "https://sdk.lunarg.com/sdk/download/1.4.363.0/windows/$name.zip"
+          if ($LASTEXITCODE -ne 0) { throw "download failed ($LASTEXITCODE)" }
+          $sha = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP\$name.zip").Hash
+          if ($sha -ne "a25a927aa8b9f0371048f1861cf88ac3b9bc9b1fb332c42d897c8ab32695769a") { throw "its sha256 is $sha" }
+          Expand-Archive "$env:RUNNER_TEMP\$name.zip" -DestinationPath $env:RUNNER_TEMP
+          Copy-Item "$env:RUNNER_TEMP\$name\x64\vulkan-1.dll" "$env:SystemRoot\System32"
+
       - name: Try the bundle
         run: |
           $zip = Get-Item dist/local-transcribe-*-windows-x64.zip
@@ -198,12 +222,23 @@ jobs:
           enableCrossOsArchive: true
           fail-on-cache-miss: true
 
-      # gh fails when the release exists: a version is given out once
+      - name: The bundles are those that were built
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          cd dist
+          echo "$SUMS  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+
+      # A version is given out once. gh itself refuses a tag that has a release, but not a second draft of it
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::v$VERSION has a release or a draft already"; exit 1
+          fi
           gh release create "v$VERSION" dist/*.zip dist/*.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --draft --prerelease --title "local-transcribe $VERSION" \
             --notes-file dist/RELEASE_NOTES.md

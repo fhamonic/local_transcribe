@@ -2,8 +2,9 @@
 # tar.gz. Milestone 0, PLAN.md section 9.
 #
 # It runs only by hand, from this repository's Actions: whisper-vulkan > Run workflow. It checks out
-# ggml-org/whisper.cpp itself and uses no other file of this repository.
-# How to test the Windows zip: tests/windows/WINDOWS_TEST.md.
+# ggml-org/whisper.cpp itself; of this repository it uses only packaging/licences/whisper.cpp, the notices of the code
+# of others that whisper-server holds, which every copy of it needs. A new WHISPER_SHA may need them changed.
+# How to test the Windows zip: tests/windows/WINDOWS_TEST.md. How its archives are published: packaging/README.md.
 #
 # Upstream files the steps copy. The line numbers refer to these commits:
 #   [L-REL]  llama.cpp .github/workflows/release.yml at aa16847d7c49c1094d076dc8e1cdd2413b485a98
@@ -51,6 +52,13 @@ jobs:
         shell: pwsh
 
     steps:
+      - name: Checkout the notices
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/licences/whisper.cpp
+          path: here
+          persist-credentials: false
+
       - name: Checkout whisper.cpp at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,9 +116,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 
       # [W-REL] lines 223-226 zip build/bin/Release with Compress-Archive; here only whisper-server.exe and the DLLs it
-      # loads, LICENSE, DEPENDENTS.txt (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt. Microsoft's Visual
-      # C++ and OpenMP runtimes are not in it: only a licensed user of Visual Studio may hand them out, and the runner's
-      # licence is GitHub's. Whoever runs the files installs them from Microsoft.
+      # loads, LICENSE, the notices, DEPENDENTS.txt (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt.
+      # Microsoft's Visual C++ and OpenMP runtimes are not in it: only a licensed user of Visual Studio may hand them
+      # out, and the runner's licence is GitHub's. Whoever runs the files installs them from Microsoft.
       # ggml-vulkan.dll and ggml-cpu-*.dll are loaded at run time and their load failures are silent, so a zip without
       # them would run on the CPU without saying so: the step fails instead.
       - name: Pack
@@ -125,7 +133,7 @@ jobs:
             if (-not (Test-Path "$bin\$f")) { throw "missing $bin\$f" }
             Copy-Item "$bin\$f" $name
           }
-          Copy-Item whisper.cpp\LICENSE $name
+          Copy-Item whisper.cpp\LICENSE, here\packaging\licences\whisper.cpp\*.txt $name
 
           # The toolset that built the files: CMake caches the link.exe beside the cl.exe MSBuild used. The runner also
           # has the 14.29 and 14.44 toolsets, so a dumpbin.exe found by searching can belong to an older one.
@@ -198,7 +206,7 @@ jobs:
         run: |
           $system = '^(api-ms-win-.+|kernel32|user32|advapi32|ws2_32|vulkan-1|msvcp140|vcruntime140|vcruntime140_1|vcomp140)\.dll$'
           $expected = '^(whisper-server\.exe|whisper\.dll|ggml\.dll|ggml-base\.dll|ggml-vulkan\.dll|ggml-cpu-[a-z0-9]+\.dll|' +
-            'LICENSE|BUILD_INFO\.txt|DEPENDENTS\.txt)$'
+            'LICENSE|THIRD_PARTY_NOTICES\.txt|Apache-2\.0\.txt|BUILD_INFO\.txt|DEPENDENTS\.txt)$'
           $unzipped = Join-Path $env:RUNNER_TEMP unzipped
           Expand-Archive $env:PACKAGE -DestinationPath $unzipped
           $top = @(Get-ChildItem $unzipped)
@@ -224,6 +232,13 @@ jobs:
           }
           "$($names.Count) files; every DLL they import is in the zip, comes with Windows or is the user's to install"
 
+      # The runner has no GPU: this only shows that whisper-server starts with the DLLs of the zip and the runner's
+      # Visual C++ runtime.
+      - name: Start test
+        run: |
+          & "$env:PACKAGE_DIR\whisper-server.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "whisper-server --help ended with exit code $LASTEXITCODE" }
+
       # [L-REL] lines 1203-1207: upload the archive as it is (archive: false), not zipped again.
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -231,14 +246,6 @@ jobs:
           path: ${{ env.PACKAGE }}
           archive: false
           if-no-files-found: error
-
-      # The runner has no GPU: this only shows that whisper-server starts with the DLLs of the zip and the runner's
-      # Visual C++ runtime.
-      - name: Start test
-        continue-on-error: true
-        run: |
-          & "$env:PACKAGE_DIR\whisper-server.exe" --help
-          "whisper-server --help exit code: $LASTEXITCODE"
 
   linux:
     # [L-REL] lines 252-264: ubuntu-vulkan builds x64 on ubuntu-22.04, so glibc 2.35 is the floor.
@@ -250,6 +257,13 @@ jobs:
         shell: bash
 
     steps:
+      - name: Checkout the notices
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/licences/whisper.cpp
+          path: here
+          persist-credentials: false
+
       - name: Checkout whisper.cpp at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,7 +330,7 @@ jobs:
           name="whisper-vulkan-linux-x64-${WHISPER_SHA:0:7}"
           mkdir "$name"
           cp -a build/bin/whisper-server build/bin/libwhisper.so* build/bin/libggml*.so* "$name/"
-          cp whisper.cpp/LICENSE "$name/"
+          cp whisper.cpp/LICENSE here/packaging/licences/whisper.cpp/*.txt "$name/"
           echo "PACKAGE_DIR=$name" >> "$GITHUB_ENV"
 
       # The newest symbol versions the staged files need (glibc, libstdc++), their RUNPATH and NEEDED libraries.
@@ -363,19 +377,10 @@ jobs:
           sha256sum "$PACKAGE_DIR.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "PACKAGE=$PACKAGE_DIR.tar.gz" >> "$GITHUB_ENV"
 
-      # [L-REL] lines 319-323: upload the tar.gz as it is.
-      - name: Upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ env.PACKAGE }}
-          archive: false
-          if-no-files-found: error
-
       # No GPU on the runner. Shows that whisper-server starts from the unpacked tar.gz, and how libggml-vulkan.so
       # resolves the Vulkan loader without the SDK's LD_LIBRARY_PATH (at run time only the system's libvulkan.so.1 and
       # a driver are needed).
       - name: Start test
-        continue-on-error: true
         run: |
           mkdir "$RUNNER_TEMP/unpacked"
           tar -xzf "$PACKAGE" -C "$RUNNER_TEMP/unpacked"
@@ -383,3 +388,12 @@ jobs:
           ldd "$dir/libggml-vulkan.so" | grep -E 'vulkan|not found' || true
           code=0; "$dir/whisper-server" --help > "$RUNNER_TEMP/whisper-server.help" 2>&1 || code=$?
           echo "whisper-server --help exit code: $code"; head -n 5 "$RUNNER_TEMP/whisper-server.help"
+          exit $code
+
+      # [L-REL] lines 319-323: upload the tar.gz as it is.
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error
