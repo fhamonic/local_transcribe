@@ -452,7 +452,8 @@ The refactor started on 2026-12-11, on branch `refactor`, moves the core's code 
 core/src/local_transcribe/
   pipeline/          from pipeline.py: __init__.py is the facade that front ends call, the local API of M3 among them;
                      the steps, the commands and their helpers are its modules
-  fileio.py          the one route for writing files: atomic writes, JSON reads
+  fileio.py          the writes that leave a file whole, of a project's JSON files and exports and of the voice
+                     library; the JSON reads
   startup.py         what the command line sets up before a run: signals, its own console, the code page
   device_info.py     what `devices` prints, as data
   cue_units.py       the runs of words that a line or cue break may not split, for the subtitles and the speakers
