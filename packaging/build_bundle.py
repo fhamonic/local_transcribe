@@ -389,17 +389,22 @@ from setuptools import build_meta
 build_meta.build_wheel(sys.argv[2])"""
 
 
-def core_wheel(source: Source, setuptools: Path, work: Path) -> Path:
-    """The core's wheel, built by the lock file's setuptools from git's copy of core/: the files lying about in the
-    working tree cannot enter it."""
-    files = git("-c", "core.autocrlf=false", "archive", "--format=tar", source.tree, "core")
+def checkout(source: Source, work: Path) -> Path:
+    """git's copy of core/ and packaging/, for whatever is taken by the folder: the files lying about in the working
+    tree, which git ignores without a word, cannot enter a bundle."""
+    files = git("-c", "core.autocrlf=false", "archive", "--format=tar", source.tree, "core", "packaging")
     with tarfile.open(fileobj=io.BytesIO(files)) as t:
         t.extractall(work / "source", filter="data")
+    return work / "source"
+
+
+def core_wheel(source: Source, files: Path, setuptools: Path, work: Path) -> Path:
+    """The core's wheel, built by the lock file's setuptools from `files`, git's copy."""
     with zipfile.ZipFile(setuptools) as z:
         z.extractall(work / "setuptools")
     (work / "wheel").mkdir()
     run_python("setuptools cannot build the core's wheel", "-c", BUILD_WHEEL, str(work / "setuptools"),
-               str(work / "wheel"), cwd=work / "source/core", env={**os.environ, "SOURCE_DATE_EPOCH": str(source.date)})
+               str(work / "wheel"), cwd=files / "core", env={**os.environ, "SOURCE_DATE_EPOCH": str(source.date)})
     wheel = next((work / "wheel").glob("*.whl"))
     folder = "core/src/"
     tracked = {p.removeprefix(folder) for p in
@@ -445,10 +450,10 @@ def models_licences(site: Path) -> dict[str, str]:
     return {"models": "\n".join(lines)}
 
 
-def taken(text: str, root: Path, site: Path, target: str) -> dict[str, bytes]:
+def taken(text: str, root: Path, site: Path, packaging: Path, target: str) -> dict[str, bytes]:
     """The files that `text`, an entry of a texts list, names: {path in its licence folder: content}."""
     origin, _, pattern = text.rpartition(":")
-    folders = {"": root, "wheels": site, "packaging": HERE / "licences", "ffmpeg-recipe": HERE / "ffmpeg"}
+    folders = {"": root, "wheels": site, "packaging": packaging / "licences", "ffmpeg-recipe": packaging / "ffmpeg"}
     found = sorted(folders[origin].glob(pattern)) if origin in folders else []
     if len(found) == 1 and found[0].is_dir():
         return {p.relative_to(found[0]).as_posix(): p.read_bytes() for p in found[0].rglob("*") if p.is_file()}
@@ -457,8 +462,10 @@ def taken(text: str, root: Path, site: Path, target: str) -> dict[str, bytes]:
     raise Problem(f"licence text {text}: {len(found)} files match it for {target}, not 1")
 
 
-def fill_licences(root: Path, target: str, lock: dict, components: list[dict], own: str | None) -> None:
-    """licences/ of the bundle, from [[licences]] of the lock file and `own`, the repository's licence."""
+def fill_licences(root: Path, target: str, lock: dict, components: list[dict], own: str | None,
+                  packaging: Path) -> None:
+    """licences/ of the bundle, from [[licences]] of the lock file, git's copy of packaging/ and `own`, the
+    repository's licence."""
     site = root / LIB[target] / "site-packages"
     of = set()
     for folder in lock["licences"]:
@@ -466,7 +473,7 @@ def fill_licences(root: Path, target: str, lock: dict, components: list[dict], o
             continue
         of.add(folder.get("of", folder["folder"]))
         for text in folder["texts"]:
-            for name, content in taken(text, root, site, target).items():
+            for name, content in taken(text, root, site, packaging, target).items():
                 if text == "packaging:models/README.txt":
                     content = content.decode("utf-8").format(**models_licences(site)).encode("utf-8")
                 put(root, Entry(f"licences/{folder['folder']}/{name}", content, None, False))
@@ -474,7 +481,7 @@ def fill_licences(root: Path, target: str, lock: dict, components: list[dict], o
     if without:
         raise Problem(f"bundle.lock.toml lists no licence text for {', '.join(without)}")
     name = "LICENSE" if own else "NO_LICENCE.txt"
-    content = own.encode("utf-8") if own else (HERE / "licences/local-transcribe/NO_LICENCE.txt").read_bytes()
+    content = own.encode("utf-8") if own else (packaging / "licences/local-transcribe/NO_LICENCE.txt").read_bytes()
     put(root, Entry(f"licences/{NAME}/{name}", content, None, False))
 
 
@@ -625,9 +632,10 @@ def pack_zip(root: Path, top: str, date: int, archive: Path) -> None:
             z.writestr(i, p.read_bytes(), compresslevel=9)
 
 
-def build(target: str, lock: dict, downloads: Downloads, source: Source, wheel: Path, own_tests: bool, work: Path,
-          out: Path) -> Path:
-    """Puts together the bundle of `target` in a folder of `work`, and packs it in `out`."""
+def build(target: str, lock: dict, downloads: Downloads, source: Source, files: Path, wheel: Path, own_tests: bool,
+          work: Path, out: Path) -> Path:
+    """Puts together the bundle of `target` in a folder of `work`, and packs it in `out`. `files` is git's copy of the
+    repository, `wheel` the core's."""
     version = source.version()
     top = f"{NAME}-{version}-{target}"
     print(f"building {top}", flush=True)
@@ -651,7 +659,7 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, wheel: 
     if target == WINDOWS:
         readme = readme.replace("\n", "\r\n")
     put(root, Entry("README.txt", readme.encode("utf-8"), None, False))
-    fill_licences(root, target, lock, components, source.licence())
+    fill_licences(root, target, lock, components, source.licence(), files / "packaging")
     if target == WINDOWS:
         check_windows(root, top, lock["windows"])
     description = bundle_json(root, target, source, components, own_tests)
@@ -667,12 +675,14 @@ def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) 
     """The bundles, the sources that go beside them, their SHA256SUMS and the release's text, in --out."""
     downloads = Downloads(args.downloads)
     setuptools = downloads.path(the_input(lock, "setuptools", LINUX))
-    wheel = core_wheel(source, setuptools, work)
+    files = checkout(source, work)
+    wheel = core_wheel(source, files, setuptools, work)
     args.out.mkdir(parents=True, exist_ok=True)
     # Moved to --out once all are whole: a build that stops leaves no archive there that only looks like one
     with tempfile.TemporaryDirectory(prefix="unfinished-", dir=args.out) as folder:
         made = Path(folder)
-        given = [build(target, lock, downloads, source, wheel, args.for_own_tests, work, made) for target in targets]
+        given = [build(target, lock, downloads, source, files, wheel, args.for_own_tests, work, made)
+                 for target in targets]
         beside = {i["attach"]: downloads.path(i) for i in sources(lock, *targets)}
         if WINDOWS in targets:
             beside |= {name: HERE / "ffmpeg" / name for name in RECIPE}
