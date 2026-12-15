@@ -189,6 +189,16 @@ def test_a_file_alone_is_transcribed(stub, tmp_path, monkeypatch):
     assert (stub.calls[-1].source, stub.calls[-1].model, stub.calls[-1].out) == (video, "large-v3-turbo-q8_0", tmp_path)
 
 
+def test_an_argument_that_can_be_no_files_name_is_no_dropped_file(stub, capsys):
+    video, prompt = str(FIXTURES / "jfk.mp3"), ", ".join(["Zorblat"] * 40)  # a file's name has 255 bytes at most
+    assert cli.main([video, f"--prompt={prompt}"]) == 0 and stub.calls[-1].prompt == prompt
+    for argv in ([""], ["x" * 300], [video, ""]):  # empty: a script's variable that is not set
+        with pytest.raises(SystemExit) as e:
+            cli.main(argv)
+        assert e.value.code == 2 and "one video at a time" not in capsys.readouterr().err
+    assert len(stub.calls) == 1
+
+
 def test_several_files_or_a_folder_dropped_are_refused_in_words(stub, tmp_path, capsys):
     for dropped in ([str(FIXTURES / "jfk.mp3"), str(FIXTURES / "two_voices.mp3")], [str(tmp_path)]):
         assert cli.main(dropped) == 2

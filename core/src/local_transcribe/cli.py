@@ -3,6 +3,7 @@
 and `local-transcribe VIDEO`, with transcribe's options or none, which is what a video dropped on the executable
 gives."""
 import argparse
+import os
 import platform
 import re
 import sys
@@ -221,8 +222,9 @@ def check(p: argparse.ArgumentParser, args) -> None:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    dropped = bool(argv) and argv[0] not in COMMANDS and not argv[0].startswith("-") and Path(argv[0]).exists()
-    not_one_file = dropped and (Path(argv[0]).is_dir() or len(argv) > 1 and all(Path(a).exists() for a in argv))
+    # Not Path.exists(), which raises for an argument longer than a file's name may be, such as --prompt=TEXT
+    dropped = bool(argv) and argv[0] not in COMMANDS and not argv[0].startswith("-") and os.path.exists(argv[0])
+    not_one_file = dropped and (os.path.isdir(argv[0]) or len(argv) > 1 and all(os.path.exists(a) for a in argv))
     if dropped:
         argv = ["transcribe", *argv]
     startup.prepare()
