@@ -4,6 +4,9 @@
 # It runs only by hand, from this repository's Actions: whisper-vulkan > Run workflow. It checks out
 # ggml-org/whisper.cpp itself; of this repository it uses only packaging/licences/whisper.cpp, the notices of the code
 # of others that whisper-server holds, which every copy of it needs. A new WHISPER_SHA may need them changed.
+# In a public repository a run builds and checks the Windows zip, but does not keep it: anybody signed in to GitHub can
+# download what such a run uploads, and for Windows only the whole bundle is published. Run it in a private copy of the
+# repository to get that zip.
 # How to test the Windows zip: tests/windows/WINDOWS_TEST.md. What becomes of its archives: packaging/README.md.
 #
 # Upstream files the steps copy. The line numbers refer to these commits:
@@ -242,12 +245,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "whisper-server --help ended with exit code $LASTEXITCODE" }
 
       # [L-REL] lines 1203-1207: upload the archive as it is (archive: false), not zipped again.
-      - name: Upload
+      - name: Upload, from a private repository only
+        if: github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ env.PACKAGE }}
           archive: false
           if-no-files-found: error
+
+      - name: Say that the zip is not kept
+        if: ${{ !github.event.repository.private }}
+        run: |
+          "The Windows zip is not kept: this repository is public (packaging/README.md, whisper-server's builds)." |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
   linux:
     # [L-REL] lines 252-264: ubuntu-vulkan builds x64 on ubuntu-22.04, so glibc 2.35 is the floor.

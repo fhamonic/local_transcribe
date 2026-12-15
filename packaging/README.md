@@ -77,6 +77,9 @@ see; GitHub's machines try those very files; and you publish them. For version 0
 4. Once it has passed, publish the draft on its page. The files that are not bundles are the source of the Windows
    bundle's ffmpeg: its licence asks that they stay there for as long as the bundle does.
 
+Do not hand out the core's wheel alone. It names the Apache License 2.0 but does not hold its text, which that licence
+asks to pass on with every copy. The bundles hold it, in `licences/local-transcribe/`.
+
 ## A new version
 
 The version is the core's `__version__`. The Windows launcher has it written in, so its sha256 changes: build, and write
@@ -106,6 +109,10 @@ too where its samples differ.
 [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes them, but a run's artifacts expire after 90 days,
 and a new run is no replacement on Windows: the .exe and .dll files hold the time they were linked, so every project
 made there would be transcribed again.
+
+Anybody signed in to GitHub can download the artifacts of a public repository. So here the workflow builds and checks
+Windows' zip without keeping it. To get one, put the code in a new private repository of yours, and run the workflow
+there: GitHub makes no private fork of a public one. The workflow has not been run since this was changed.
 
 **Linux's** comes from a release of this repository. Every copy of whisper-server needs the notices of the code it
 holds, so they go with it. From a folder that holds the archive, checked against the lock file, and the two texts of
