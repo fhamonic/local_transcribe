@@ -5,8 +5,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from local_transcribe import (__version__, edits, fileio, library, media, paths, settings, steps, supervisor,
-                              transcript, vulkan, whisper)
+from local_transcribe import (__version__, edits, fileio, library, media, models, paths, settings, steps,
+                              supervisor, transcript, vulkan, whisper)
 from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
                                        voiceprints_step)
 
@@ -28,9 +28,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     (settings.load()); each value changed is reported."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
-    if model != "auto" and model not in transcription_step.whisper_models():
-        raise ValueError(f"unknown model {model!r}: use auto or one of "
-                         f"{', '.join(transcription_step.whisper_models())}")
+    if model != "auto" and model not in models.whisper_models():
+        raise ValueError(f"unknown model {model!r}: use auto or one of {', '.join(models.whisper_models())}")
     if language != "auto" and language not in whisper.LANGUAGES:
         raise ValueError(f"unknown language {language!r}: use auto or one of {', '.join(whisper.LANGUAGES)}")
     if not source.is_file():

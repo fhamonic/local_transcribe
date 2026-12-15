@@ -1,6 +1,6 @@
 """The audio and transcription steps of a run: audio.wav extracted from the source, or kept when its record matches;
 then whisper-server started down the ladder of devices until one detects the language and transcribes, or the
-result whose record has the key taken instead; and the Whisper models a run picks from."""
+result whose record has the key taken instead."""
 import itertools
 import json
 import subprocess
@@ -17,11 +17,6 @@ GPU_MODEL = "large-v3"  # 4.6-4.7 GiB on the GPU, 8x real time on an RX 7900 GRE
 CPU_MODEL = "large-v3-turbo-q8_0"  # 3.8x real time on an 8-core desktop CPU, against 1.7x for large-v3
 VAD_MODEL = "silero-v6.2.0"
 FULL_NAMES = {"fr": "french", "en": "english"}  # verbose_json names languages in full
-
-
-def whisper_models() -> list[str]:
-    """The manifest's Whisper models: the values `model` takes besides "auto"."""
-    return [name for name, entry in models.manifest().items() if "dtw" in entry]
 
 
 def unclear(language: str) -> str:

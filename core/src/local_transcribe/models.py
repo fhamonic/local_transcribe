@@ -38,6 +38,11 @@ def manifest() -> dict:
     return json.loads(resources.files("local_transcribe").joinpath("models.json").read_text(encoding="utf-8"))
 
 
+def whisper_models() -> list[str]:
+    """The manifest's Whisper models: the values transcribe's `model` takes besides "auto"."""
+    return [name for name, entry in manifest().items() if "dtw" in entry]
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:

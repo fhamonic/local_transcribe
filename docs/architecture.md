@@ -20,7 +20,7 @@ the only module that imports it; the local API of M3 will be the second.
 | `add_from_file` | voices_cmd.py | `voices add NAME --file VIDEO --range A-B ...` |
 | `remove_person` | voices_cmd.py | `voices remove NAME` |
 | `rename_person` | voices_cmd.py | `voices rename OLD NEW` |
-| `whisper_models` | transcription_step.py | the manifest's Whisper models, which `--model` takes besides `auto` |
+| `whisper_models` | models.py | the manifest's Whisper models, which `--model` takes besides `auto` |
 | `project_folder` | layout.py | where a video's project goes, which `settings VIDEO` needs |
 
 A new command is defined in its own module and added to the facade's imports and `__all__`. A private name never goes
@@ -39,7 +39,7 @@ The commands:
 What the commands share:
 - **project_view.py**: `Project` and `opened`: a finished project folder as `name` and `voices add` read it.
 - **transcription_step.py**: the audio step (`audio_step`) and the transcription step (`Transcription`, the ladder of
-  whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`, and `whisper_models`.
+  whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`.
 - **speakers_step.py**: `find_speakers`, the speakers step around diarize.py.
 - **voiceprints_step.py**: `Voiceprints` and `for_naming`: the voiceprints naming needs, made in memory or taken
   from the voice library.
@@ -78,8 +78,7 @@ Imports go one way, down this list, and form no cycle:
 
 1. **Front ends** import the facade, `local_transcribe.pipeline`, and nothing else of the package's `pipeline/`.
    Today that is cli.py alone.
-2. **The facade** imports the commands' modules, and layout.py and transcription_step.py for `project_folder` and
-   `whisper_models`.
+2. **The facade** imports the commands' modules, layout.py for `project_folder` and models.py for `whisper_models`.
 3. **The commands** import what they share, below. voices_cmd.py imports name_cmd.py, for `to_add` and `report_added`:
    that is the only import between commands. Nothing below the commands imports them.
 4. **project_view.py** imports render.py, voiceprints_step.py and layout.py.

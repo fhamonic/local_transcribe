@@ -267,7 +267,7 @@ def test_the_manifest_lists_each_model_with_its_checksum():
     for name, entry in m.items():
         assert len(entry["sha256"]) == 64 and entry["bytes"] > 0 and entry["url"].startswith("https://")
         assert entry["licence"]
-        # pipeline.whisper_models() takes every entry with DTW heads for a Whisper model
+        # whisper_models() takes every entry with DTW heads for a Whisper model
         assert ("dtw" in entry) == (name in WHISPER)
     assert all(m[name]["dtw"].startswith("large.v3") for name in WHISPER)
 
