@@ -10,6 +10,7 @@ ffmpeg and Microsoft's Visual C++ runtime on Windows), so that a person has noth
 | [requirements-tests.lock](requirements-tests.lock) | pytest, for smoke_test.py |
 | [build_bundle.py](build_bundle.py) | builds both bundles, on Linux |
 | [smoke_test.py](smoke_test.py) | tries a bundle, on its own system |
+| [ffmpeg/](ffmpeg/) | builds the ffmpeg of the Windows bundle, in Docker |
 | [launcher/](launcher/) | what the user starts: a shell script, and a small C program for Windows |
 | [texts/](texts/) | each bundle's README.txt, and the release's text |
 | [licences/](licences/) | the licence texts and notices that no input holds |
@@ -22,13 +23,15 @@ another sha256, which the build refuses):
 
 ```sh
 sudo apt install git cabextract gcc-mingw-w64-x86-64
+python3 packaging/ffmpeg/make_zip.py --downloads ../bundle-downloads    # once, for the Windows bundle; needs Docker
 python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
 ```
 
-- `--downloads` is the folder that keeps the inputs, about 320 MB. A file already there is used when it has an input's
+- `--downloads` is the folder that keeps the inputs, about 265 MB. A file already there is used when it has an input's
   sha256, whatever its name. Linux's whisper-server is an asset of this repository's release `engines-140136e`: set
   `GITHUB_REPOSITORY` to `OWNER/NAME` to download it, or put it in the folder. Windows' is published nowhere: put it in
-  the folder (see [below](#whisper-servers-builds)).
+  the folder (see [below](#whisper-servers-builds)). `--target linux-x64` builds Linux's bundle alone, which needs
+  neither that file nor ffmpeg nor the two packages.
 - **To hand out a Windows bundle that you build, you need a Visual Studio licence of your own** (see
   [below](#microsofts-files-in-the-windows-bundle)).
 - It builds the commit checked out, and refuses uncommitted changes. Two builds of a commit give the same `SHA256SUMS`.
@@ -98,18 +101,33 @@ lock file takes the zip of run 48129257156 less `msvcp140.dll`, `vcruntime140.dl
 `vcomp140.dll` and `VC_RUNTIME.txt`, taken out afterwards; its 17 other files kept their bytes. Keep a copy of it. The
 bundle has the four DLLs again, the same bytes, from Microsoft's package.
 
-### ffmpeg's builds
+### ffmpeg
 
-ffmpeg's builds are kept by their publisher for two years when they are the last of a month, and for two weeks
-otherwise: take one of the first kind.
+The Windows bundle's ffmpeg is built here, from the sources of FFmpeg, soxr and zlib and no other library. Ready-made
+builds hold some ninety more, most of whose licences ask for a notice beside the program, and the core needs none of
+them. [ffmpeg/make_zip.py](ffmpeg/make_zip.py) runs the recipe, [build.sh](ffmpeg/build.sh) in the image of the
+[Dockerfile](ffmpeg/Dockerfile), for a few minutes, and puts the zip in the inputs' folder. Run again, it gives the same
+sha256.
 
-## What ffmpeg's DLLs lack before a Windows bundle is handed out
+**Its licence** is the LGPL, version 2.1 or later. local-transcribe starts it as a separate program, and stays under the
+Apache License 2.0. Two things keep it so:
 
-They hold, linked in, what some ninety repositories give (dav1d, libvpx, opus, FreeType, OpenSSL...), and the Rust crates
-of rav1e and librsvg, at least 87. Many of their licences ask for their notice beside a binary. The bundle has ffmpeg's
-own licences and the addresses of those sources, and no such notice. Either collect them, crates included, or take an
-ffmpeg built with the few libraries the core needs: soxr and zlib. Until then the build stops without `--for-own-tests`
-(`own_tests_only` in the lock file); Linux's bundle has no ffmpeg, and `--target linux-x64` builds it.
+- No part of it is under the GPL. FFmpeg compiles two filters, perlin and codecview, whose files are under the GPL,
+  without being asked to and without saying so: build.sh leaves them out, and stops if any other file of FFmpeg that is
+  compiled is under the GPL. It does not look in soxr and zlib, which hold none.
+- Whoever gets the bundle gets its source at the same place. build_bundle.py puts the three archives and the recipe
+  beside the bundles, and stops when they are not the ones that the recipe and
+  [SOURCES.txt](licences/ffmpeg/SOURCES.txt) name.
+
+**For another version,** or other options, change the lock file, [sources.sha256](ffmpeg/sources.sha256), the name in
+build.sh, and SOURCES.txt. Then do what no program here does:
+
+- Read the notices again. [NOTICES.txt](licences/ffmpeg/NOTICES.txt) copies those of the code that FFmpeg, soxr and the
+  compiler's runtime took from others, as far as it is compiled; the zip's `objects.txt` lists what is.
+- Compare the old and the new one on files of many formats: where the samples differ, users' projects are transcribed
+  again.
+
+FFmpeg lists its security fixes at <https://ffmpeg.org/security.html>: look there before each release.
 
 ## Microsoft's files in the Windows bundle
 

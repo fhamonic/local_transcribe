@@ -170,7 +170,10 @@ def check_engines(b: Bundle) -> None:
     if LOADER:
         said = b.run(b.root / f"engines/nemo/bin/nemo-speech{'.exe' if WINDOWS else ''}", "--version")
         check(f"nemo-speech {version['nemo-speech']}" in said, "nemo-speech's version is bundle.json's", said)
-    if not WINDOWS:  # a Windows without a graphics driver has no Vulkan to load
+    if WINDOWS:  # Linux's is the system's
+        said = b.run(b.root / "engines/ffmpeg/ffmpeg.exe", "-version")
+        check(f"ffmpeg version {version['ffmpeg']} " in said, "ffmpeg's version is bundle.json's", said)
+    else:  # a Windows without a graphics driver has no Vulkan to load
         said = b.run(b.root / "engines/whisper/whisper-server", "--help")
         check("loaded Vulkan backend" in said, "whisper-server can use a GPU: it loads its Vulkan backend",
               "\n".join(line for line in said.splitlines() if "backend" in line or "vulkan" in line))

@@ -42,6 +42,7 @@ LINUX, WINDOWS = "linux-x64", "windows-x64"
 REQUIREMENTS = {LINUX: "requirements-linux.lock", WINDOWS: "requirements-win.lock"}
 LIB = {LINUX: "runtime/python/lib/python3.12", WINDOWS: "runtime/python/Lib"}
 OWN_TESTS = "FOR THE AUTHOR'S OWN TESTS ONLY: do not pass this bundle on."
+RECIPE = ("Dockerfile", "build.sh", "sources.sha256")  # in ffmpeg/: part of the source of the Windows bundle's ffmpeg
 
 
 class Problem(Exception):
@@ -84,6 +85,25 @@ def the_input(lock: dict, name: str, target: str) -> dict:
     return found[0]
 
 
+def sources(lock: dict, *targets: str) -> list[dict]:
+    """The inputs of `targets` that are handed out beside the bundles, as the source of something in them."""
+    return [i for i in inputs(lock, *targets) if "attach" in i]
+
+
+def check_sources(lock: dict) -> None:
+    """The licence of ffmpeg asks for its very source: the archives of the lock file are those that the recipe compiles,
+    and those that the bundle's text names."""
+    attached, version = sources(lock, WINDOWS), the_input(lock, "ffmpeg", WINDOWS)["version"]
+    compiled = (HERE / "ffmpeg/sources.sha256").read_text(encoding="utf-8")
+    if compiled != "".join(f"{i['sha256']}  {i['attach']}\n" for i in attached):
+        raise Problem("ffmpeg/sources.sha256 does not give the inputs that bundle.lock.toml attaches")
+    recipe, text = (HERE / "ffmpeg/build.sh"), (HERE / "licences/ffmpeg/SOURCES.txt")
+    for file, names in ((recipe, [version]), (text, [version, *compiled.split()])):
+        missing = [n for n in names if n not in file.read_text(encoding="utf-8")]
+        if missing:
+            raise Problem(f"{file.relative_to(HERE)} does not name {', '.join(missing)}, of bundle.lock.toml")
+
+
 def opened(i: dict, url: str):
     try:
         return urllib.request.urlopen(url)
@@ -102,9 +122,6 @@ def address(i: dict) -> str:
             raise Problem(f"{title(i)} is the asset {i['asset']} of this repository's releases: put that file in the "
                           "--downloads folder, or set GITHUB_REPOSITORY to the repository's OWNER/NAME")
         return f"https://github.com/{repository}/releases/download/{i['asset']}"
-    if "file" in i:
-        raise Problem(f"{title(i)} for {i['target']} is published nowhere: put {i['file']} in the --downloads folder "
-                      "(README.md)")
     with opened(i, f"https://pypi.org/pypi/{i['name']}/{i['version']}/json") as r:
         for file in json.load(r)["urls"]:
             if file["digests"]["sha256"] == i["sha256"]:
@@ -133,6 +150,12 @@ class Downloads:
         if i["sha256"] in self.files:
             self.path(i)
             return
+        if "made_by" in i:
+            raise Problem(f"{title(i)} for {i['target']} is built here, not downloaded. Build it with:\n"
+                          f"  python3 {i['made_by']} --downloads {self.folder}")
+        if "file" in i:
+            raise Problem(f"{title(i)} for {i['target']} is published nowhere: put {i['file']}, with the sha256 "
+                          f"{i['sha256']}, in {self.folder} (README.md)")
         url = address(i)
         path = self.folder / urllib.parse.unquote(url.rsplit("/", 1)[-1])
         same_name = next((p for p in self.files.values() if p.name == path.name), None)
@@ -413,22 +436,6 @@ def launcher(target: str, version: str, lock: dict, work: Path) -> Entry:
 
 # --- The texts -------------------------------------------------------------------------------------------------------
 
-def ffmpeg_sources(lock: dict, downloads: Downloads) -> dict[str, str]:
-    """What licences/ffmpeg/SOURCES.txt gives, read from the lock file and the scripts that built ffmpeg."""
-    build, ffmpeg, scripts = (the_input(lock, name, WINDOWS) for name in
-                              ("ffmpeg", "ffmpeg-source", "ffmpeg-build-scripts"))
-    libraries = []
-    for e in entries(downloads.path(scripts), 1, lambda p: p.startswith("scripts.d/") and p.endswith(".sh")):
-        text = e.content.decode("utf-8")
-        for n, repository in re.findall(r'^SCRIPT_REPO(\d*)="([^"]+)"', text, re.M):
-            revision = re.search(rf'^SCRIPT_(?:COMMIT|REV){n}="([^"]+)"', text, re.M)
-            if not revision:
-                raise Problem(f"{title(scripts)}: {e.path} gives no commit for {repository}")
-            libraries.append(f"  {repository}  {revision[1]}")
-    return {"build": build["url"], "ffmpeg": ffmpeg["version"], "scripts": scripts["version"],
-            "attached": "\n  ".join(attached_name(i) for i in (ffmpeg, scripts)), "libraries": "\n".join(libraries)}
-
-
 def models_licences(site: Path) -> dict[str, str]:
     """What licences/models/README.txt gives: the licence and the attribution of each model of the core's list."""
     lines = []
@@ -438,26 +445,19 @@ def models_licences(site: Path) -> dict[str, str]:
     return {"models": "\n".join(lines)}
 
 
-def taken(text: str, root: Path, site: Path, lock: dict, downloads: Downloads, target: str) -> dict[str, bytes]:
+def taken(text: str, root: Path, site: Path, target: str) -> dict[str, bytes]:
     """The files that `text`, an entry of a texts list, names: {path in its licence folder: content}."""
     origin, _, pattern = text.rpartition(":")
-    folders = {"": root, "wheels": site, "packaging": HERE / "licences"}
-    if origin not in folders:
-        archive = downloads.path(the_input(lock, origin, target))
-        found = list(entries(archive, wanted=lambda path: fnmatch.fnmatchcase(path, pattern)))
-        if len(found) == 1:
-            return {posixpath.basename(found[0].path): found[0].content}
-    else:
-        found = sorted(folders[origin].glob(pattern))
-        if len(found) == 1 and found[0].is_dir():
-            return {p.relative_to(found[0]).as_posix(): p.read_bytes() for p in found[0].rglob("*") if p.is_file()}
-        if len(found) == 1:
-            return {found[0].name: found[0].read_bytes()}
+    folders = {"": root, "wheels": site, "packaging": HERE / "licences", "ffmpeg-recipe": HERE / "ffmpeg"}
+    found = sorted(folders[origin].glob(pattern)) if origin in folders else []
+    if len(found) == 1 and found[0].is_dir():
+        return {p.relative_to(found[0]).as_posix(): p.read_bytes() for p in found[0].rglob("*") if p.is_file()}
+    if len(found) == 1:
+        return {found[0].name: found[0].read_bytes()}
     raise Problem(f"licence text {text}: {len(found)} files match it for {target}, not 1")
 
 
-def fill_licences(root: Path, target: str, lock: dict, downloads: Downloads, components: list[dict],
-                  own: str | None) -> None:
+def fill_licences(root: Path, target: str, lock: dict, components: list[dict], own: str | None) -> None:
     """licences/ of the bundle, from [[licences]] of the lock file and `own`, the repository's licence."""
     site = root / LIB[target] / "site-packages"
     of = set()
@@ -466,9 +466,7 @@ def fill_licences(root: Path, target: str, lock: dict, downloads: Downloads, com
             continue
         of.add(folder.get("of", folder["folder"]))
         for text in folder["texts"]:
-            for name, content in taken(text, root, site, lock, downloads, target).items():
-                if text == "packaging:ffmpeg/SOURCES.txt":
-                    content = content.decode("utf-8").format(**ffmpeg_sources(lock, downloads)).encode("utf-8")
+            for name, content in taken(text, root, site, target).items():
                 if text == "packaging:models/README.txt":
                     content = content.decode("utf-8").format(**models_licences(site)).encode("utf-8")
                 put(root, Entry(f"licences/{folder['folder']}/{name}", content, None, False))
@@ -653,7 +651,7 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, wheel: 
     if target == WINDOWS:
         readme = readme.replace("\n", "\r\n")
     put(root, Entry("README.txt", readme.encode("utf-8"), None, False))
-    fill_licences(root, target, lock, downloads, components, source.licence())
+    fill_licences(root, target, lock, components, source.licence())
     if target == WINDOWS:
         check_windows(root, top, lock["windows"])
     description = bundle_json(root, target, source, components, own_tests)
@@ -663,10 +661,6 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, wheel: 
     unpacked = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
     print(f"{archive.name}: {archive.stat().st_size / 1e6:.1f} MB, {unpacked / 1e6:.1f} MB unpacked", flush=True)
     return archive
-
-
-def attached_name(i: dict) -> str:
-    return f"{i['name']}-{i['version']}.tar.gz"
 
 
 def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) -> None:
@@ -679,10 +673,12 @@ def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) 
     with tempfile.TemporaryDirectory(prefix="unfinished-", dir=args.out) as folder:
         made = Path(folder)
         given = [build(target, lock, downloads, source, wheel, args.for_own_tests, work, made) for target in targets]
-        for i in inputs(lock, *targets):
-            if i.get("attach"):
-                given.append(made / attached_name(i))
-                shutil.copyfile(downloads.path(i), given[-1])
+        beside = {i["attach"]: downloads.path(i) for i in sources(lock, *targets)}
+        if WINDOWS in targets:
+            beside |= {name: HERE / "ffmpeg" / name for name in RECIPE}
+        for name, path in beside.items():
+            given.append(made / name)
+            shutil.copyfile(path, given[-1])
         sums = "".join(f"{sha256(p)}  {p.name}\n" for p in sorted(given))
         (made / "SHA256SUMS").write_text(sums, encoding="utf-8")
         (made / "RELEASE_NOTES.md").write_text(filled("RELEASE_NOTES.md", source.version(), args.for_own_tests),
@@ -726,11 +722,8 @@ def main() -> int:
             raise Problem(f"{args.out} is not empty")
         lock = read_lock()
         targets = [args.target] if args.target else [LINUX, WINDOWS]
-        for i in inputs(lock, *targets):
-            if "own_tests_only" in i and not args.for_own_tests:
-                raise Problem(f"{title(i)} cannot be handed out: {i['own_tests_only']}. Only --for-own-tests builds a "
-                              "bundle that holds it")
         if WINDOWS in targets:  # before the downloads
+            check_sources(lock)
             tool("cabextract")
             tool(MINGW)
         if args.inside:
@@ -738,7 +731,8 @@ def main() -> int:
             return 0
         downloads = Downloads(args.downloads)
         python = the_input(lock, "python", LINUX)
-        for i in [python, *inputs(lock, *targets)]:
+        # First those that no address gives: without them, the rest would be downloaded for nothing
+        for i in sorted([python, *inputs(lock, *targets)], key=lambda i: "file" not in i):
             downloads.fetch(i)
         with tempfile.TemporaryDirectory(prefix="bundle-") as work:
             for e in entries(downloads.path(python), python["strip"]):

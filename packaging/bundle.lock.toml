@@ -6,7 +6,8 @@
 #   name, version     what bundle.json calls it
 #   target            "linux-x64", "windows-x64" or "any"
 #   url               its address; or, for a file that a release of this repository holds, asset = "<tag>/<file name>";
-#                     or, for one that is published nowhere and must be in the --downloads folder, file = its name
+#                     or, for one that is published nowhere and must be in the --downloads folder, file = its name,
+#                     with made_by = the program of this repository that makes it and puts it there, if there is one
 #   sha256, bytes
 #   to                its folder in the bundle; with neither it nor cabinet_files, the file is used to build and not
 #                     packed
@@ -16,9 +17,8 @@
 #   copy              files packed a second time: from, in this input; to, in the bundle
 #   cabinet_files     for an installer of Microsoft's, which is unpacked and never run: name, in whichever of its
 #                     cabinets; sha256; to, the paths in the bundle
-#   attach            true: handed out beside the bundles in the release, as the source of something in them
+#   attach            for the source of something in a bundle, handed out beside it in the release: its name there
 #   licence           its SPDX name; its texts are listed under [[licences]], at the end
-#   own_tests_only    why a bundle that holds it may not be handed out yet: without --for-own-tests, the build stops
 
 format = 1
 
@@ -166,40 +166,48 @@ name = "vcomp140.dll_amd64"
 sha256 = "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888"
 to = ["engines/whisper/vcomp140.dll"]
 
-# The last build of November 2026, kept by its publisher until about the end of November 2028; the release of the
-# bundle holds its sources (licences/ffmpeg/SOURCES.txt)
+# Built by ffmpeg/build.sh from the three sources below, without the libraries that other builds of ffmpeg hold: their
+# licences ask for a notice each, and the core needs none of them. README.md says what to look at before changing it.
 [[input]]
 name = "ffmpeg"
-version = "n9.1-7-gb19b76de55-20261130"
+version = "9.1-37-g7f29bba21b-soxr-zlib"
 target = "windows-x64"
-url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip"
-sha256 = "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7"
-bytes = 82792900
+file = "ffmpeg-9.1-37-g7f29bba21b-soxr-zlib-windows-x64.zip"
+made_by = "packaging/ffmpeg/make_zip.py"
+sha256 = "adc3c0cef9316b8fce71466e040f0327f2c45ab80dda90b4f358a8da13c4a93e"
+bytes = 31205854
 to = "engines/ffmpeg"
-strip = 2
-keep = ["ffmpeg.exe", "ffprobe.exe", "*.dll"]
-licence = "LGPL-3.0-or-later"
-own_tests_only = "its DLLs hold some ninety other libraries, whose licence notices the bundle lacks (README.md)"
+strip = 1
+keep = ["*.exe", "*.dll"]
+licence = "LGPL-2.1-or-later"
 
-# The sources that go with that ffmpeg. GitHub makes these archives when asked: if its bytes ever change, take the copy
-# attached to the last release.
+# GitHub makes this archive when asked: if its bytes ever change, take the copy attached to the last release
 [[input]]
 name = "ffmpeg-source"
-version = "b19b76de5528db185d0887a931957afbb16d3194"
+version = "7f29bba21bd3630cef69bb74ee5e5eda4450410d"
 target = "windows-x64"
-url = "https://github.com/FFmpeg/FFmpeg/archive/b19b76de5528db185d0887a931957afbb16d3194.tar.gz"
-sha256 = "aab7b57247ee1720666494eb857fe779e43ff41284c897ac08f9b64de5b0b3e5"
-bytes = 18036323
-attach = true
+url = "https://github.com/FFmpeg/FFmpeg/archive/7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz"
+sha256 = "924640a1ec6ce871d74f0866179cbf8a167b72be0e72daf712d1927808bbbaba"
+bytes = 18039978
+attach = "FFmpeg-7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz"
 
 [[input]]
-name = "ffmpeg-build-scripts"
-version = "autobuild-2026-11-30-12-45"
+name = "soxr-source"
+version = "0.1.3"
 target = "windows-x64"
-url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/archive/refs/tags/autobuild-2026-11-30-12-45.tar.gz"
-sha256 = "f2bf130cc0238b78bf3ac4860169a3b9d6274ae300d119ededed3cbb897c2f6d"
-bytes = 119529
-attach = true
+url = "https://downloads.sourceforge.net/project/soxr/soxr-0.1.3-Source.tar.xz"
+sha256 = "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
+bytes = 94384
+attach = "soxr-0.1.3-Source.tar.xz"
+
+[[input]]
+name = "zlib-source"
+version = "1.3.2"
+target = "windows-x64"
+url = "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz"
+sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
+bytes = 1502830
+attach = "zlib-1.3.2.tar.gz"
 
 # What is left out of the wheels: no code of the core reaches it, and its paths are too long for Windows' Extract All.
 # drop: paths in site-packages, each of which must match something. drop_named: names of files and folders at any depth
@@ -256,8 +264,8 @@ microsoft = [
 # component when the folder has another. The build stops when one has none, or when a text is missing. A text is from
 #   a path              the bundle itself
 #   wheels:<path>       its site-packages
-#   <input>:<path>      the archive of that input
 #   packaging:<path>    packaging/licences/, for the texts that no input holds
+#   ffmpeg-recipe:<path>   packaging/ffmpeg/
 # A folder is taken whole; * stands for a version number. The repository's own licence goes to local-transcribe/.
 
 [[licences]]
@@ -341,7 +349,11 @@ texts = [
 [[licences]]
 folder = "ffmpeg"
 target = "windows-x64"
-texts = ["ffmpeg:*/LICENSE.txt", "packaging:GPL-3.0.txt", "packaging:ffmpeg/SOURCES.txt"]
+texts = [
+    "packaging:ffmpeg/LGPL-2.1.txt", "packaging:ffmpeg/NOTICES.txt", "packaging:ffmpeg/SOURCES.txt",
+    "ffmpeg-recipe:Dockerfile", "ffmpeg-recipe:build.sh", "ffmpeg-recipe:sources.sha256",
+    "packaging:GPL-3.0.txt", "packaging:GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt",
+]
 
 [[licences]]
 folder = "launcher"

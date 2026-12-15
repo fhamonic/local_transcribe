@@ -1,26 +1,39 @@
-Where the source of ffmpeg is
-=============================
+Where the source of this ffmpeg is
+==================================
 
-engines/ffmpeg holds ffmpeg.exe, ffprobe.exe and their DLLs, unchanged, from this build of the FFmpeg-Builds project:
+engines\ffmpeg holds ffmpeg.exe, ffprobe.exe and six DLLs. This project built them from FFmpeg, the SoX Resampler
+library and zlib, and from no other library. They are free software, under the GNU Lesser General Public License,
+version 2.1 or later (LGPL-2.1.txt, beside this file). You may copy, change and pass them on under its terms. They
+come without any warranty. local-transcribe starts them as separate programs, and is itself under another licence, the
+Apache License 2.0.
 
-  {build}
+Their complete source is on the page that offers this bundle for download, next to the bundle: these three archives,
+exactly as their authors published them, and the recipe that built the programs from them.
 
-They are under the GNU Lesser General Public License, version 3 or later (LICENSE.txt beside this file), which is the
-GNU General Public License, version 3 (GPL-3.0.txt) with more permissions. You may replace these files with a build of
-your own that has the same names.
+  FFmpeg, release branch 9.1, commit 7f29bba21bd3630cef69bb74ee5e5eda4450410d
+    FFmpeg-7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz, 18039978 bytes
+    sha256 924640a1ec6ce871d74f0866179cbf8a167b72be0e72daf712d1927808bbbaba
+    https://github.com/FFmpeg/FFmpeg/archive/7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz
 
-The source:
+  SoX Resampler library (libsoxr) 0.1.3
+    soxr-0.1.3-Source.tar.xz, 94384 bytes
+    sha256 b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889
+    https://downloads.sourceforge.net/project/soxr/soxr-0.1.3-Source.tar.xz
 
-  FFmpeg, commit {ffmpeg}
-    https://git.ffmpeg.org/ffmpeg.git, https://github.com/FFmpeg/FFmpeg
-  the scripts that built it, tag {scripts}
-    https://github.com/FFmpeg-Builds/FFmpeg-Builds
+  zlib 1.3.2
+    zlib-1.3.2.tar.gz, 1502830 bytes
+    sha256 bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
+    https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
 
-The release page that offers this bundle offers both archives too, next to it:
+The recipe is the files Dockerfile, build.sh and sources.sha256, beside this file. The Dockerfile makes an image with
+the compilers, build.sh compiles in it, and its first lines give the two commands. Run again, it gave the same
+programs, byte for byte.
 
-  {attached}
+No source file was changed. build.sh writes the file FF_VERSION, which gives this build its name,
+9.1-37-g7f29bba21b-soxr-zlib. It chooses what FFmpeg compiles: no part under the GPL, and no network.
 
-The other libraries inside the DLLs, as those scripts name them: each with its repository and its commit or tag. The
-list is of every variant and system the scripts build, so some of these libraries are not in this build.
+You may use an ffmpeg of your own instead: replace the files of engines\ffmpeg, or set the variable LT_FFMPEG_DIR to
+the folder that holds yours. It needs the SoX resampler (--enable-libsoxr).
 
-{libraries}
+If you pass these programs on, pass on this folder with them. The licence also asks you to offer their source from the
+same place: the three archives and the recipe.

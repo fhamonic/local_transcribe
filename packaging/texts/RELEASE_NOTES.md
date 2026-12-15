@@ -24,5 +24,6 @@ tar -xzf local-transcribe-{version}-linux-x64.tar.gz
 The first run downloads the models: about 3.2 GB with a graphics card, 1 GB without. `README.txt`, in each archive, says
 what else is needed, what to send with a report, and how to remove it all.
 
-`SHA256SUMS` gives the sha256 of every file here. The `ffmpeg-` archives are the sources of the ffmpeg in the Windows
-zip; you do not need them to run it.
+`SHA256SUMS` gives the sha256 of every file here. The Windows zip holds an ffmpeg that is under the GNU Lesser General
+Public License, version 2.1 or later. Its source is here too: the `FFmpeg-`, `soxr-` and `zlib-` archives, with
+`Dockerfile`, `build.sh` and `sources.sha256`, which build it. You do not need them to run anything.
