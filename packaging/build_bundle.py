@@ -11,6 +11,7 @@ import argparse
 import fnmatch
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -198,8 +199,11 @@ def put(root: Path, e: Entry) -> None:
     if path.exists() or path.is_symlink():
         raise Problem(f"two files for {e.path}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Resolved, not read: a link can leave the bundle through another link
+    if not path.parent.resolve().is_relative_to(root.resolve()):
+        raise Problem(f"{e.path} would be written outside the bundle")
     if e.link is not None:
-        if posixpath.normpath(posixpath.join(posixpath.dirname(e.path), e.link)).startswith(("..", "/")):
+        if not (path.parent / e.link).resolve().is_relative_to(root.resolve()):
             raise Problem(f"{e.path} is a link that leaves the bundle: {e.link}")
         path.symlink_to(e.link)
         return
@@ -281,6 +285,7 @@ def install_wheels(root: Path, target: str, lock: dict, downloads: Downloads) ->
     """Unpacks the wheels in site-packages, which is all that installing them would do. Returns them as bundle.json's
     components, each with the licence its wheel declares."""
     drop, named, components = lock["wheels"]["drop"], lock["wheels"]["drop_named"], []
+    unused = set(drop)
     for i in inputs(lock, target):
         if i not in lock["packages"]:
             continue
@@ -292,13 +297,16 @@ def install_wheels(root: Path, target: str, lock: dict, downloads: Downloads) ->
             if e.path.endswith(".dist-info/METADATA"):
                 metadata = HeaderParser().parsestr(e.content.decode("utf-8"))
                 licence = metadata["License-Expression"] or metadata["License"]
-            if matching(e.path, drop) or any(fnmatch.fnmatchcase(part, p) for part in below
-                                             for p in named.get(top, [])):
+            found = matching(e.path, drop)
+            unused.difference_update(found)
+            if found or any(fnmatch.fnmatchcase(part, p) for part in below for p in named.get(top, [])):
                 continue
             put(root, Entry(f"{LIB[target]}/site-packages/{e.path}", e.content, e.link, e.executable))
         if not licence:
             raise Problem(f"{title(i)}: its wheel declares no licence")
         components.append(component(i, licence))
+    if unused:
+        raise Problem(f"bundle.lock.toml: no wheel for {target} has anything that matches {', '.join(sorted(unused))}")
     return components
 
 
@@ -323,7 +331,8 @@ build_meta.build_wheel(sys.argv[2])"""
 def core_wheel(source: Source, setuptools: Path, work: Path) -> Path:
     """The core's wheel, built by the lock file's setuptools from git's copy of core/: the files lying about in the
     working tree cannot enter it."""
-    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", source.tree, "core"))) as t:
+    files = git("-c", "core.autocrlf=false", "archive", "--format=tar", source.tree, "core")
+    with tarfile.open(fileobj=io.BytesIO(files)) as t:
         t.extractall(work / "source", filter="data")
     with zipfile.ZipFile(setuptools) as z:
         z.extractall(work / "setuptools")
@@ -594,15 +603,20 @@ def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) 
     setuptools = downloads.path(the_input(lock, "setuptools", LINUX))
     wheel = core_wheel(source, setuptools, work)
     args.out.mkdir(parents=True, exist_ok=True)
-    given = [build(target, lock, downloads, source, wheel, args.for_own_tests, work, args.out) for target in targets]
-    for i in inputs(lock, *targets):
-        if i.get("attach"):
-            given.append(args.out / attached_name(i))
-            shutil.copyfile(downloads.path(i), given[-1])
-    sums = "".join(f"{sha256(p)}  {p.name}\n" for p in sorted(given))
-    (args.out / "SHA256SUMS").write_text(sums, encoding="utf-8")
-    (args.out / "RELEASE_NOTES.md").write_text(filled("RELEASE_NOTES.md", source.version(), args.for_own_tests),
+    # Moved to --out once all are whole: a build that stops leaves no archive there that only looks like one
+    with tempfile.TemporaryDirectory(prefix="unfinished-", dir=args.out) as folder:
+        made = Path(folder)
+        given = [build(target, lock, downloads, source, wheel, args.for_own_tests, work, made) for target in targets]
+        for i in inputs(lock, *targets):
+            if i.get("attach"):
+                given.append(made / attached_name(i))
+                shutil.copyfile(downloads.path(i), given[-1])
+        sums = "".join(f"{sha256(p)}  {p.name}\n" for p in sorted(given))
+        (made / "SHA256SUMS").write_text(sums, encoding="utf-8")
+        (made / "RELEASE_NOTES.md").write_text(filled("RELEASE_NOTES.md", source.version(), args.for_own_tests),
                                                encoding="utf-8")
+        for p in sorted(made.iterdir()):
+            p.rename(args.out / p.name)
     print(sums, end="")
 
 
@@ -644,17 +658,19 @@ def main() -> int:
             build_all(args, lock, source, targets, args.inside)
             return 0
         downloads = Downloads(args.downloads)
-        for i in inputs(lock, LINUX, *targets):
+        python = the_input(lock, "python", LINUX)
+        for i in [python, *inputs(lock, *targets)]:
             downloads.fetch(i)
         with tempfile.TemporaryDirectory(prefix="bundle-") as work:
-            python = the_input(lock, "python", LINUX)
             for e in entries(downloads.path(python), python["strip"]):
                 put(Path(work) / "python", e)
             return subprocess.run([f"{work}/python/bin/python3.12", "-I", "-B", str(HERE / "build_bundle.py"),
                                    *sys.argv[1:], "--inside", work]).returncode
-    except Problem as e:
+    except (Problem, OSError, http.client.HTTPException) as e:  # a full disk, a connection that breaks
         print(f"error: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":

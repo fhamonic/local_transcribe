@@ -57,7 +57,7 @@ that changes has a new one.
    DLL, or holds a file of Microsoft's, that the lock file does not list. Read what changed before you change the list.
 3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
    named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank. Python's
-   archive leaves out the licences of the libraries linked into it: take `licenses/` of the same release's
+   archive leaves out the licences of the libraries linked into it: take `python/licenses/` of the same release's
    `pgo+lto-full` archive again, for [licences/python/](licences/python/).
 
 Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more

@@ -1,0 +1,2 @@
+# A build must not depend on the line ends that git is set to write: the files here are packed as they are
+* -text

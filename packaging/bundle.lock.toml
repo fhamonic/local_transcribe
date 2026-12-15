@@ -155,7 +155,8 @@ bytes = 119529
 attach = true
 
 # What is left out of the wheels: no code of the core reaches it, and its paths are too long for Windows' Extract All.
-# drop: paths in site-packages; drop_named: names of files and folders at any depth of a package
+# drop: paths in site-packages, each of which must match something. drop_named: names of files and folders at any depth
+# of a package.
 [wheels]
 drop = [
     "onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools", "onnxruntime/datasets",
