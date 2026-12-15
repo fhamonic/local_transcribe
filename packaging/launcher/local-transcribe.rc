@@ -1,0 +1,24 @@
+#include <winver.h>
+1 24 "local-transcribe.manifest"
+1 VERSIONINFO
+FILEVERSION VERSION_COMMAS
+PRODUCTVERSION VERSION_COMMAS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "local-transcribe"
+      VALUE "ProductName", "local-transcribe"
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "ProductVersion", VERSION_TEXT
+      VALUE "OriginalFilename", "local-transcribe.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END
