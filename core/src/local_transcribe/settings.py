@@ -395,8 +395,8 @@ _HEADER = """\
 # are. The program reads its defaults, then the data folder's settings.toml (every video), then the
 # video's profile, then the project folder's settings.toml (that video), then the options of
 # `transcribe`: a value set later wins. The next run {next_run}
-# A subtitles or text file you edited is kept as it is. `local-transcribe settings VIDEO` shows the
-# values in effect for a video, and `local-transcribe settings` for every video.
+# A subtitles or text file you edited is kept as it is. The command `settings VIDEO` shows the
+# values in effect for a video, and `settings` alone for every video.
 #
 # Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
 
@@ -405,7 +405,7 @@ _SCOPES = {
     EVERY: ("every video: the data folder's settings.toml",
             "A value set here applies to every video, unless its profile or its project folder sets it too."),
     PROFILE: ("a kind of video: a profile, whose name is this file's", """\
-`local-transcribe transcribe VIDEO --profile NAME` takes the values set here, and the video's
+The command `transcribe VIDEO --profile NAME` takes the values set here, and the video's
 # project keeps them as they are then: after a change here, give --profile again to a video that is
 # to take it. Set what you know of these videos, and what you want of them:
 #

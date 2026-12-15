@@ -366,7 +366,7 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
     body = shipped[shipped.index("\n[") + 1:]
     every = "A value set here applies to every video, unless its profile or its project folder sets it too."
     one = "A value set here applies to this video only, over its profile and the data folder's settings.toml."
-    kind = ("`local-transcribe transcribe VIDEO --profile NAME` takes the values set here, and the video's\n# project "
+    kind = ("The command `transcribe VIDEO --profile NAME` takes the values set here, and the video's\n# project "
             "keeps them as they are then: after a change here, give --profile again to a video that is\n# to take it. "
             "Set what you know of these videos, and what you want of them:")
     for which, subject, scope in ((settings.EVERY, "every video: the data folder's settings.toml", every),
@@ -384,6 +384,8 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
         # A plain run takes the project's copy of a profile, not what its file says by now
         assert ("The next run of a video writes its subtitles" in header) == (which != settings.PROFILE)
         assert ("The next run with --profile NAME writes a video's" in header) == (which == settings.PROFILE)
+        # A command is told without the program's name, which is no command in a bundle: it is not on the PATH
+        assert "The command `settings VIDEO` shows" in header and "`local-transcribe" not in template
         assert re.sub(r"(?m)^# (\w+ = )", r"\1", template[len(header):]) == body
         assert max(len(line) for line in template.splitlines()) <= 100
 

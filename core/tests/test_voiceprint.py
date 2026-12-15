@@ -16,8 +16,9 @@ from pathlib import Path
 import pytest
 import requests
 
-from conftest import NO_EXTRA, voices_extra_or_skip
-from local_transcribe import cli, diarize, library, media, models, settings, steps, voiceprint
+from conftest import NO_EXTRA, make_bundle, voices_extra_or_skip
+from local_transcribe import (cli, diarize, library, media, models, settings, steps, vcruntime,
+                              voiceprint)
 from local_transcribe.pipeline import render, voiceprints_step
 from local_transcribe.voiceprint import CACHED, LITTLE_SPEECH
 from test_pipeline import (diarization_json, project, run, stand_in_embedder, stand_in_row)  # noqa: F401  run
@@ -289,6 +290,13 @@ def test_a_package_missing_for_real_is_said_the_same_way(monkeypatch):
     monkeypatch.setitem(sys.modules, "numpy", None)  # import then raises ModuleNotFoundError
     with pytest.raises(voiceprint.VoicesUnavailable, match=f"^{re.escape(f'{NO_EXTRA} (no numpy): {HINT}')}$"):
         voiceprint.Embedder.versions()
+
+
+def test_in_a_bundle_which_has_no_pip_a_missing_package_means_extracting_it_again(monkeypatch, tmp_path):
+    make_bundle(tmp_path / "bundle", monkeypatch)
+    monkeypatch.setattr(vcruntime, "unfit_for_onnxruntime", lambda: None)  # this bundle holds no runtime either
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    assert cli.voiceprints_line() == f"voiceprints: numpy is missing. {vcruntime.EXTRACT}"
 
 
 def test_the_hint_names_the_packages_of_the_voices_extra():

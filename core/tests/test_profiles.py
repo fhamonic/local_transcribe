@@ -105,7 +105,7 @@ def test_an_unknown_profile_is_refused_with_those_there_are(data):
         with pytest.raises(ValueError) as e:
             profiles.find(name)
         return str(e.value)
-    folder, writes = data / "profiles", "; local-transcribe settings --profile NAME writes one"
+    folder, writes = data / "profiles", "; settings --profile NAME writes one"
     assert refusal("podcats") == f"no profile podcats in {folder}: there is none yet{writes}"
     write(folder / "podcast.toml", "")
     # None of these is one
@@ -177,7 +177,7 @@ def test_profiles_are_listed_with_what_they_set_and_why_they_cannot_be_used(data
         assert cli.main(["profiles"]) == 0
         return capsys.readouterr().out.splitlines()
     folder = data / "profiles"
-    assert listed() == [f"{folder}: no profile yet; local-transcribe settings --profile NAME writes one"]
+    assert listed() == [f"{folder}: no profile yet; settings --profile NAME writes one"]
     assert not data.exists()
     write(folder / "podcast.toml", PODCAST.replace("Quibbix", "Quibbix, " * 8 + "Trellum"))
     podcast = ('podcast: transcribe.language = "en", transcribe.prompt = "Zorblat, ' + "Quibbix, " * 8 + 'Trellum", '

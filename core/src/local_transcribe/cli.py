@@ -234,7 +234,7 @@ def main(argv=None) -> int:
         p = parser()
         if not argv:  # a double click on the executable
             p.print_help(sys.stderr)
-            console.report("\nDrop a video on this program, or give it one: local-transcribe VIDEO")
+            console.report("\nDrop a video on this program, or start it in a terminal with a video's path.")
             return 2
         if not_one_file:
             console.report("error: one video at a time: drop or give a single file, not several and not a folder")
@@ -333,7 +333,7 @@ def show_profiles() -> int:
     if found:
         print(f"{profiles.folder()}: {len(found)} profile{'s' if len(found) > 1 else ''}")
     else:
-        print(f"{profiles.folder()}: no profile yet; local-transcribe settings --profile NAME writes one")
+        print(f"{profiles.folder()}: no profile yet; settings --profile NAME writes one")
     for p in found:
         values = ", ".join(f"{section}.{key} = {settings.shown(value)}" for section, table in p.values.items()
                            for key, value in table.items())

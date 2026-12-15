@@ -200,7 +200,7 @@ name_min_speech_ms = 10000
 # or it is refused, unless the command says that it is theirs (--same-person): two people may share
 # a name. On Milestone 0's recordings, 0 of 342 samples of one person would have been refused, and
 # the only other person scoring above it was the guest that listening found to be the same person.
-# `local-transcribe voices list` points out a sample under it against the person's others. Raising
+# `voices list` points out a sample under it against the person's others. Raising
 # it refuses more samples, the person's own included, which then need --same-person, and the list
 # points out more; lowering it lets in more of another person's voice (a shared name, or a wrong
 # one), and each such sample moves the voice the person is recognised by. From 0.3 to 0.95.

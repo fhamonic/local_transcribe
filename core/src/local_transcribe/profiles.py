@@ -40,8 +40,7 @@ def find(name: str) -> settings.Profile:
     if library.key(name) not in files:
         names = [unicodedata.normalize("NFC", same[0].stem) for same in files.values()]
         there = f"there {'is' if len(names) == 1 else 'are'} {settings.listed(names)}" if names else "there is none yet"
-        raise ValueError(f"no profile {name} in {folder()}: {there}; local-transcribe settings --profile NAME writes "
-                         "one")
+        raise ValueError(f"no profile {name} in {folder()}: {there}; settings --profile NAME writes one")
     return settings.read_profile(_only(files[library.key(name)]))
 
 

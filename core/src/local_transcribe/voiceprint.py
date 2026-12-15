@@ -10,7 +10,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from local_transcribe import vcruntime
+from local_transcribe import paths, vcruntime
 
 MODEL = "wespeaker-resnet34-lm"  # its name in models.json
 # The model and the features: a voiceprint made under another recipe is never compared with these
@@ -186,6 +186,8 @@ def _packages() -> list:
         except ModuleNotFoundError as e:
             if e.name != module:  # one of its own imports
                 raise VoicesUnavailable(f"{distribution} cannot be loaded: {e}") from e
+            if paths.app_dir() is not None:  # a bundle has no pip
+                raise VoicesUnavailable(f"{distribution} is missing. {vcruntime.EXTRACT}") from e
             raise VoicesUnavailable(NOT_INSTALLED.format(f"no {distribution}")) from e
         except (ImportError, OSError) as e:  # a library it needs, which Windows may lack (onnxruntime's DLLs)
             raise VoicesUnavailable(f"{distribution} cannot be loaded: {e}") from e
