@@ -108,8 +108,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 
       # [W-REL] lines 223-226 zip build/bin/Release with Compress-Archive; here only whisper-server.exe and the DLLs it
-      # loads, LICENSE, the VC++ and OpenMP runtimes with VC_RUNTIME.txt (their licence note), DEPENDENTS.txt
-      # (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt.
+      # loads, LICENSE, DEPENDENTS.txt (dumpbin /dependents of every exe and dll) and BUILD_INFO.txt. Microsoft's Visual
+      # C++ and OpenMP runtimes are not in it: only a licensed user of Visual Studio may hand them out, and the runner's
+      # licence is GitHub's. Whoever runs the files installs them from Microsoft.
       # ggml-vulkan.dll and ggml-cpu-*.dll are loaded at run time and their load failures are silent, so a zip without
       # them would run on the CPU without saying so: the step fails instead.
       - name: Pack
@@ -151,54 +152,12 @@ jobs:
             if (-not $v -or [version]$v -ne $linkerVersion) { throw "$f was linked by $v, not by the toolset $toolset" }
           }
 
-          # The runtimes come from the same Visual Studio: VC\Redist\MSVC\<version>\x64\Microsoft.VC<toolset>.CRT and
-          # .OpenMP. Microsoft supports a runtime of the toolset's major version with the same or a later minor one.
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $json = & $vswhere -all -products * -format json
           if ($LASTEXITCODE -ne 0) { throw "vswhere failed ($LASTEXITCODE)" }
           $vs = @(($json -join "`n" | ConvertFrom-Json) | Where-Object { $linker.StartsWith($_.installationPath + '\', [StringComparison]::OrdinalIgnoreCase) })
           if ($vs.Count -ne 1) { throw "vswhere lists $($vs.Count) Visual Studio instances holding $linker" }
           $vs = $vs[0]
-          $redists = foreach ($d in (Get-ChildItem "$($vs.installationPath)\VC\Redist\MSVC" -Directory)) {
-            $sub = @(Get-ChildItem "$($d.FullName)\x64" -Directory -ErrorAction SilentlyContinue)
-            $crt = @($sub | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.CRT$' })
-            $omp = @($sub | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.OpenMP$' })
-            if ($crt.Count -eq 1 -and $omp.Count -eq 1 -and (Test-Path "$($crt[0].FullName)\msvcp140.dll")) {
-              $fv = (Get-Item "$($crt[0].FullName)\msvcp140.dll").VersionInfo
-              [pscustomobject]@{
-                Version = [version]::new($fv.FileMajorPart, $fv.FileMinorPart, $fv.FileBuildPart, $fv.FilePrivatePart)
-                Crt = $crt[0].FullName
-                OpenMP = $omp[0].FullName
-              }
-            }
-          }
-          $redists | Format-Table Version, Crt, OpenMP -AutoSize | Out-String -Width 400 | Write-Output
-          $redist = $redists | Where-Object { $_.Version.Major -eq $linkerVersion.Major -and $_.Version.Minor -ge $linkerVersion.Minor } |
-            Sort-Object Version -Descending | Select-Object -First 1
-          if (-not $redist) {
-            $found = (Get-ChildItem "$($vs.installationPath)\VC\Redist\MSVC" -Name) -join ', '
-            throw "no x64 runtime of $linkerVersion or later in $($vs.installationPath)\VC\Redist\MSVC ($found)"
-          }
-          $runtime = @("$($redist.Crt)\msvcp140.dll", "$($redist.Crt)\vcruntime140.dll", "$($redist.Crt)\vcruntime140_1.dll", "$($redist.OpenMP)\vcomp140.dll")
-          foreach ($f in $runtime) {
-            $fv = (Get-Item $f).VersionInfo
-            if ([version]::new($fv.FileMajorPart, $fv.FileMinorPart) -lt $linkerVersion) { throw "$f is $($fv.FileVersion), older than the toolset $toolset" }
-            Copy-Item $f $name
-          }
-          @(
-            "msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll (Microsoft Visual C++ runtime) and vcomp140.dll (Microsoft"
-            "OpenMP runtime), version $($redist.Version). Copyright (c) Microsoft Corporation."
-            ""
-            "Copied unmodified from $($vs.displayName) $($vs.installationVersion):"
-            "  $($redist.Crt)"
-            "  $($redist.OpenMP)"
-            "They are Distributable Code of Visual Studio (the VC\redist folder in its REDIST list), redistributed under the"
-            "Microsoft Software License Terms for Visual Studio:"
-            "  https://learn.microsoft.com/visualstudio/releases/2026/redistribution"
-            "  https://visualstudio.microsoft.com/license-terms/"
-            ""
-            "The Universal C Runtime they use (api-ms-win-crt-*.dll) is part of Windows 10 and 11 and is not included."
-          ) | Out-File "$name\VC_RUNTIME.txt" -Encoding utf8
 
           $files = Get-ChildItem $name -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Sort-Object Name
           $deps = foreach ($f in $files) {
@@ -209,7 +168,7 @@ jobs:
           $shipped = $files | ForEach-Object { $_.Name.ToLower() }
           $outside = $deps | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1].ToLower() } } |
             Where-Object { $_ -notin $shipped } | Sort-Object -Unique
-          $summary = @("DLLs imported but not in this zip (from Windows; vulkan-1.dll from the GPU driver):") + @($outside | ForEach-Object { "  $_" }) +
+          $summary = @("DLLs imported but not in this zip (from Windows; vulkan-1.dll from the GPU driver; msvcp140.dll, vcruntime140*.dll and vcomp140.dll from Microsoft's Visual C++ Redistributable):") + @($outside | ForEach-Object { "  $_" }) +
             @("", "ggml-cpu-*.dll and ggml-vulkan.dll are not imported by any file: whisper-server loads them at start from its own folder.", "")
           ($summary + $deps) | Out-File "$name\DEPENDENTS.txt" -Encoding utf8
           $summary | Write-Output
@@ -220,7 +179,7 @@ jobs:
             "$($vs.displayName) $($vs.installationVersion), $((cmake --version)[0])"
             "compiler: cl $clVersion, $cl"
             "linker: $linkerVersion in the PE header of every built file, $linker"
-            "VC++ and OpenMP runtimes: $($redist.Version), $($redist.Crt) and $($redist.OpenMP)"
+            "needs Microsoft's Visual C++ Redistributable, not in this zip: https://aka.ms/vc14/vc_redist.x64.exe"
             "runner $env:ImageOS $env:ImageVersion, run $env:GITHUB_RUN_ID, $(Get-Date -Format o)"
             "flags: -A x64 -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON -DWHISPER_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS_INIT=/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"
           ) | Out-File "$name\BUILD_INFO.txt" -Encoding utf8
@@ -233,13 +192,13 @@ jobs:
           Add-Content $env:GITHUB_ENV "PACKAGE=$name.zip"
           Add-Content $env:GITHUB_ENV "PACKAGE_DIR=$name"
 
-      # Reads the zip itself. Every DLL its files import must be in it or come with Windows; vulkan-1.dll comes with the
-      # GPU driver and must not be shipped, since an app-local copy would be loaded instead of the driver's.
+      # Reads the zip itself. Every DLL its files import must be in it, come with Windows, or be one that the user
+      # installs: vulkan-1.dll with the GPU driver, whose place an app-local copy would take, and Microsoft's runtimes.
       - name: Check the zip
         run: |
-          $system = '^(api-ms-win-.+|kernel32|user32|advapi32|ws2_32|vulkan-1)\.dll$'
+          $system = '^(api-ms-win-.+|kernel32|user32|advapi32|ws2_32|vulkan-1|msvcp140|vcruntime140|vcruntime140_1|vcomp140)\.dll$'
           $expected = '^(whisper-server\.exe|whisper\.dll|ggml\.dll|ggml-base\.dll|ggml-vulkan\.dll|ggml-cpu-[a-z0-9]+\.dll|' +
-            'msvcp140\.dll|vcruntime140\.dll|vcruntime140_1\.dll|vcomp140\.dll|LICENSE|VC_RUNTIME\.txt|BUILD_INFO\.txt|DEPENDENTS\.txt)$'
+            'LICENSE|BUILD_INFO\.txt|DEPENDENTS\.txt)$'
           $unzipped = Join-Path $env:RUNNER_TEMP unzipped
           Expand-Archive $env:PACKAGE -DestinationPath $unzipped
           $top = @(Get-ChildItem $unzipped)
@@ -255,7 +214,7 @@ jobs:
               $listed[$file] = $true
             } elseif ($file -and $line -match '^\s+(\S+\.dll)\s*$') {
               $dll = $Matches[1]
-              if ($names -notcontains $dll -and $dll -notmatch $system) { $problems += "$file imports $dll, which is neither in the zip nor a Windows DLL" }
+              if ($names -notcontains $dll -and $dll -notmatch $system) { $problems += "$file imports $dll, which is neither in the zip, nor a Windows DLL, nor the user's to install" }
             }
           }
           $problems += @($names | Where-Object { $_ -match '\.(exe|dll)$' -and -not $listed.ContainsKey($_) } | ForEach-Object { "$_ has no section in DEPENDENTS.txt" })
@@ -263,7 +222,7 @@ jobs:
             $problems | ForEach-Object { "::error::$_" }
             throw "$($problems.Count) problems in $env:PACKAGE"
           }
-          "$($names.Count) files; every DLL they import is in the zip or comes with Windows"
+          "$($names.Count) files; every DLL they import is in the zip, comes with Windows or is the user's to install"
 
       # [L-REL] lines 1203-1207: upload the archive as it is (archive: false), not zipped again.
       - name: Upload
@@ -273,7 +232,8 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      # The runner has no GPU: this only shows that whisper-server starts with the DLLs of the zip.
+      # The runner has no GPU: this only shows that whisper-server starts with the DLLs of the zip and the runner's
+      # Visual C++ runtime.
       - name: Start test
         continue-on-error: true
         run: |
