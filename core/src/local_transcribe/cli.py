@@ -69,18 +69,24 @@ def time_range(text: str) -> tuple[int, int]:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="local-transcribe", description="Local transcription with word times.")
     sub = p.add_subparsers(dest="command", required=True)
-    t = sub.add_parser("transcribe", help="a video or audio file in, a project folder with subtitles out")
+    t = sub.add_parser("transcribe", help="a video or audio file in, a project folder with subtitles out",
+                       epilog="--prompt, --language, --model and --speakers count for this run alone: to keep a "
+                              "choice, write it in a settings file.")
     t.add_argument("source", type=Path)
     t.add_argument("-o", "--out", type=Path, help="project folder (default: <file name>.transcript next to the "
                                                   "source, or in the app's data folder if the source's is read-only)")
-    t.add_argument("--language", default="auto", choices=["auto", *whisper.LANGUAGES])
-    t.add_argument("--model", default="auto", choices=["auto", *pipeline.whisper_models()])
+    # Without a default, for what a settings file can say too: None then tells that the option is not given
+    t.add_argument("--language", choices=["auto", *whisper.LANGUAGES],
+                   help="the language spoken (default: the settings', auto unless they change it)")
+    t.add_argument("--model", choices=["auto", *pipeline.whisper_models()],
+                   help="the Whisper model (default: the settings', auto unless they change it)")
     t.add_argument("--device", default="auto", type=device,
                    help="auto, cpu, or gpu:N as `local-transcribe devices` lists them")
-    # Not default=True: the action then adds "(default: True)" to the help, on Python 3.10 at least
+    t.add_argument("--prompt", metavar="TEXT", help="names and terms of the video, spelt right and separated by "
+                                                    "commas, for Whisper to copy; it can make Whisper skip speech: see "
+                                                    "transcribe.prompt in a settings file (--prompt= for none)")
     t.add_argument("--speakers", action=argparse.BooleanOptionalAction,
-                   help="find who speaks when, with nemo-speech (default: on)")
-    t.set_defaults(speakers=True)
+                   help="find who speaks when, with nemo-speech (default: the settings', on unless they change it)")
     t.add_argument("--whisper-server", help="path of the whisper-server binary")
     t.add_argument("--nemo-speech", help="path of the nemo-speech binary, which finds the speakers")
     t.add_argument("--models-dir", type=Path, help="where models are kept (default: the app's data folder)")
@@ -305,7 +311,7 @@ def run(args, console: Console) -> int:
         return voices(args, console)
     server = paths.whisper_server(args.whisper_server)
     # Before anything is written or listed: a path given and not found is an error, not a run without speakers
-    nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", True) else None
+    nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", None) is not False else None
     if args.command == "devices":
         gpus = device_info.gpus(server, console.report)
         for n, gpu in enumerate(gpus):
@@ -319,5 +325,5 @@ def run(args, console: Console) -> int:
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
                               args.language, args.device, report=console.report, progress=console.progress,
-                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers)
+                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers, prompt=args.prompt)
     return 0

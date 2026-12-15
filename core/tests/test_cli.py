@@ -34,9 +34,9 @@ def stub(monkeypatch, tmp_path):
     s = SimpleNamespace(calls=[], body=lambda progress: None)
 
     def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, redo,
-                         nemo_bin, speakers):
+                         nemo_bin, speakers, prompt):
         s.calls.append(SimpleNamespace(source=source, out=out, model=model, language=language, device=device,
-                                       redo=redo, nemo_bin=nemo_bin, speakers=speakers))
+                                       redo=redo, nemo_bin=nemo_bin, speakers=speakers, prompt=prompt))
         s.body(progress)
         return Path("x.srt")
     monkeypatch.setattr(pipeline, "transcribe_video", transcribe_video)
@@ -79,14 +79,30 @@ def test_redo_is_off_unless_asked_and_its_help_says_what_it_replaces_on_the_cpu(
     assert "(on the CPU with --model auto, also one of the GPU model, then replaced by the CPU model's)" in help_text
 
 
+def test_an_option_a_settings_file_can_replace_is_none_when_it_is_not_given(stub, capsys, monkeypatch):
+    def given(*options) -> tuple:
+        assert cli.main(["transcribe", "talk.mp3", *options]) == 0
+        return tuple(getattr(stub.calls[-1], key) for key in ("language", "model", "prompt", "speakers"))
+    assert given() == (None, None, None, None)
+    assert given("--language", "auto", "--model", "auto", "--prompt=", "--speakers") == ("auto", "auto", "", True)
+    assert given("--prompt", "Zorblat, l'\u00e9t\u00e9") == (None, None, "Zorblat, l'\u00e9t\u00e9", None)
+    monkeypatch.setenv("COLUMNS", "1000")
+    with pytest.raises(SystemExit):
+        cli.main(["transcribe", "--help"])
+    help_text = capsys.readouterr().out
+    assert help_text.count("(default: the settings', auto unless they change it)") == 2
+    assert "default: None" not in help_text and "(default: the settings', on unless they change it)\n" in help_text
+
+
 def test_speakers_are_on_unless_turned_off_and_nemo_speech_is_found_before_anything_runs(stub, tmp_path, monkeypatch,
                                                                                          capsys):
     cli.main(["transcribe", "talk.mp3"])
-    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (True, None)  # not installed: the run warns
+    # None: as the settings say; nemo-speech is not installed, and the run warns
+    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (None, None)
     nemo = tmp_path / "nemo-speech"
     nemo.touch()
     cli.main(["transcribe", "talk.mp3", "--nemo-speech", str(nemo)])
-    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (True, nemo)
+    assert (stub.calls[-1].speakers, stub.calls[-1].nemo_bin) == (None, nemo)
     monkeypatch.setenv("LT_NEMO_SPEECH", str(nemo))
     cli.main(["transcribe", "talk.mp3"])
     assert stub.calls[-1].nemo_bin == nemo
@@ -460,6 +476,11 @@ def test_a_settings_file_that_cannot_be_used_ends_a_transcription_before_anythin
     assert cli.main(["transcribe", str(video)]) == 1
     assert capsys.readouterr().err == (f'error: {own}: speakers.name = "Speaker": {{letter}} must be in it once, where '
                                        "the speaker's letter goes, and no other { or }\n")
+    assert sorted(p for p in tmp_path.rglob("*")) == before
+    own.write_text("", encoding="utf-8")
+    assert cli.main(["transcribe", str(video), "--prompt", "Zorblat\0"]) == 1
+    assert capsys.readouterr().err == ('error: this run\'s options: transcribe.prompt = "Zorblat\\u0000": no control '
+                                       "character may be in it\n")
     assert sorted(p for p in tmp_path.rglob("*")) == before
 
 

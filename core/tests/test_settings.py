@@ -1,6 +1,6 @@
 """The settings: the defaults that come with the package, the users' files that change them (the data folder's, then
-a project folder's), what is refused and how it is said, the template the `settings` command writes, and the values
-reaching the subtitles, the text and the speakers."""
+a project folder's) and a run's options, what is refused and how it is said, the template the `settings` command writes,
+and the values reaching the subtitles, the text and the speakers."""
 import json
 import re
 from dataclasses import replace
@@ -33,6 +33,7 @@ def load(tmp_path: Path, user: str | bytes | None = None, project: str | bytes |
 
 def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants():
     assert settings.flat(settings.DEFAULTS) == {
+        "transcribe.language": "auto", "transcribe.model": "auto", "transcribe.prompt": "", "transcribe.speakers": True,
         "speakers.name": "Speaker {letter}", "speakers.nearest_ms": 500, "speakers.join_gap_ms": 2000,
         "speakers.unlabelled_warn_share": 0.02, "speakers.unlabelled_warn_min_words": 20,
         "subtitles.max_line": 42, "subtitles.min_cue_ms": 1000, "subtitles.max_cue_ms": 7000,
@@ -48,8 +49,11 @@ def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants
 
 
 def test_the_allowed_values():
-    ranges = {f"{s}.{k}": f.metadata.get("range") for s, keys in SECTIONS.items() for k, f in keys.items()}
-    assert ranges == {
+    allowed = {f"{s}.{k}": f.metadata.get("range", f.metadata.get("choices"))
+               for s, keys in SECTIONS.items() for k, f in keys.items()}
+    assert allowed == {
+        "transcribe.language": ("auto", "fr", "en"), "transcribe.prompt": None, "transcribe.speakers": None,
+        "transcribe.model": ("auto", "large-v3", "large-v3-turbo", "large-v3-turbo-q8_0"),
         "speakers.name": None, "speakers.nearest_ms": (0, 5000), "speakers.join_gap_ms": (0, 60000),
         "speakers.unlabelled_warn_share": (0, 1), "speakers.unlabelled_warn_min_words": (0, 1_000_000),
         "subtitles.max_line": (33, 80), "subtitles.min_cue_ms": (0, 30000), "subtitles.max_cue_ms": (1000, 30000),
@@ -61,6 +65,7 @@ def test_the_allowed_values():
 
 
 def test_the_shipped_file_explains_each_setting_and_says_its_range():
+    """Or its choices."""
     raw = SHIPPED.read_bytes()  # its line ends are the checkout's
     assert not raw.startswith(b"\xef\xbb\xbf")
     lines = raw.decode("utf-8").splitlines()
@@ -78,6 +83,9 @@ def test_the_shipped_file_explains_each_setting_and_says_its_range():
                 # Two have a setting for their highest
                 high = {"min_cue_ms": "max_cue_ms", "ask_min_score": "name_min_score"}.get(key, high)
                 assert " ".join(above).endswith(f"From {low} to {high}.")
+            elif "choices" in f.metadata:
+                *others, last = (f'"{choice}"' for choice in f.metadata["choices"])
+                assert " ".join(above).endswith(f"One of {', '.join(others)} and {last}.")
 
 
 def test_without_files_every_setting_is_its_default(tmp_path):
@@ -99,11 +107,45 @@ def test_the_project_folders_file_wins_over_the_data_folders_and_each_value_name
                                 ("subtitles.max_line", 36, user)]
 
 
+def test_a_runs_options_win_over_the_files_and_one_not_given_leaves_them(tmp_path):
+    user = write(tmp_path / "data/settings.toml",
+                 '[transcribe]\nlanguage = "fr"\nmodel = "large-v3"\nprompt = "Zorblat"\nspeakers = true\n')
+    project = write(tmp_path / "project/settings.toml", "[transcribe]\nspeakers = false\n")
+    chosen = settings.load(user, project, options={"language": None, "model": None, "prompt": None, "speakers": None})
+    assert chosen.settings.transcribe == settings.Transcribe("fr", "large-v3", "Zorblat", False)
+    assert chosen.origins == {"transcribe.language": user, "transcribe.model": user, "transcribe.prompt": user,
+                              "transcribe.speakers": project}
+    # The defaults, given, win too
+    chosen = settings.load(user, project, options={"language": "auto", "model": None, "prompt": "", "speakers": True})
+    assert chosen.settings.transcribe == settings.Transcribe("auto", "large-v3", "", True)
+    assert chosen.origins == {"transcribe.language": settings.THIS_RUN, "transcribe.model": user,
+                              "transcribe.prompt": settings.THIS_RUN, "transcribe.speakers": settings.THIS_RUN}
+    assert chosen.changed() == [("transcribe.model", "large-v3", user)]
+    with pytest.raises(SettingsError) as e:
+        settings.load(user, project, options={"language": "de"})
+    assert str(e.value) == 'this run\'s options: transcribe.language = "de": "auto", "fr" or "en" is wanted'
+
+
+def test_a_prompt_is_kept_in_one_form_and_a_long_text_is_cut_in_the_messages(tmp_path):
+    chosen = load(tmp_path, project='[transcribe]\nprompt = """\nZorblat,\n  l\'e\u0301te\u0301 """\n')
+    assert chosen.settings.transcribe.prompt == "Zorblat, l'\u00e9t\u00e9"
+    assert settings.brief("x" * 60) == f'"{"x" * 60}"' and settings.brief("x" * 61) == f'"{"x" * 57}..."'
+    assert settings.brief(10 ** 70) == settings.shown(10 ** 70)
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, project=f'[transcribe]\nprompt = "{"Zorblat " * 100}"\n')
+    assert str(e.value) == (f"{tmp_path / 'project/settings.toml'}: transcribe.prompt = \"{'Zorblat ' * 7}Z...\": it "
+                            "is too long for Whisper, which would drop its beginning: remove about 360 of its 799 "
+                            "characters (400 tokens, 223 at most)")
+
+
 def test_the_view_gives_every_setting_its_value_its_file_and_the_values_allowed(tmp_path):
     chosen = load(tmp_path, user="[subtitles]\nmax_line = 36\n", project='[speakers]\nname = "Voix {letter}"\n')
     rows = settings.view(chosen)
     assert [row.name for row in rows] == list(settings.flat(settings.DEFAULTS))
     shown = {row.name: (row.value, row.origin, row.range) for row in rows}
+    assert {row.name: row.choices for row in rows if row.choices} == {
+        "transcribe.language": ("auto", "fr", "en"),
+        "transcribe.model": ("auto", "large-v3", "large-v3-turbo", "large-v3-turbo-q8_0")}
     assert shown["subtitles.max_line"] == (36, tmp_path / "data/settings.toml", (33, 80))
     assert shown["speakers.name"] == ("Voix {letter}", tmp_path / "project/settings.toml", None)
     assert shown["voices.name_min_score"] == (0.6, None, (0.3, 0.95))
@@ -122,10 +164,10 @@ def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
                                      "without them"),
     ("[speakers]\njoin_gap_ms = 1000\njoin_gap_ms = 2000\n", "Cannot overwrite a value (at line 3, column 19)"),
     ("join_gap_ms = 1000\n[speakers]\n", "join_gap_ms = 1000 is outside a section: it goes under [speakers]"),
-    ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [speakers], [subtitles], [text] and "
-                     "[voices]"),
-    ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [speakers], [subtitles], "
-                                           "[text] and [voices]"),
+    ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [transcribe], [speakers], [subtitles], "
+                     "[text] and [voices]"),
+    ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [transcribe], [speakers], "
+                                           "[subtitles], [text] and [voices]"),
     ("[subtitles]\nmax_lines = 2\n", "unknown setting max_lines in [subtitles]: the settings of [subtitles] are "
                                      "max_line, min_cue_ms and max_cue_ms"),
     ("[speakers]\nmax_line = 30\n", "unknown setting max_line in [speakers] (max_line goes under [subtitles]): the "
@@ -146,6 +188,14 @@ def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
     ("[speakers]\nname = 5\n", 'speakers.name = 5: text in double quotes is wanted, with {letter} in it once, such '
                                'as "Speaker {letter}"'),
     ("[speakers]\nname = [\"A {letter}\"]\n", "speakers.name = an array: text in double quotes"),
+    ("speakers = false\n", "speakers = false is outside a section: it goes under [transcribe]"),
+    ("[transcribe]\nlanguage = \"french\"\n", 'transcribe.language = "french": "auto", "fr" or "en" is wanted'),
+    ("[transcribe]\nmodel = 3\n", 'transcribe.model = 3: "auto", "large-v3", "large-v3-turbo" or "large-v3-turbo-q8_0" '
+                                  "is wanted"),
+    ("[transcribe]\nprompt = [\"Zorblat\"]\n", "transcribe.prompt = an array: text in double quotes is wanted, such as "
+                                              '"Zorblat, Quibbix, Trellum"'),
+    ("[transcribe]\nspeakers = \"false\"\n", 'transcribe.speakers = "false": true or false is wanted, without quotes'),
+    ("[transcribe]\nspeakers = 0\n", "transcribe.speakers = 0: true or false is wanted, without quotes"),
 ])
 def test_a_file_that_cannot_be_used_is_refused_with_its_path_the_setting_and_what_is_allowed(tmp_path, content,
                                                                                                message):
@@ -276,7 +326,8 @@ def uncommented(template: str, key: str, value: str) -> str:
     return template.replace(line + "\n", f"{key} = {value}\n")
 
 
-OTHER = {"name": '"Voix {letter}"', "unlabelled_warn_share": "0.5", "max_line": "60", "min_cue_ms": "700",
+OTHER = {"language": '"fr"', "model": '"large-v3"', "prompt": '"Zorblat"', "speakers": "false",
+         "name": '"Voix {letter}"', "unlabelled_warn_share": "0.5", "max_line": "60", "min_cue_ms": "700",
          "name_min_score": "0.7", "name_min_lead": "0.2", "ask_min_score": "0.55", "name_min_speech_ms": "20000",
          "same_person_min_score": "0.7", "twin_min_score": "0.7", "twin_max_overlap_share": "0.2"}
 
@@ -414,6 +465,7 @@ def test_the_unlabelled_warning_takes_its_share_and_minimum():
 
 
 CHANGED = settings.Settings(
+    settings.DEFAULTS.transcribe,
     settings.Speakers("Voix {letter}", nearest_ms=200, join_gap_ms=0, unlabelled_warn_share=0.1,
                       unlabelled_warn_min_words=1),
     settings.Subtitles(max_line=33, min_cue_ms=100, max_cue_ms=2000),

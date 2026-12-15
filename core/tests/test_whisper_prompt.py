@@ -63,6 +63,7 @@ def test_the_vocabulary_is_not_read_without_a_prompt(monkeypatch):
     monkeypatch.setattr(whisper_prompt, "_vocabulary", read)
     assert whisper_prompt.error("") is None
     assert whisper_prompt.keyed("") == whisper_prompt.fields("") == {}
+    assert settings.load(None, options={"prompt": " "}).settings.transcribe.prompt == ""
     # Nor for a key, which is made before anything is counted
     assert whisper_prompt.keyed("Zorblat") == {"prompt": "Zorblat", "carry_initial_prompt": "true",
                                                "max_context": "prompt+1"}

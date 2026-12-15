@@ -52,7 +52,7 @@ param(
     [string]$Core = 'core.zip',
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
-    [string]$ExpectUnit = '839 passed, 267 skipped, 15 deselected',
+    [string]$ExpectUnit = '848 passed, 268 skipped, 15 deselected',
     [string]$ExpectEngine = '15 passed'
 )
 
@@ -864,9 +864,9 @@ Step 'w6' {
     Remove-Item $toml, (Join-Path $env:LT_DATA_DIR 'settings.toml')
     [void](LT @('transcribe', $Sample, '-o', $f) 'w6_settings.txt' -Append)
     Write-Text 'w6_settings.txt' $facts -Append
-    $eighteen = @($a.Lines | Where-Object { $_ -match '  \((default|from )' }).Count
+    $settings = @($a.Lines | Where-Object { $_ -match '  \((default|from )' }).Count
     $refused = ($d.Lines -match 'unknown setting max_line in \[voices\] \(max_line goes under \[subtitles\]\)').Count -gt 0
-    Check 'w6' (($c.Code -eq 0) -and $int -gt 30 -and $spk -eq 0 -and $d.Code -eq 1 -and $untouched -and $refused -and $listed -eq 0 -and $eighteen -eq 18) "$eighteen settings listed; $($facts -join '; ')" '18 settings, Intervenant cues only, max_line refused with exit code 1, subtitles untouched, the redirected list exit code 0'
+    Check 'w6' (($c.Code -eq 0) -and $int -gt 30 -and $spk -eq 0 -and $d.Code -eq 1 -and $untouched -and $refused -and $listed -eq 0 -and $settings -eq 22) "$settings settings listed; $($facts -join '; ')" '22 settings, Intervenant cues only, max_line refused with exit code 1, subtitles untouched, the redirected list exit code 0'
 }
 
 Step 'w7' {

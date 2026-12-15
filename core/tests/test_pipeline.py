@@ -372,8 +372,9 @@ def test_each_attempt_starts_the_server_with_its_command_line_and_environment(ru
 
 def test_bad_options_are_refused_before_anything_is_written(run):
     for options, error in (({"device": "gpu:7"}, "no GPU number 7"), ({"device": "gpu0"}, "unknown device"),
-                           ({"model": "silero-v6.2.0"}, "unknown model"), ({"language": "de"}, "unknown language"),
-                           ({"prompt": "Zorblat\0"}, "unusable prompt: no control character may be in it")):
+                           ({"model": "silero-v6.2.0"}, 'this run\'s options: transcribe.model = "silero-v6.2.0": '),
+                           ({"language": "de"}, 'this run\'s options: transcribe.language = "de": '),
+                           ({"prompt": "Zorblat\0"}, "no control character may be in it")):
         with pytest.raises((ValueError, RuntimeError), match=error):
             run(**options)
     with pytest.raises(FileNotFoundError):
@@ -722,6 +723,17 @@ def test_skipped_speech_is_warned_of_by_the_run_and_by_the_one_that_reuses_it(ru
 def replace_with_a_tone(path: Path) -> None:
     subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
                     str(path)], check=True)
+
+
+def test_speakers_false_in_a_settings_file_finds_none_and_the_option_wins(run):
+    folder = run.source.parent / "talk.mp3.transcript"
+    folder.mkdir()
+    (folder / "settings.toml").write_text("[transcribe]\nspeakers = false\n", encoding="utf-8")
+    run()
+    assert project(folder)["diarization"] is None and run.nemo_runs() == []
+    run(speakers=True)
+    p = project(folder)
+    assert [s["letter"] for s in p["speakers"]] == ["A", "B"] and p["reused"] == ["audio", "transcribe"]
 
 
 def test_a_changed_source_is_extracted_and_transcribed_again(run):
@@ -1139,7 +1151,7 @@ ASIDE_WARNING = ("talk.srt was edited since it was written: kept as it is; this 
 
 def test_subtitles_edited_before_the_speakers_get_them_beside_until_written_again(run):
     folder = run(speakers=False)
-    assert project(folder)["settings"] == asdict(settings.DEFAULTS)  # recorded without speakers too
+    assert project(folder)["settings"] == settings.recorded(settings.DEFAULTS)  # without speakers too
     srt, aside, txt = folder / "talk.srt", folder / "talk.speakers.srt", folder / "talk.txt"
     recorded = project(folder)["exports"]["talk.srt"]
     edited = M1_SRT.replace("Americans", "Americans (sic)")

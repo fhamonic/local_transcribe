@@ -5,29 +5,32 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from local_transcribe import (__version__, edits, fileio, library, media, models, paths, settings, steps,
-                              supervisor, transcript, vulkan, whisper, whisper_prompt)
+from local_transcribe import (__version__, edits, fileio, library, media, paths, settings, steps, supervisor,
+                              transcript, vulkan)
 from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
                                        voiceprints_step)
 
 
-def video_settings(source: Path, out_dir: Path | None = None, report=print) -> tuple[Path, settings.Chosen]:
+def video_settings(source: Path, out_dir: Path | None = None, report=print,
+                   options: dict | None = None) -> tuple[Path, settings.Chosen]:
     """The project folder of the video `source` (`out_dir`, or project_folder()'s default, which may refuse it), and the
-    settings a `transcribe` of it takes: the defaults, then the data folder's settings.toml, then the project folder's
-    (settings.load()). Leaves nothing on the disk."""
+    settings a `transcribe` of it with `options` takes: the defaults, then the data folder's settings.toml, then the
+    project folder's, then `options` (settings.load()). Leaves nothing on the disk."""
     source = Path(os.path.abspath(source))
     if not source.is_file():
         raise FileNotFoundError(f"{source}: no such file")
     folder = layout.project_folder(source, out_dir, report)
-    return folder, settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
+    return folder, settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE, options=options)
 
 
-def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
-                     language: str = "auto", device: str = "auto", report=print, progress=None,
-                     redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True,
-                     prompt: str = "") -> Path:
-    """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default), and with `speakers`
-    finds who speaks when with nemo-speech `nemo_bin` (None: not installed); returns the path of the subtitles.
+def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str | None = None,
+                     language: str | None = None, device: str = "auto", report=print, progress=None,
+                     redo: bool = False, nemo_bin: Path | None = None, speakers: bool | None = None,
+                     prompt: str | None = None) -> Path:
+    """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default), and unless the settings
+    say not to, finds who speaks when with nemo-speech `nemo_bin` (None: not installed); returns the path of the
+    subtitles. `model`, `language`, `speakers` and `prompt` are the settings of [transcribe] given for this run alone:
+    None is "not given", which leaves the choice to the settings files, while "auto", False or "" given wins over them.
     `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
     transcription. Everything that can be refused is checked before anything is written (edits.json, read again before
     its decisions are carried, is refused then too when it became unusable meanwhile). The audio, the transcription
@@ -36,23 +39,17 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     the voiceprints naming needs, which are made in memory only (voiceprints_step.for_naming()). The subtitles and the
     text (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to
     this diarization, else by voice from the voice library, which is read and never created here (render.render()).
-    The settings that shape them are video_settings()'s; each value changed from its default is reported. `prompt`,
-    the names and terms of the video, is given to Whisper to copy (whisper_prompt.py)."""
+    The settings are video_settings()'s; each value changed from its default is reported, but for those given here."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
-    if model != "auto" and model not in models.whisper_models():
-        raise ValueError(f"unknown model {model!r}: use auto or one of {', '.join(models.whisper_models())}")
-    if language != "auto" and language not in whisper.LANGUAGES:
-        raise ValueError(f"unknown language {language!r}: use auto or one of {', '.join(whisper.LANGUAGES)}")
-    prompt = whisper_prompt.normalised(prompt)
-    if (wrong := whisper_prompt.error(prompt)) is not None:
-        raise ValueError(f"unusable prompt: {wrong}")
-    # Read before anything is written: a settings file or an edits.json that cannot be used ends the run here
-    folder, chosen = video_settings(source, out_dir, report)
+    # Read before anything is written: a settings file, an option or an edits.json that cannot be used ends the run here
+    folder, chosen = video_settings(source, out_dir, report, options={
+        "language": language, "model": model, "prompt": prompt, "speakers": speakers})
     stat = source.stat()
     for name, value, origin in chosen.changed():
-        report(f"setting {name} = {settings.shown(value)}, from {origin}")
-    values = chosen.settings
+        if origin != settings.THIS_RUN:  # the user has just typed those
+            report(f"setting {name} = {settings.brief(value)}, from {origin}")
+    values, asked = chosen.settings, chosen.settings.transcribe
     held = edits.read(folder)  # for the refusals alone: the decisions are read again before they are carried
     for path in layout.outputs(source, folder):
         if layout.same_file(source, path):
@@ -105,19 +102,20 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             report(f"warning: {message}")
 
     logs = folder / "logs"
-    pcm, engine_key, asked = audio["output"]["pcm_sha256"], steps.engine(server_bin), language
+    pcm, engine_key = audio["output"]["pcm_sha256"], steps.engine(server_bin)
     earlier_result = fileio.read_json(json_path)
     earlier_record = steps.stored(earlier_result, "transcribe") or {}
     engine = transcription_step.Transcription(
-        server_bin, attempts, model, fetch, logs, report,
-        key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked, prompt),
+        server_bin, attempts, asked.model, fetch, logs, report,
+        key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked.language,
+                                          asked.prompt),
         stored=lambda expected: None if redo else transcription_step.stored_transcription(earlier_result, expected),
         # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
         # without a record (Milestone 1, or whisper.json deleted), only project.json names one
         keep=(logfiles.result_logs(earlier_record.get("device"), logs, folder)
               + logfiles.result_logs(earlier.get("engine"), logs, folder)),
-        progress=progress, prompt=prompt)
-    result, record, made = engine.run(wav, language, warn)
+        progress=progress, prompt=asked.prompt)
+    result, record, made = engine.run(wav, asked.language, warn)
     if made:
         seconds["transcription"] = record["seconds"]
         fileio.write_json(json_path, {"steps": {"transcribe": record}, **result})
@@ -125,7 +123,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         reused.append("transcribe")
         details = (f"{record['model']['name']}, language {record['language']}, made on "
                    f"{record['device'].get('attempt')}")
-        if (model == "auto" and record["model"]["name"] != transcription_step.CPU_MODEL
+        if (asked.model == "auto" and record["model"]["name"] != transcription_step.CPU_MODEL
                 and all(a.device is None for a in attempts)):
             report(f"reusing whisper.json: same audio, whisper-server and settings ({details}), kept over "
                    f"{transcription_step.CPU_MODEL} on the CPU; --redo transcribes again with "
@@ -148,7 +146,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
              f"transcribed in {transcription_step.FULL_NAMES[language]}; if the subtitles are in the wrong language, "
              "run again with --language fr or --language en")
     diarization, diarize_record, diarized, diarize_keep, content = None, None, False, [], None
-    if speakers:
+    if asked.speakers:
         diarization, diarize_record, diarized, diarize_keep, content = speakers_step.find_speakers(
             nemo_bin, folder, pcm, device, redo, earlier.get("diarization"), fetch, report, warn,
             whisper_gpus=lambda: vulkan.candidates(server_bin, lister=whisper_lister))
@@ -195,7 +193,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             "questions": rendered.questions,
             "attach": said.attachment.counts if said.attachment is not None else None,
             # Here only: until this write, project.json describes the folder's earlier result
-            "settings": asdict(values),
+            "settings": settings.recorded(values),
             "warnings": warnings,
             "reused": reused,
             "seconds": {**seconds, "total": round(time.monotonic() - t0, 1)},

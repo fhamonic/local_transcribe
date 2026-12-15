@@ -1,6 +1,7 @@
-"""The choices that shape the subtitles, the text, the speakers' names, their voiceprints and naming them by voice:
-their defaults, in the settings.toml that comes with the package and explains each of them, and the users'
-settings.toml files that change them, the data folder's for every video and a project folder's for its video."""
+"""What a run asks of the engines, and the choices that shape the subtitles, the text, the speakers' names, their
+voiceprints and naming them by voice: their defaults, in the settings.toml that comes with the package and explains each
+of them, and what changes them: the users' settings.toml files, the data folder's for every video and a project folder's
+for its video, then a run's options."""
 import json
 import re
 import unicodedata
@@ -13,13 +14,16 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
+from local_transcribe import models, whisper, whisper_prompt
+
 FILE = "settings.toml"  # the name of each of the three files
+THIS_RUN = "this run's options"  # where a value given by an option of `transcribe` comes from
 LETTER = "{letter}"  # where a speaker's letter goes in speakers.name
 _SHIPPED = resources.files("local_transcribe").joinpath(FILE)
 
 
 class SettingsError(ValueError):
-    """A settings file that cannot be used; the message starts with its path."""
+    """A settings file or a run's option that cannot be used; the message starts with the file's path, or THIS_RUN."""
 
 
 def _within(low, high):
@@ -27,9 +31,45 @@ def _within(low, high):
     return field(metadata={"range": (low, high)})
 
 
+def _one_of(*choices: str):
+    """A setting's allowed values, when they are few."""
+    return field(metadata={"choices": choices})
+
+
+def _text(wanted: str, error, form=None):
+    """A setting that is a text: `wanted` says what it takes, `error(text)` what is wrong with one, or None, and
+    `form(text)` gives the form it is checked and kept in (None: as it is written)."""
+    return field(metadata={"wanted": wanted, "error": error, "form": form or str})
+
+
+def _name_error(name: str) -> str | None:
+    """What is wrong with the speakers' name, or None. It is filled with str.replace(): it is the user's text, which
+    str.format() would read as fields."""
+    if name.count(LETTER) != 1 or "{" in name.replace(LETTER, "") or "}" in name.replace(LETTER, ""):
+        # Without the letter, every speaker would get one name, and their runs would merge: names() compares names
+        return f"{LETTER} must be in it once, where the speaker's letter goes, and no other {{ or }}"
+    if any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in name):
+        return "no line break or control character may be in it"
+    if name[:1].isspace():
+        return "it may not start with a space: a subtitle line would start with it"
+    return None
+
+
+@dataclass(frozen=True)
+class Transcribe:
+    """What a run asks of the engines, each under the name of the option of `transcribe` that gives it too. Only
+    `transcribe` applies a change of one: it can start an engine again."""
+    language: str = _one_of("auto", *whisper.LANGUAGES)
+    model: str = _one_of("auto", *models.whisper_models())
+    prompt: str = _text('text in double quotes is wanted, such as "Zorblat, Quibbix, Trellum"', whisper_prompt.error,
+                        whisper_prompt.normalised)
+    speakers: bool
+
+
 @dataclass(frozen=True)
 class Speakers:
-    name: str
+    name: str = _text(f'text in double quotes is wanted, with {LETTER} in it once, such as "Speaker {LETTER}"',
+                      _name_error)
     nearest_ms: int = _within(0, 5000)
     join_gap_ms: int = _within(0, 60000)
     unlabelled_warn_share: float = _within(0, 1)
@@ -66,6 +106,7 @@ class Voices:
 
 @dataclass(frozen=True)
 class Settings:
+    transcribe: Transcribe
     speakers: Speakers
     subtitles: Subtitles
     text: Text
@@ -77,12 +118,12 @@ SECTIONS = {f.name: {g.name: g for g in fields(f.type)} for f in fields(Settings
 
 @dataclass(frozen=True)
 class Chosen:
-    """The settings in effect, and the file each value set by a file comes from."""
+    """The settings in effect, and where each value that is set comes from."""
     settings: Settings
-    origins: dict[str, Path]  # {"section.key": the last file that sets it}
+    origins: dict[str, Path | str]  # {"section.key": the last file that sets it, or THIS_RUN}
 
-    def changed(self) -> list[tuple[str, object, Path]]:
-        """(section.key, value, file) of each value that differs from the default, in the order of the sections and
+    def changed(self) -> list[tuple[str, object, Path | str]]:
+        """(section.key, value, origin) of each value that differs from the default, in the order of the sections and
         keys."""
         defaults = flat(DEFAULTS)
         return [(name, value, self.origins[name]) for name, value in flat(self.settings).items()
@@ -94,22 +135,30 @@ def flat(settings: Settings) -> dict[str, object]:
     return {f"{section}.{key}": value for section, values in asdict(settings).items() for key, value in values.items()}
 
 
+def recorded(settings: Settings) -> dict:
+    """The settings as project.json holds them: without [transcribe]. `name` writes them too, and the words were not
+    made with the prompt it reads; the transcription's step record has the one they were made with."""
+    return {section: values for section, values in asdict(settings).items() if section != "transcribe"}
+
+
 @dataclass(frozen=True)
 class Row:
     """A setting in effect, as `local-transcribe settings` shows it."""
     name: str  # "section.key"
     value: object
-    origin: Path | None  # the last file that sets it; None: the default
-    range: tuple | None  # the values allowed, from the first to the second included; None for text
+    origin: Path | str | None  # the last file that sets it, or THIS_RUN; None: the default
+    range: tuple | None  # a number's allowed values, from the first to the second included
+    choices: tuple | None  # the allowed values of a setting that takes one of a few
 
 
 def view(chosen: Chosen) -> list[Row]:
-    """Every setting of `chosen`, in the order of the sections and keys: its value, the file it comes from and the
-    values allowed."""
+    """Every setting of `chosen`, in the order of the sections and keys: its value, where it comes from and the values
+    allowed."""
     rows = []
     for name, value in flat(chosen.settings).items():
         section, key = name.split(".")
-        rows.append(Row(name, value, chosen.origins.get(name), SECTIONS[section][key].metadata.get("range")))
+        allowed = SECTIONS[section][key].metadata
+        rows.append(Row(name, value, chosen.origins.get(name), allowed.get("range"), allowed.get("choices")))
     return rows
 
 
@@ -128,76 +177,77 @@ def shown(value) -> str:
     return str(value)
 
 
+def brief(value) -> str:
+    """shown(), a text over 60 characters cut, for the messages: a prompt can have a thousand."""
+    return shown(value[:57] + "..." if isinstance(value, str) and len(value) > 60 else value)
+
+
 def _wanted(section: str, key: str) -> str:
     """What `section.key` takes, for the messages."""
-    kind = SECTIONS[section][key].type
+    kind, allowed = SECTIONS[section][key].type, SECTIONS[section][key].metadata
+    if kind is bool:
+        return "true or false is wanted, without quotes"
     if kind is str:
-        return f'text in double quotes is wanted, with {LETTER} in it once, such as "Speaker {LETTER}"'
-    low, high = SECTIONS[section][key].metadata["range"]
+        return allowed["wanted"] if "wanted" in allowed else (
+            f"{_listed([shown(choice) for choice in allowed['choices']], 'or')} is wanted")
+    low, high = allowed["range"]
     if kind is float:
         return f"a number from {low} to {high} is wanted"
     unit = " of milliseconds" if key.endswith("_ms") else ""
     return f"a whole number{unit} from {low} to {high} is wanted"
 
 
-def _name_error(name: str) -> str | None:
-    """What is wrong with the speakers' name, or None. It is filled with str.replace(): it is the user's text, which
-    str.format() would read as fields."""
-    if name.count(LETTER) != 1 or "{" in name.replace(LETTER, "") or "}" in name.replace(LETTER, ""):
-        # Without the letter, every speaker would get one name, and their runs would merge: names() compares names
-        return f"{LETTER} must be in it once, where the speaker's letter goes, and no other {{ or }}"
-    if any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in name):
-        return "no line break or control character may be in it"
-    if name[:1].isspace():
-        return "it may not start with a space: a subtitle line would start with it"
-    return None
-
-
-def _value(path, section: str, key: str, value):
+def _value(origin, section: str, key: str, value):
     """`value` checked for `section.key`, as Settings holds it."""
-    kind = SECTIONS[section][key].type
+    kind, allowed = SECTIONS[section][key].type, SECTIONS[section][key].metadata
     error = None
-    if kind is str:
-        error = _wanted(section, key) if type(value) is not str else _name_error(value)
+    if kind is bool:
+        usable = type(value) is bool
+    elif "choices" in allowed:
+        usable = value in allowed["choices"]
+    elif kind is str:
+        usable = type(value) is str
+        if usable:
+            value = allowed["form"](value)
+            error = allowed["error"](value)
     else:
-        low, high = SECTIONS[section][key].metadata["range"]
+        low, high = allowed["range"]
         # bool is an int in Python: true and false are refused, as a float is where whole numbers are wanted
-        accepted = (int,) if kind is int else (int, float)
-        if type(value) not in accepted or not low <= value <= high:  # nan is in no range
-            error = _wanted(section, key)
-        else:
-            value = kind(value)
+        usable = type(value) in ((int,) if kind is int else (int, float)) and low <= value <= high  # nan is in no range
+    if not usable:
+        error = _wanted(section, key)
     if error is not None:
-        raise SettingsError(f"{path}: {section}.{key} = {shown(value)}: {error}")
-    return value
+        raise SettingsError(f"{origin}: {section}.{key} = {brief(value)}: {error}")
+    return kind(value)
 
 
 def _home(key: str) -> str | None:
     return next((section for section, keys in SECTIONS.items() if key in keys), None)
 
 
-def _listed(names: list[str]) -> str:
-    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
+def _listed(names: list[str], last: str = "and") -> str:
+    return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else names[0]
 
 
-def _checked(path, tables: dict) -> dict[str, dict]:
-    """The values of a parsed settings file, by section, each checked alone."""
+def _checked(origin, tables: dict) -> dict[str, dict]:
+    """The values of a parsed settings file, or of a run's options, by section, each checked alone; `origin` says in the
+    messages which."""
     sections = _listed([f"[{s}]" for s in SECTIONS])
     out = {}
     for section, table in tables.items():
         if not isinstance(table, dict):  # tomllib takes a key before the first [section] as one outside any
             home = _home(section)
             where = f"under [{home}]" if home else f"under one of {sections}"
-            raise SettingsError(f"{path}: {section} = {shown(table)} is outside a section: it goes {where}")
+            raise SettingsError(f"{origin}: {section} = {brief(table)} is outside a section: it goes {where}")
         if section not in SECTIONS:
-            raise SettingsError(f"{path}: unknown section [{section}]: the sections are {sections}")
+            raise SettingsError(f"{origin}: unknown section [{section}]: the sections are {sections}")
         for key, value in table.items():
             if key not in SECTIONS[section]:
                 home = _home(key)
                 hint = f" ({key} goes under [{home}])" if home else ""
-                raise SettingsError(f"{path}: unknown setting {key} in [{section}]{hint}: the settings of [{section}] "
-                                    f"are {_listed(list(SECTIONS[section]))}")
-            out.setdefault(section, {})[key] = _value(path, section, key, value)
+                raise SettingsError(f"{origin}: unknown setting {key} in [{section}]{hint}: the settings of "
+                                    f"[{section}] are {_listed(list(SECTIONS[section]))}")
+            out.setdefault(section, {})[key] = _value(origin, section, key, value)
     return out
 
 
@@ -221,7 +271,7 @@ def _read(path) -> dict[str, dict] | None:
 
 
 def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
-    """The settings from all their values, checked together; `origins` names the files of those a file set."""
+    """The settings from all their values, checked together; `origins` tells where those that are set come from."""
     made = Settings(**{f.name: f.type(**values[f.name]) for f in fields(Settings)})
     s, t = made.speakers, made.subtitles
 
@@ -231,7 +281,7 @@ def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
 
     longest = t.max_line // 2 - 2  # the name, its letter and ": " take half a line at most
     if len(s.name.replace(LETTER, "A")) > longest:
-        raise SettingsError(f"{files('speakers.name', 'subtitles.max_line')}: speakers.name = {shown(s.name)} with "
+        raise SettingsError(f"{files('speakers.name', 'subtitles.max_line')}: speakers.name = {brief(s.name)} with "
                             f"subtitles.max_line = {t.max_line}: with its letter the name may have {longest} "
                             f"characters at most (with \": \" after it, half a line), it has "
                             f"{len(s.name.replace(LETTER, 'A'))}")
@@ -259,17 +309,20 @@ def _defaults() -> Settings:
 DEFAULTS = _defaults()
 
 
-def load(user: Path, project: Path | None = None) -> Chosen:
-    """The settings in effect: the defaults, then those of the file `user` (the data folder's, for every video), then
-    those of `project` (a project folder's, for its video). A missing file is none; a file that cannot be used raises
-    SettingsError."""
-    values = asdict(DEFAULTS)
-    origins = {}
-    for path in (user, project):
-        for section, table in ((_read(path) if path is not None else None) or {}).items():
+def load(user: Path | None, project: Path | None = None, options: dict | None = None) -> Chosen:
+    """The settings in effect, a later one winning: the defaults, then those of the file `user` (the data folder's, for
+    every video), then those of `project` (a project folder's, for its video), then a run's `options` ({a key of
+    [transcribe]: its value, or None when it is not given}). A missing file is none; a file or an option that cannot be
+    used raises SettingsError."""
+    layers = [(path, _read(path)) for path in (user, project) if path is not None]
+    given = {key: value for key, value in (options or {}).items() if value is not None}
+    layers.append((THIS_RUN, _checked(THIS_RUN, {"transcribe": given})))
+    values, origins = asdict(DEFAULTS), {}
+    for origin, tables in layers:
+        for section, table in (tables or {}).items():
             for key, value in table.items():
                 values[section][key] = value
-                origins[f"{section}.{key}"] = path
+                origins[f"{section}.{key}"] = origin
     return Chosen(_made(values, origins), origins)
 
 
@@ -281,10 +334,11 @@ _HEADER = """\
 # Each setting below is commented out, at this version's default, under what it does and why. To
 # change one, remove the "# " before its line and edit its value; the other lines can stay as they
 # are. The program reads its defaults, then the data folder's settings.toml (every video), then the
-# project folder's (that video): a value set in a later file wins. The next run of a video writes
-# its subtitles and text again with the new values, without transcribing again; a subtitles or text
-# file you edited is kept as it is. `local-transcribe settings VIDEO` shows the values in effect
-# for a video, and `local-transcribe settings` for every video.
+# project folder's (that video), then the options of `transcribe`: a value set later wins. The next
+# run of a video writes its subtitles and text again with the new values; only a change under
+# [transcribe] transcribes it or finds its speakers again. A subtitles or text file you edited is
+# kept as it is. `local-transcribe settings VIDEO` shows the values in effect for a video, and
+# `local-transcribe settings` for every video.
 #
 # Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
 

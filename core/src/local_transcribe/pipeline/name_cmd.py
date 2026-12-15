@@ -3,7 +3,7 @@ library, the settings and edits.json, without the source video or an engine; wit
 the speakers named added to the voice library first."""
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 from local_transcribe import edits, fileio, library, paths, settings, steps, transcript, voiceprint
@@ -48,9 +48,10 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
                              f"{folder} on this system: run local-transcribe transcribe on its video again on this "
                              "system")
     chosen = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
-    for name, value, origin in chosen.changed():
-        report(f"setting {name} = {settings.shown(value)}, from {origin}")
     values = chosen.settings
+    for name, value, origin in chosen.changed():
+        if not name.startswith("transcribe."):  # nothing here applies those
+            report(f"setting {name} = {settings.brief(value)}, from {origin}")
     decided = edits.read(folder)
     result = fileio.read_json(folder / "whisper.json")
     if not steps.same(steps.stored(result, "transcribe"), steps.stored(p, "transcribe")) or not isinstance(
@@ -96,7 +97,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
                   p.get("exports"), warn, report,
                   record=lambda known: fileio.write_json(project_path, {**p, "exports": known}),
                   final=lambda r, exports: {**p, "speakers": r.speakers, "questions": r.questions,
-                                            "settings": asdict(values), "exports": exports},
+                                            "settings": settings.recorded(values), "exports": exports},
                   always=False)
 
 
