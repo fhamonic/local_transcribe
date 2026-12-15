@@ -121,12 +121,19 @@ def test_name_never_records_or_applies_a_prompt_the_words_were_not_made_with(mad
     own.unlink()
     assert state(made) == before
     # Words made with an option given for one run: no setting waits, but where a file says otherwise
+    names = "Zorblat, Quibbix, Trellum, Vexilo, Brimvoxel, Vexmorn, Zorblatine"
     for name in ("whisper.json", "project.json"):
         content = json.loads(read(made / name))
         content["steps"]["transcribe"]["parameters"]["language"] = "en"
+        content["steps"]["transcribe"]["parameters"]["request"]["prompt"] = names
         fileio.write_json(made / name, content)
-    assert command(capsys, "name", made)[1][0] == f'setting transcribe.language = "auto", from {data}, {waits} "en"'
+    own.write_text(f'[transcribe]\nprompt = "{names}, Grumblax"\n', encoding="utf-8")
+    err = command(capsys, "name", made)[1]
+    assert err[0] == f'setting transcribe.language = "auto", from {data}, {waits} "en"'
+    assert err[2] == (f'setting transcribe.prompt = "...Brimvoxel, Vexmorn, Zorblatine, Grumblax", from {own}, '
+                      f'{waits} "...Brimvoxel, Vexmorn, Zorblatine"')
     data.unlink()
+    own.unlink()
     assert command(capsys, "name", made) == (0, [files_line(made)])
 
 

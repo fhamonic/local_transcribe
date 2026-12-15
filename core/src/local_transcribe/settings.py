@@ -7,6 +7,7 @@ import re
 import unicodedata
 from dataclasses import asdict, dataclass, field, fields
 from importlib import resources
+from os.path import commonprefix
 from pathlib import Path
 
 try:
@@ -180,6 +181,17 @@ def shown(value) -> str:
 def brief(value) -> str:
     """shown(), a text over 60 characters cut, for the messages: a prompt can have a thousand."""
     return shown(value[:57] + "..." if isinstance(value, str) and len(value) > 60 else value)
+
+
+def told_apart(one, other) -> tuple[str, str]:
+    """brief() of two values that differ. Two texts it would show alike, such as a list of names and the same with one
+    more at its end, are cut around their first difference instead."""
+    cut = brief(one), brief(other)
+    if cut[0] != cut[1]:
+        return cut
+    start = len(commonprefix([one, other])) - 30
+    return tuple(shown(f"...{text[start:start + 54]}" + ("..." if len(text) > start + 54 else ""))
+                 for text in (one, other))
 
 
 def _wanted(section: str, key: str) -> str:

@@ -55,8 +55,9 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     for key, (now, then) in steps.asked_otherwise(steps.stored(p, "transcribe"), values.transcribe).items():
         # A default differs too, when an option gave the words' run another value: nothing the user wrote waits then
         if (origin := chosen.origins.get(f"transcribe.{key}")) is not None:
-            report(f"setting transcribe.{key} = {settings.brief(now)}, from {origin}, waits for the next transcribe: "
-                   f"the words were made with {settings.brief(then)}")
+            asked, made = settings.told_apart(now, then)
+            report(f"setting transcribe.{key} = {asked}, from {origin}, waits for the next transcribe: the words were "
+                   f"made with {made}")
     decided = edits.read(folder)
     result = fileio.read_json(folder / "whisper.json")
     if not steps.same(steps.stored(result, "transcribe"), steps.stored(p, "transcribe")) or not isinstance(

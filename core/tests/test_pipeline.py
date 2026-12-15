@@ -729,7 +729,8 @@ def test_a_run_that_transcribes_again_says_what_changed_for_the_same_audio_only(
     data = run.tmp / "data/settings.toml"
     data.parent.mkdir()
     names = "Zorblat, Quibbix, Trellum, Vexilo, Zorblatine, Quibbixette, Trellumine"  # 70 characters
-    data.write_text(f'[transcribe]\nprompt = "{names}"\nlanguage = "fr"\nspeakers = false\n', encoding="utf-8")
+    data.write_text(f'[transcribe]\nprompt = "{names}"\nlanguage = "fr"\nmodel = "large-v3-turbo"\nspeakers = false\n',
+                    encoding="utf-8")
 
     def told(**options) -> list[str]:
         """What a run says of its settings, and why it transcribes again."""
@@ -737,19 +738,21 @@ def test_a_run_that_transcribes_again_says_what_changed_for_the_same_audio_only(
         run(**options)
         return [m for m in run.messages if m.startswith(("setting ", "transcribing again"))]
     cut = f'"{names[:57]}..."'
-    from_file = [f'setting transcribe.language = "fr", from {data}', f"setting transcribe.prompt = {cut}, from {data}",
-                 f"setting transcribe.speakers = false, from {data}"]
+    from_file = [f'setting transcribe.language = "fr", from {data}',
+                 f'setting transcribe.model = "large-v3-turbo", from {data}',
+                 f"setting transcribe.prompt = {cut}, from {data}", f"setting transcribe.speakers = false, from {data}"]
     assert told() == from_file
     fields = run.records("request")[-1]["fields"]
     assert (fields["prompt"], fields["language"]) == (f" {names}", "fr")
     # This run's options win, the default "auto" too, and are not repeated to the user
-    assert told(language="auto", prompt="Zorblat") == [
-        from_file[2], f'transcribing again with language = "auto" (it was "fr") and prompt = "Zorblat" (it was {cut}); '
-                      "Ctrl+C keeps the transcription there is"]
-    assert told(language="auto", prompt="", redo=True) == [from_file[2]]
+    assert told(language="auto", prompt=names + ", Grumblax") == [
+        from_file[1], from_file[3],
+        'transcribing again with language = "auto" (it was "fr") and prompt = "...atine, Quibbixette, Trellumine, '
+        'Grumblax" (it was "...atine, Quibbixette, Trellumine"); Ctrl+C keeps the transcription there is']
+    assert told(language="auto", prompt="", redo=True) == [from_file[1], from_file[3]]
     replace_with_a_tone(run.source)
     assert told() == from_file
-    assert len(run.records("started")) == 4
+    assert run.started() == [("gpu0", "ggml-large-v3-turbo.bin")] * 4
 
 
 def test_ctrl_c_during_a_new_transcription_keeps_the_one_there_is(run):

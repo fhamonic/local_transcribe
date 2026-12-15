@@ -131,6 +131,13 @@ def test_a_prompt_is_kept_in_one_form_and_a_long_text_is_cut_in_the_messages(tmp
     assert chosen.settings.transcribe.prompt == "Zorblat, l'\u00e9t\u00e9"
     assert settings.brief("x" * 60) == f'"{"x" * 60}"' and settings.brief("x" * 61) == f'"{"x" * 57}..."'
     assert settings.brief(10 ** 70) == settings.shown(10 ** 70)
+    # Two values that differ are never shown alike
+    names = "Zorblat, Quibbix, Trellum, Vexilo, Brimvoxel, Vexmorn, Zorblatine"
+    assert settings.told_apart(names, names + ", Grumblax, Quibbixette, Trellumine") == (
+        '"...Brimvoxel, Vexmorn, Zorblatine"', '"...Brimvoxel, Vexmorn, Zorblatine, Grumblax, Quibbixette,..."')
+    assert settings.told_apart("x" * 57 + "...", "x" * 61) == (f'"...{"x" * 30}..."', f'"...{"x" * 34}"')
+    assert settings.told_apart(names, "Quibbix") == (settings.brief(names), '"Quibbix"')
+    assert settings.told_apart(42, 10 ** 70) == ("42", settings.shown(10 ** 70))
     with pytest.raises(SettingsError) as e:
         load(tmp_path, project=f'[transcribe]\nprompt = "{"Zorblat " * 100}"\n')
     assert str(e.value) == (f"{tmp_path / 'project/settings.toml'}: transcribe.prompt = \"{'Zorblat ' * 7}Z...\": it "
