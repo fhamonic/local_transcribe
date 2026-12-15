@@ -24,14 +24,14 @@
 .PARAMETER Core
     The zip of the core to test, in C:\m0, where the step files copies it from the shared folder if SHA256SUMS.txt
     lists it. By default core.zip: the core\ folder of the commit this script comes from (git archive --format=zip
-    <commit> core), the core that the defaults of ExpectUnit and ExpectEngine are for. Another core needs its own, as
-    branch m2's does:
-        -Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected' -ExpectEngine '14 passed'
+    <commit> core), the core that the defaults of ExpectUnit and ExpectEngine are for. Another commit's core needs its
+    own two.
 
 .PARAMETER Only
     The steps to run, by name, in their own order: files, setup, unit, engine, devices, sample, close, kill, ctrlc,
     accents, proxy, noexe, missingdll, versions, w4, w1, w2, w3, w5, w6, w7, w8, w9, w10, copy. files and setup are
     needed once per new core; the others then run alone. -Only unit,engine,w1,copy reruns the tests and W1.
+    With -Bundle: files, setup, w11, w12, w13, w15, then unit to w10 as above, then w14, w16, w17, w18, byhand, copy.
 
 .PARAMETER ExpectUnit
     The start of the unit tests' last line, for the step unit: by default the line predicted for the core of this
@@ -40,11 +40,23 @@
 .PARAMETER ExpectEngine
     The start of the engine tests' last line, for the step engine (WINDOWS_TEST.md, section 7, step 5).
 
+.PARAMETER Bundle
+    The zip of the Windows bundle to try (WINDOWS_TEST.md, section 8.11), which the step files copies from the shared
+    folder to C:\m0, and checks against SHA256SUMS.txt. The same checks then run through the bundle's
+    local-transcribe.exe, with the bundle's own Python, engines and ffmpeg, and its own checks are added, w11 to w18;
+    the most telling come first. -Core then gives the tests alone: it must be the core of the bundle's commit. What an
+    earlier run left in C:\m0 (venv, core, engines, ffmpeg) is neither used nor changed, but that w17 compares with its
+    ffmpeg and its results. About 40 minutes. The run stops early only when nothing else could work: the zip absent,
+    damaged or impossible to unpack, or no disk space. At the end, a table: OK, NOT OK or not run for each step.
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Only files,setup,unit,engine,w1,copy
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip
 #>
 param(
     [string]$Share = '',
@@ -53,7 +65,8 @@ param(
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
     [string]$ExpectUnit = '911 passed, 278 skipped, 15 deselected',
-    [string]$ExpectEngine = '15 passed'
+    [string]$ExpectEngine = '15 passed',
+    [string]$Bundle = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,6 +75,11 @@ $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $Steps = @('files', 'setup', 'unit', 'engine', 'devices', 'sample', 'close', 'kill', 'ctrlc', 'accents', 'proxy',
            'noexe', 'missingdll', 'versions', 'w4', 'w1', 'w2', 'w3', 'w5', 'w6', 'w7', 'w8', 'w9', 'w10', 'copy')
+if ($Bundle) {
+    $Bundle = Split-Path $Bundle -Leaf   # given with its folder or without: it is looked for in the shared folder
+    $Steps = @('files', 'setup', 'w11', 'w12', 'w13', 'w15') + @($Steps | Where-Object { @('files', 'setup', 'copy') -notcontains $_ }) +
+             @('w14', 'w16', 'w17', 'w18', 'byhand', 'copy')
+}
 foreach ($s in $Only + $Skip) { if ($Steps -notcontains $s) { throw "unknown step $s; the steps are: $($Steps -join ', ')" } }
 
 # Built from their code points: this file is ASCII, which Windows PowerShell reads in the ANSI code page
@@ -83,12 +101,42 @@ $BIN = Join-Path $M0 'whisper-vulkan-win-x64-140136e'
 $PY = Join-Path $M0 'venv\Scripts\python.exe'
 $LT = Join-Path $M0 'venv\Scripts\local-transcribe.exe'
 $Sample = Join-Path $M0 'audio\sample12.wav'
-$Jfk = Join-Path $M0 'core\tests\fixtures\jfk.mp3'
-$TwoVoices = Join-Path $M0 'core\tests\fixtures\two_voices.mp3'
+$CoreDir = Join-Path $M0 'core'
+$NemoExe, $FfmpegDir = '', ''   # Set-Env gives them
+if ($Bundle) {
+    $Root = Join-Path $M0 ('bundle\' + [IO.Path]::GetFileNameWithoutExtension($Bundle))
+    $BIN = Join-Path $Root 'engines\whisper'
+    $PY = Join-Path $Root 'runtime\python\python.exe'
+    $LT = Join-Path $Root 'local-transcribe.exe'
+    $CoreDir = Join-Path $M0 'bundle-tests\core'   # its tests alone; C:\m0\core stays what C:\m0\venv runs
+}
+$Jfk = Join-Path $CoreDir 'tests\fixtures\jfk.mp3'
+$TwoVoices = Join-Path $CoreDir 'tests\fixtures\two_voices.mp3'
 $Small = 'large-v3-turbo-q8_0'
 
+# With -Bundle: the step that runs, what each step that ran came to, and why the rest is left out, if it is
+$Current = ''
+$Outcomes = @{}
+$Stopped = ''
+$Titles = @{
+    files = 'the files, copied and checked'; setup = 'the bundle and the tests, unpacked'
+    w11 = 'the bundle is whole, and loads its own Microsoft DLLs'; w12 = 'a file dropped on the program'
+    w13 = 'started with no window'; w15 = 'from a folder with a difficult name'
+    unit = 'the unit tests'; engine = 'the engine tests'; devices = 'the graphics cards'
+    sample = 'the 12-minute sample, twice'; close = 'its window closed'; kill = 'the core killed'; ctrlc = 'Ctrl+C'
+    accents = 'models folders with accents'; proxy = 'a dead proxy'; noexe = 'a server named without .exe'
+    missingdll = 'a DLL missing beside whisper-server'; versions = 'the versions of Windows and of the drivers'
+    w4 = 'nemo-speech and the graphics cards'; w1 = 'folder names, nine runs'; w2 = 'no nemo-speech left behind'
+    w3 = 'a DLL missing beside nemo-speech'; w5 = 'subtitles and text with speakers'; w6 = 'the settings files'
+    w7 = 'a voiceprint'; w8 = 'the voice library'; w9 = 'a profile'; w10 = 'the prompt on the command line'
+    w14 = 'the launcher killed, and Ctrl+Break'; w16 = 'a printed command, pasted'
+    w17 = 'an earlier project, with the new ffmpeg'; w18 = 'the engines that ran, and the files again'
+    byhand = 'what the checks by hand need'; copy = 'the results, copied'
+}
+
 function Selected([string]$Name) {
-    if ($Skip -contains $Name) { return $false }
+    if (($Skip -contains $Name) -or ($Steps -notcontains $Name)) { return $false }
+    if ($script:Stopped -and $Name -ne 'copy') { return $false }
     return ($Only.Count -eq 0) -or ($Only -contains $Name)
 }
 
@@ -106,6 +154,19 @@ function Note([string]$Step, [string]$Status, [string]$What) {
     $color = 'Yellow'
     if ($Status -eq 'OK') { $color = 'Green' } elseif ($Status -eq 'FAILED') { $color = 'Red' }
     Write-Host $line -ForegroundColor $color
+    # For the table: one line that is not OK is enough, and w2-close counts for w2. NOT RUN leaves the step out of it
+    $key = if ($script:Current) { $script:Current } else { $Step }
+    if ($Status -eq 'OK') {
+        if (-not $script:Outcomes.ContainsKey($key)) { $script:Outcomes[$key] = 'OK' }
+    } elseif ($Status -ne 'NOT RUN') {
+        $script:Outcomes[$key] = 'NOT OK'
+    }
+}
+
+function Give-Up([string]$Step, [string]$Why) {
+    # Nothing else could work: the steps after this one are left out, but for the copy of the results
+    $script:Stopped = $Why
+    Note $Step 'FAILED' $Why
 }
 
 function Check([string]$Step, [bool]$Ok, [string]$What, [string]$Expected) {
@@ -137,6 +198,10 @@ function Run-Native([string]$Exe, [string[]]$Arguments, [string]$Log = '', [swit
 }
 
 function LT([string[]]$Arguments, [string]$Log = '', [switch]$Append) {
+    if ($Bundle -and -not (Test-Path $LT)) {
+        # Taken by an antivirus, say, which w11 tells: what the launcher starts still runs, and the trip is not lost
+        return Run-Native $PY (@('-I', '-B', '-m', 'local_transcribe') + $Arguments) $Log -Append:$Append
+    }
     return Run-Native $LT $Arguments $Log -Append:$Append
 }
 
@@ -169,19 +234,72 @@ function Stop-Core([string]$Folder) {
 }
 
 function Set-Env {
-    # Section 7, step 3
-    $env:LT_WHISPER_SERVER = Join-Path $BIN 'whisper-server.exe'
-    $nemo = Get-ChildItem (Join-Path $M0 'nemo') -Recurse -Filter nemo-speech.exe -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($nemo) { $env:LT_NEMO_SPEECH = $nemo.FullName } else { Remove-Item Env:LT_NEMO_SPEECH -ErrorAction SilentlyContinue }
+    # Section 7, step 3. With -Bundle, no variable names an engine: the bundle must find its own
+    if ($Bundle) {
+        $script:NemoExe = Join-Path $Root 'engines\nemo\bin\nemo-speech.exe'
+        $script:FfmpegDir = Join-Path $Root 'engines\ffmpeg'
+        foreach ($v in 'LT_WHISPER_SERVER', 'LT_NEMO_SPEECH', 'LT_FFMPEG_DIR', 'LT_APP_DIR', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONDONTWRITEBYTECODE') {
+            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+        }
+    } else {
+        $env:LT_WHISPER_SERVER = Join-Path $BIN 'whisper-server.exe'
+        $nemo = Get-ChildItem (Join-Path $M0 'nemo') -Recurse -Filter nemo-speech.exe -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($nemo) { $env:LT_NEMO_SPEECH = $nemo.FullName } else { Remove-Item Env:LT_NEMO_SPEECH -ErrorAction SilentlyContinue }
+        $ff = Get-ChildItem (Join-Path $M0 'ffmpeg') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($ff) { $env:LT_FFMPEG_DIR = $ff.DirectoryName }
+        $script:NemoExe, $script:FfmpegDir = $env:LT_NEMO_SPEECH, $env:LT_FFMPEG_DIR
+    }
     $env:LT_MODELS_DIR = Join-Path $M0 'models'
     $env:LT_DATA_DIR = Join-Path $M0 'data'
-    $ff = Get-ChildItem (Join-Path $M0 'ffmpeg') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($ff) { $env:LT_FFMPEG_DIR = $ff.DirectoryName }
     foreach ($v in 'LT_VOICES_DIR', 'LT_REQUIRE_ENGINE', 'HTTP_PROXY', 'HTTPS_PROXY') {
         Remove-Item "Env:$v" -ErrorAction SilentlyContinue
     }
+}
+
+function Set-TestEnv {
+    # With -Bundle, for the test suite alone, which looks for no bundle: where pytest, the engines and ffmpeg are. Set-Env
+    # undoes it
+    if (-not $Bundle) { return }
+    $env:PYTHONPATH = Join-Path $M0 'pytest'
+    $env:PYTHONDONTWRITEBYTECODE = '1'   # the bundle must stay as it was unpacked
+    $env:LT_WHISPER_SERVER = Join-Path $BIN 'whisper-server.exe'
+    $env:LT_NEMO_SPEECH = $NemoExe
+    $env:LT_FFMPEG_DIR = $FfmpegDir
+}
+
+function Dll-Version([string]$Path) {
+    # As the core says it: the numbers of the file, not its text, which some files have otherwise
+    $dll = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (-not $dll) { return 'none' }
+    $v = $dll.VersionInfo
+    return "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+}
+
+function System-Runtime {
+    # Microsoft's runtime as another program, or Windows, installed it: what a bundle without its own would load
+    $found = foreach ($name in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll') {
+        "$name $(Dll-Version (Join-Path $env:SystemRoot "System32\$name"))"
+    }
+    return "Microsoft's runtime in System32: $($found -join ', ')"
+}
+
+function Keep-Awake {
+    # Windows puts to sleep a computer that nobody touches, whatever its programs do: asked not to, until this process ends
+    Add-Type -Name Power -Namespace LtCheck -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);'
+    [void][LtCheck.Power]::SetThreadExecutionState([uint32]2147483649)   # ES_CONTINUOUS and ES_SYSTEM_REQUIRED
+}
+
+function Results-Folder { return Join-Path $Share ('results\run-' + $RunStart.ToString('yyyy-MM-dd-HHmm')) }
+
+function Copy-Early {
+    # After each step, the text files it wrote: should the run be cut short, the shared folder has them already
+    try {
+        $early = Join-Path (Results-Folder) 'early'
+        New-Item -ItemType Directory -Force $early | Out-Null
+        Copy-Item (Join-Path $Out '*.txt') $early -Force
+    } catch { }   # the step copy says it, if the folder is gone
 }
 
 function Step([string]$Name, [scriptblock]$Body) {
@@ -189,13 +307,16 @@ function Step([string]$Name, [scriptblock]$Body) {
     Write-Host ''
     Write-Host "=== $Name ($(Get-Date -Format 'HH:mm:ss')) ===" -ForegroundColor Cyan
     Set-Location $M0
+    $script:Current = $Name
     try {
         & $Body
     } catch {
         Note $Name 'FAILED' ("{0} (script line {1})" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber)
     }
+    $script:Current = ''
     Set-Location $M0
     Stop-Engines   # none left for the next step, whatever happened
+    if ($Bundle -and $Share -and $Name -ne 'copy') { Copy-Early }
 }
 
 # --- Windows of their own, for the checks the sheet does by hand -------------------------------------------------
@@ -216,6 +337,63 @@ if (-not [LtCheck.ConsoleApi]::AttachConsole([uint32]$ProcessId)) { exit 2 }
 if (-not [LtCheck.ConsoleApi]::GenerateConsoleCtrlEvent(0, 0)) { exit 3 }
 Start-Sleep -Milliseconds 500
 exit 0
+'@
+
+# Presses Enter in the console of the process -ProcessId, or sends Ctrl+Break to it: run in a process of its own, as
+# $CtrlCHelper. Ctrl+Break reaches that process too, and Windows PowerShell may stop in its debugger there, for an answer
+# that never comes: so C# ends the process as soon as the event is sent, and Act-OnConsole does not wait for ever
+$ConsoleHelper = @'
+param([int]$ProcessId, [string]$Action)
+$ErrorActionPreference = 'Stop'   # an error then gives exit code 1, not 0
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+namespace LtCheck
+{
+    public static class OtherConsole
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Record   // an INPUT_RECORD that holds a KEY_EVENT_RECORD
+        {
+            public short EventType, Padding; public int KeyDown; public short Repeat, VirtualKey, ScanCode;
+            public char Character; public int ControlKeys;
+        }
+        [DllImport("kernel32.dll")] static extern bool FreeConsole();
+        [DllImport("kernel32.dll")] static extern bool AttachConsole(uint processId);
+        [DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint signal, uint processGroupId);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint exitCode);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool WriteConsoleInputW(IntPtr input, Record[] records, int count, out int written);
+
+        static uint Enter()
+        {
+            IntPtr input = CreateFileW("CONIN`$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (input == new IntPtr(-1)) return 3;
+            Record[] records = new Record[2];
+            for (int i = 0; i < 2; i++)
+            {
+                records[i].EventType = 1; records[i].KeyDown = 1 - i; records[i].Repeat = 1;
+                records[i].VirtualKey = 13; records[i].ScanCode = 28; records[i].Character = (char)13;
+            }
+            int written;
+            return WriteConsoleInputW(input, records, 2, out written) && written == 2 ? 0u : 4u;
+        }
+
+        public static void Act(int processId, string action)
+        {
+            uint code = 2;
+            FreeConsole();
+            if (AttachConsole((uint)processId))
+                code = action != "break" ? Enter() : GenerateConsoleCtrlEvent(1, 0) ? 0u : 5u;
+            TerminateProcess(GetCurrentProcess(), code);
+        }
+    }
+}
+"@
+[LtCheck.OtherConsole]::Act($ProcessId, $Action)
 '@
 
 # A pseudo console of the script's own (Windows' ConPTY, which Windows Terminal is built on), to start the core in and
@@ -412,11 +590,24 @@ function Send-CtrlC($Started) {
     return $p.ExitCode
 }
 
+function Act-OnConsole([int]$ProcessId, [string]$Action) {
+    # $ConsoleHelper on the console of the process `ProcessId`: enter or break. Returns what became of the helper
+    $helper = Join-Path $env:TEMP 'lt_console.ps1'
+    [IO.File]::WriteAllText($helper, $ConsoleHelper, $Utf8)
+    $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$helper`"", '-ProcessId', $ProcessId, '-Action', $Action)
+    [void]$p.Handle   # held so that its exit code can be read
+    if ($p.WaitForExit(30000)) { return "helper exit code $($p.ExitCode)" }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    return 'helper stopped after 30 s'
+}
+
 function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$Name, [string[]]$Arguments,
                       [string]$CheckFile, [switch]$Fresh) {
-    # One of the sheet's checks by hand: the core started in a window of its own, `Action` (close, kill or ctrlc) once
-    # `Engine` works, then how many of `Engine` are left. The last of `Arguments` is the output folder; with -Fresh it
-    # is emptied first, so that no log of an earlier run sets the action off early
+    # One of the sheet's checks by hand: the core started in a window of its own, `Action` (close, kill, ctrlc, ctrlbreak,
+    # or launcher: local-transcribe.exe killed, not the core) once `Engine` works, then how many of `Engine` are left. The
+    # last of `Arguments` is the output folder; with -Fresh it is emptied first, so that no log of an earlier run sets
+    # the action off early
     $folder = $Arguments[-1]
     Stop-Core $folder
     Stop-Engines
@@ -459,6 +650,15 @@ function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$
         Stop-Process -Id $corePid -Force
         $how = "killed the core, process $corePid"
         Start-Sleep 2
+    } elseif ($Action -eq 'launcher') {
+        Stop-Process -Id $started.Launcher.Id -Force
+        Start-Sleep 2
+        $coreLeft = Count-Core $folder
+        $how = "killed the launcher, process $($started.Launcher.Id); Python processes left: $coreLeft"
+    } elseif ($Action -eq 'ctrlbreak') {
+        $how = "Ctrl+Break sent ($(Act-OnConsole $started.Launcher.Id 'break'))"
+        if (-not $started.Launcher.WaitForExit(60000)) { $how += '; the core did not end within 60 s' }
+        Start-Sleep 2
     } else {
         $sent = Send-CtrlC $started
         $how = "Ctrl+C sent (helper exit code $sent)"
@@ -467,7 +667,7 @@ function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$
     }
     $left = Count-Running $Engine
     $line = "$Engine left: $left"
-    if ($Action -eq 'ctrlc') {
+    if ($Action -eq 'ctrlc' -or $Action -eq 'ctrlbreak') {
         $code = if ($started.Launcher.HasExited) { $started.Launcher.ExitCode } else { 'none, still running' }
         $line = "exit code $code, $line"
     }
@@ -479,11 +679,224 @@ function Window-Check([string]$Step, [string]$Engine, [string]$Action, [string]$
     Stop-Engines
     if ($Action -eq 'ctrlc') {
         Check $Step (($left -eq 0) -and ($code -eq 130) -and $cancelled) "$line, 'cancelled' printed: $cancelled" 'exit code 130, 0 left, cancelled'
+    } elseif ($Action -eq 'ctrlbreak') {
+        Check $Step (($left -eq 0) -and ($code -eq 149)) "$line ($how)" 'exit code 149, 0 left'
+    } elseif ($Action -eq 'launcher') {
+        Check $Step (($left -eq 0) -and ($coreLeft -eq 0)) "$line ($how)" "$Engine left: 0, Python processes left: 0"
     } elseif ($Action -eq 'close') {
         Check $Step (($left -eq 0) -and $coreGone -ne $null) "$line ($how)" "$Engine left: 0, the core ended"
     } else {
         Check $Step ($left -eq 0) "$line ($how)" "$Engine left: 0"
     }
+}
+
+# --- A bundle's own checks (-Bundle) -----------------------------------------------------------------------------
+
+function Bundle-Differences {
+    # The bundle's files against those its bundle.json lists, with their sha256: a line for each difference
+    $want = @{}
+    foreach ($p in (Read-Json (Join-Path $Root 'bundle.json')).files.PSObject.Properties) { $want[($p.Name -replace '/', '\')] = $p.Value }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    foreach ($path in [IO.Directory]::GetFiles($Root, '*', [IO.SearchOption]::AllDirectories)) {
+        $name = $path.Substring($Root.Length + 1)
+        if ($name -eq 'bundle.json') { continue }
+        if (-not $want.ContainsKey($name)) { "not in bundle.json: $name"; continue }
+        try {
+            $stream = [IO.File]::OpenRead($path)
+            try { $got = [BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '' } finally { $stream.Close() }
+            if ($got -ne $want[$name]) { "changed: $name" }   # -ne ignores case
+        } catch { "cannot be read: ${name}: $($_.Exception.Message)" }   # an antivirus refuses it, say
+        $want.Remove($name)
+    }
+    $want.Keys | ForEach-Object { "missing: $_" }
+}
+
+function Unseen-Programs($Seen) {
+    # Those of the bundle's programs that Watch-Runtimes never saw with a DLL that each must load, from anywhere
+    $wanted = @{ 'runtime\python\python.exe' = 'msvcp140_1.dll'; 'engines\whisper\whisper-server.exe' = 'vcomp140.dll'
+                 'engines\nemo\bin\nemo-speech.exe' = 'vcomp140.dll' }
+    foreach ($program in $wanted.Keys) {
+        $start, $end = "$(Join-Path $Root $program)|", "\$($wanted[$program])"
+        if (-not @($Seen.Keys | Where-Object { $_.StartsWith($start, [StringComparison]::OrdinalIgnoreCase) -and $_.EndsWith($end, [StringComparison]::OrdinalIgnoreCase) }).Count) { Split-Path $program -Leaf }
+    }
+}
+
+function Watch-Runtimes([string[]]$Arguments, [string]$Log, $Seen) {
+    # Runs the bundle's program, and looks all along at which copies of Microsoft's runtime its processes hold: each a
+    # "program|DLL" added to the hashtable `Seen`. Returns its exit code
+    $stdout, $stderr = (Join-Path $env:TEMP 'lt_watch.out'), (Join-Path $env:TEMP 'lt_watch.err')
+    $line = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $p = Start-Process -FilePath $LT -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    [void]$p.Handle   # held so that its exit code can be read
+    $deadline = (Get-Date).AddSeconds(900)
+    while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+        foreach ($q in @(Get-Process -Name 'python', 'whisper-server', 'nemo-speech' -ErrorAction SilentlyContinue)) {
+            try {
+                if (-not $q.Path -or -not $q.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                foreach ($m in $q.Modules) {
+                    if ($m.ModuleName -match '^(msvcp|vcruntime|vcomp|concrt)\d') { $Seen["$($q.Path)|$($m.FileName)"] = $true }
+                }
+            } catch { }   # it was starting or ending: the next look finds it, or it is gone
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    $code = 'none, stopped after 900 s'
+    if ($p.HasExited) { $code = $p.ExitCode } else { Stop-Process -Id $p.Id -Force; Start-Sleep 2 }
+    $said = @([IO.File]::ReadAllLines($stdout, $Ansi)) + @([IO.File]::ReadAllLines($stderr, $Ansi))
+    Write-Text $Log (@("> local-transcribe.exe $line") + $said + "exit code $code") -Append
+    $said | ForEach-Object { Write-Host $_ }
+    return $code
+}
+
+function Drop([string]$Line, [switch]$OldConsole) {
+    # Starts the launcher with the command line `Line` as Explorer does for a file dropped on it: alone on a new console,
+    # in the default terminal, or with -OldConsole in conhost's window. Once its Python has ended, says whether the
+    # launcher still waits, presses Enter there, and reads its exit code
+    if ($OldConsole) {
+        [void](Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ('"' + $LT + '" ' + $Line) -PassThru)
+        $launcher = Find-Launcher $LT 'no log: a window of its own'
+    } else {
+        $options = @{ FilePath = $LT; PassThru = $true }   # no -NoNewWindow nor redirection: started by the shell
+        if ($Line) { $options.ArgumentList = $Line }
+        $launcher = Start-Process @options
+        [void]$launcher.Handle   # held so that its exit code can be read
+    }
+    $deadline = (Get-Date).AddSeconds(300)
+    $started = $false
+    $quiet = 0
+    # Three looks without its Python once it was seen; fifteen when it was not, as it may have come and gone in between
+    while (-not $launcher.HasExited -and (Get-Date) -lt $deadline -and $quiet -lt $(if ($started) { 3 } else { 15 })) {
+        Start-Sleep -Milliseconds 500
+        if ((Count-Core $Root) -gt 0) { $started = $true; $quiet = 0 } else { $quiet++ }
+    }
+    $waits = -not $launcher.HasExited
+    $sent = 'Enter not sent'
+    if ($waits) { $sent = "Enter sent, $(Act-OnConsole $launcher.Id 'enter')" }
+    $ended = $launcher.WaitForExit(15000)
+    $code = if ($ended) { $launcher.ExitCode } else { 'none, still running' }
+    if (-not $ended) { Stop-Process -Id $launcher.Id -Force -ErrorAction SilentlyContinue }
+    return New-Object PSObject -Property @{ Waits = $waits; Enter = $sent; Code = $code }
+}
+
+function Show-Table {
+    # What each step came to, on the screen and in out\table.txt
+    $lines = @()
+    foreach ($name in $Steps) {
+        if ($Only.Count -and $Only -notcontains $name) { continue }
+        $state = if ($script:Outcomes.ContainsKey($name)) { $script:Outcomes[$name] } else { 'not run' }
+        $lines += '{0,-11} {1,-8} {2}' -f $name, $state, $Titles[$name]
+    }
+    if ($script:Stopped) { $lines += @('', "STOPPED EARLY: $($script:Stopped)") }
+    Write-Text 'table.txt' $lines
+    foreach ($line in $lines) {
+        $color = 'Gray'
+        if ($line -match '^\S+ +OK ') { $color = 'Green' } elseif ($line -match '^\S+ +NOT OK ' -or $line -match '^STOPPED') { $color = 'Red' }
+        Write-Host $line -ForegroundColor $color
+    }
+}
+
+function Enough-Space($Sums) {
+    # Whether C:\m0's disk has room for the files not there yet and 1.5 GB more; if not, the run stops
+    $needed = 1.5GB
+    foreach ($line in $Sums) {
+        $rel = $line.Substring(66) -replace '/', '\'
+        $src, $dst = (Get-Item (Join-Path $Share $rel) -ErrorAction SilentlyContinue), (Get-Item (Join-Path $M0 $rel) -ErrorAction SilentlyContinue)
+        if ($src -and (-not $dst -or $dst.Length -ne $src.Length)) { $needed += $src.Length }
+    }
+    $disk = [IO.Path]::GetPathRoot($M0)
+    $free = (New-Object IO.DriveInfo $disk).AvailableFreeSpace
+    $room = '{0:N1} GB free on {1}, {2:N1} GB needed' -f ($free / [math]::Pow(2, 30)), $disk, ($needed / [math]::Pow(2, 30))
+    Write-Host $room
+    if ($free -ge $needed) { return $true }
+    Give-Up 'files' "not enough disk space: $room"
+    return $false
+}
+
+function Bring-Bundle {
+    # The bundle's zip in C:\m0, copied from the shared folder if it is not there. Returns why it cannot be used, or ''
+    $zip = Join-Path $M0 $Bundle
+    if (-not (Test-Path $zip) -and $Share -and (Test-Path (Join-Path $Share $Bundle))) { Copy-Item (Join-Path $Share $Bundle) $zip }
+    if (-not (Test-Path $zip)) {
+        $others = @(Get-ChildItem "$Share\*", "$M0\*" -Filter 'local-transcribe-*.zip' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object -Unique)
+        return "$Bundle is neither in the shared folder nor in $M0$(if ($others.Count) { "; there: $($others -join ', ')" })"
+    }
+    $line = @(Get-Content (Join-Path $M0 'SHA256SUMS.txt') -ErrorAction SilentlyContinue | Where-Object { $_ -match '^[0-9a-fA-F]{64} [ *]' -and $_.Substring(66).Trim() -eq $Bundle })
+    if ($line.Count -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $line[0].Substring(0, 64)) {
+        return "$zip is damaged, or is not the one that SHA256SUMS.txt lists: copy it to the shared folder again, with its line"
+    }
+    return ''
+}
+
+function Unpack-Bundle([string]$Zip, [string]$Folder) {
+    # Expand-Archive takes back everything when one file fails, as one that an antivirus refuses does: then file by file,
+    # going on without those. Returns a line for each that failed
+    try {
+        Expand-Archive $Zip -DestinationPath $Folder -Force
+        return
+    } catch {
+        "Expand-Archive: $($_.Exception.Message)"
+    }
+    Add-Type -AssemblyName 'System.IO.Compression', 'System.IO.Compression.FileSystem'
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $path = Join-Path $Folder ($entry.FullName -replace '/', '\')
+            try {
+                New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path, $true)
+            } catch {
+                "$($entry.FullName): $($_.Exception.Message)"
+            }
+        }
+    } finally { $archive.Dispose() }
+}
+
+function Setup-Bundle {
+    # The bundle; the tests of -Core's zip, without its src\, since the core that runs is the bundle's; and pytest, which
+    # the bundle does not have: from pytest.zip if the shared folder gave one, else through the installed Python's pip
+    $log = 'core_setup.txt'
+    $fault = Bring-Bundle
+    if ($fault) { Give-Up 'setup' $fault; return }
+    $folder = Join-Path $M0 'bundle'
+    Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue   # no file of an earlier one left
+    $t = Get-Date
+    $failed = @(Unpack-Bundle (Join-Path $M0 $Bundle) $folder)
+    $seconds = [math]::Round(((Get-Date) - $t).TotalSeconds)
+    Write-Text $log (@("$Bundle unpacked in $seconds s, $($failed.Count) errors") + $failed)
+    if (-not (Test-Path $PY)) {
+        Give-Up 'setup' "$Bundle cannot be unpacked to ${Root}: $(($failed + 'it holds no runtime\python\python.exe')[0])"
+        return
+    }
+    $made = (Read-Json (Join-Path $Root 'bundle.json')).commit
+    $commit = 'none'
+    try {
+        $tests = Split-Path $CoreDir
+        Remove-Item $tests -Recurse -Force -ErrorAction SilentlyContinue
+        $zip = Join-Path $M0 $Core
+        Expand-Archive $zip -DestinationPath $tests -Force
+        Remove-Item (Join-Path $CoreDir 'src') -Recurse -Force
+        $z = [IO.File]::ReadAllBytes($zip)   # git archive ends the zip with the commit id, as its comment
+        $commit = [Text.Encoding]::ASCII.GetString($z, $z.Length - 40, 40)
+        Write-Text 'core_commit.txt' $commit
+    } catch { Write-Text $log "the tests: $($_.Exception.Message)" -Append }
+    $version = 'none'
+    try {
+        $folder = Join-Path $M0 'pytest'
+        Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+        $ready = Join-Path $M0 'pytest.zip'
+        if (Test-Path $ready) {
+            Expand-Archive $ready -DestinationPath $folder -Force
+        } else {
+            [void](Run-Native 'py' @('-3.12', '-m', 'pip', 'install', '--target', $folder, 'pytest>=8') $log -Append -Quiet)
+        }
+        Set-Env
+        Set-TestEnv
+        $version = @((Run-Native $PY @('-c', 'import pytest; print(pytest.__version__)') $log -Append).Lines)[-1]
+    } catch { Write-Text $log "pytest: $($_.Exception.Message)" -Append }
+    Set-Env
+    $runtime = System-Runtime
+    Write-Text 'core_voices_runtime.txt' $runtime
+    Check 'setup' ($failed.Count -eq 0 -and $made -eq $commit -and $version -match '^\d+\.') "bundle of commit $made, unpacked in $seconds s with $($failed.Count) errors; tests of commit $commit; pytest $version; $runtime" 'no error, the bundle and the tests of one commit, a version of pytest'
 }
 
 # --- The run -----------------------------------------------------------------------------------------------------
@@ -499,17 +912,27 @@ if ((Selected 'files') -or (Selected 'copy')) {
 New-Item -ItemType Directory -Force $M0 | Out-Null
 if ($Only.Count -eq 0 -and (Test-Path $Out)) {
     $was = 'out-' + (Get-Item $Out).LastWriteTime.ToString('yyyy-MM-dd-HHmmss')
-    Rename-Item $Out $was
-    Write-Host "the earlier results are now in $M0\$was"
+    try {
+        Rename-Item $Out $was
+        Write-Host "the earlier results are now in $M0\$was"
+    } catch {
+        $Out = Join-Path $M0 ('results-' + (Get-Date).ToString('yyyy-MM-dd-HHmmss'))   # a program has a file of out\ open
+        Write-Host "$M0\out cannot be renamed ($($_.Exception.Message)): this run writes to $Out"
+    }
 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $RunStart = Get-Date
-Write-Text 'summary.txt' @("run of $($RunStart.ToString('yyyy-MM-dd HH:mm')); steps: $(if ($Only.Count) { $Only -join ', ' } else { 'all' })$(if ($Skip.Count) { '; skipped: ' + ($Skip -join ', ') })")
+Write-Text 'summary.txt' @("run of $($RunStart.ToString('yyyy-MM-dd HH:mm')); steps: $(if ($Only.Count) { $Only -join ', ' } else { 'all' })$(if ($Skip.Count) { '; skipped: ' + ($Skip -join ', ') })$(if ($Bundle) { "; bundle: $Bundle" })")
+if ($Bundle) {
+    try { Keep-Awake } catch { Write-Host "Windows may put the computer to sleep during the run: $($_.Exception.Message)" }
+    $global:ProgressPreference = 'SilentlyContinue'   # the bar slows Expand-Archive, which reads this one alone
+}
 
 Step 'files' {
     # Section 1: the shared folder's files to C:\m0 (those already there and whole are kept), then their sha256
     Copy-Item (Join-Path $Share 'SHA256SUMS.txt') $M0 -Force
     $sums = @(Get-Content (Join-Path $M0 'SHA256SUMS.txt') | Where-Object { $_ -match '^[0-9a-fA-F]{64} [ *]' })
+    if ($Bundle -and -not (Enough-Space $sums)) { return }
     $report = @()
     $bad = 0
     foreach ($line in $sums) {
@@ -530,8 +953,18 @@ Step 'files' {
         if ($state -ne 'OK') { $bad++ }
         $report += ('{0,-7} {1}' -f $state, $rel)
     }
+    if ($Bundle -and -not ($report -like "* $Bundle")) {
+        $bad++
+        $report += "NOT LISTED in SHA256SUMS.txt, so not checked: $Bundle"
+        if (Test-Path (Join-Path $Share $Bundle)) { Copy-Item (Join-Path $Share $Bundle) $M0 -Force }
+    }
     Write-Text 'hashes.txt' $report
     $report | ForEach-Object { Write-Host $_ }
+    if ($Bundle) {   # it has its own engines: the step setup unpacks it
+        $fault = Bring-Bundle
+        if ($fault) { Give-Up 'files' $fault } else { Check 'files' ($bad -eq 0) "$($sums.Count) files, $bad not OK" 'every file OK' }
+        return
+    }
     # Section 1's and section 6's unpacking, when not done yet
     if (-not (Test-Path (Join-Path $BIN 'whisper-server.exe'))) {
         Expand-Archive (Join-Path $M0 'whisper-vulkan-win-x64-140136e.zip') -DestinationPath $M0 -Force
@@ -545,6 +978,7 @@ Step 'files' {
 }
 
 Step 'setup' {
+    if ($Bundle) { Setup-Bundle; return }
     # Section 7, step 2: the venv, the core of -Core, the voices extra and ffmpeg
     $version = Run-Native 'py' @('-3.12', '--version') 'core_setup.txt'   # not $py: names ignore case, $PY is the venv's
     if ($version.Code -ne 0) { throw 'Python 3.12 is not installed: winget install -e --id Python.Python.3.12 (section 7, step 1)' }
@@ -578,26 +1012,148 @@ Step 'setup' {
 
 Set-Env
 if (-not (Test-Path $LT) -and ($Steps | Where-Object { (Selected $_) -and @('files', 'setup', 'versions', 'copy') -notcontains $_ })) {
-    Note 'setup' 'FAILED' "$LT is not there: run the step setup first"
+    Note 'setup' 'FAILED' "$LT is not there: run the step setup first$(if ($Bundle) { '; if it ran, an antivirus may have taken the file' })"
 }
+
+# With -Bundle alone, the most telling checks, first (section 8.11): should the rest be cut short, these are done
+
+Step 'w11' {
+    # The bundle is whole and names itself, and its programs load its own copies of Microsoft's runtime although System32
+    # has some: the version alone would not tell, the path does. The voiceprint puts onnxruntime in python.exe
+    $log = 'w11_bundle.txt'
+    $runtime = System-Runtime
+    Write-Host $runtime
+    $differences = @(Bundle-Differences)
+    Write-Text $log (@($runtime, "differences with bundle.json: $($differences.Count)") + $differences)
+    if (-not (Test-Path $LT)) { throw "$LT is not there; $($differences.Count) differences with bundle.json, such as: $(($differences | Select-Object -First 5) -join ', ')" }
+    $about = Read-Json (Join-Path $Root 'bundle.json')
+    $r = LT @('--version') $log -Append
+    $names = @("local-transcribe $($about.version)") + @($about.components | ForEach-Object { "$($_.name) $($_.version)" })
+    $unnamed = @($names | Where-Object { $r.Lines -notcontains $_ })
+    $own = Join-Path $Root 'runtime\python\msvcp140.dll'
+    $named = $r.Lines -contains "Visual C++ runtime $(Dll-Version $own), $own"
+    $o = Join-Path $Out 'w11'
+    Remove-Item $o, (Join-Path $Out 'w11_data') -Recurse -Force -ErrorAction SilentlyContinue
+    $keep = $env:LT_DATA_DIR
+    $env:LT_DATA_DIR = Join-Path $Out 'w11_data'
+    $seen = @{}
+    try {
+        $codes = @((Watch-Runtimes @('transcribe', $TwoVoices, '-o', $o, '--model', $Small) $log $seen),
+                   (Watch-Runtimes @('voices', 'add', 'Zorblat', '--project', $o, '--speaker', 'A') $log $seen))
+        if (@(Unseen-Programs $seen).Count) {   # one may come and go between two looks: once more
+            $codes += Watch-Runtimes @('transcribe', $TwoVoices, '-o', $o, '--model', $Small, '--redo') $log $seen
+            $codes += Watch-Runtimes @('devices') $log $seen
+        }
+    } finally { $env:LT_DATA_DIR = $keep }
+    $unseen = @(Unseen-Programs $seen)
+    # A copy from elsewhere is wrong where the bundle has that DLL beside the program; another may come with a driver
+    $foreign = @($seen.Keys | Where-Object { -not $_.Split('|')[1].StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) })
+    $wrong = @($foreign | Where-Object { $x = $_.Split('|'); Test-Path -LiteralPath (Join-Path (Split-Path $x[0]) (Split-Path $x[1] -Leaf)) })
+    $loaded = @('', 'loaded by the bundle''s programs:') + @($seen.Keys | Sort-Object | ForEach-Object { $x = $_.Split('|'); "$(Split-Path $x[0] -Leaf): $(Dll-Version $x[1]) $($x[1])" })
+    Write-Text $log $loaded -Append
+    $loaded | ForEach-Object { Write-Host $_ }
+    $failed = @($codes | Where-Object { $_ -ne 0 }).Count
+    $ok = $differences.Count -eq 0 -and $unnamed.Count -eq 0 -and $named -and $failed -eq 0 -and $wrong.Count -eq 0 -and $unseen.Count -eq 0
+    $facts = "$($differences.Count) differences with bundle.json; --version: $($unnamed.Count) parts not named, its own runtime named: $named; exit codes $($codes -join ', '); $($seen.Count) copies of the runtime seen, $($foreign.Count) from outside the bundle, $($wrong.Count) of them in place of its own"
+    if ($unseen.Count) { $facts += "; never seen at work, so nothing is known of: $($unseen -join ', ')" }
+    Check 'w11' $ok $facts '0 differences, 0 not named, True, exit codes 0, 0 in place of its own, and every program seen'
+}
+
+Step 'w12' {
+    # A file dropped on the launcher, as far as a script can: the hand's drop is in section 8.12
+    $startup = Get-ItemProperty 'HKCU:\Console\%%Startup' -ErrorAction SilentlyContinue
+    $terminal = switch -Wildcard ("$($startup.DelegationTerminal)") {
+        '{B23D10C0*' { 'Windows Console Host' }
+        '{E12CFF52*' { 'Windows Terminal' }
+        default { "Windows decides $_" }
+    }
+    $lines = @("default terminal: $terminal")
+    $folder = Join-Path $M0 'w12'
+    Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $bad = 0
+    $hard = "r${E}union $JP & 100% !.mp3"
+    # The name that holds a variable's is not for conhost, which would put the variable's value in its place
+    foreach ($case in @(@($hard, $false), @('a&b%PATH%c^d.mp3', $false), @($hard, $true))) {
+        $name, $inConhost = $case
+        $video = Join-Path $folder $name
+        Remove-Item -LiteralPath $video, "$video.transcript" -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item $TwoVoices $video
+        $line = if ($video.Contains(' ')) { '"' + $video + '"' } else { $video }   # as Explorer quotes it
+        $d = Drop $line -OldConsole:$inConhost
+        $srt = Test-Path -LiteralPath (Join-Path "$video.transcript" ([IO.Path]::GetFileNameWithoutExtension($name) + '.srt'))
+        if (-not $d.Waits -or $d.Code -ne 0 -or -not $srt) { $bad++ }
+        $lines += "$name in $(if ($inConhost) { 'conhost' } else { 'the default terminal' }): waits for Enter: $($d.Waits), $($d.Enter), exit code $($d.Code), subtitles: $srt"
+    }
+    $d = Drop ''   # a double click
+    if (-not $d.Waits -or $d.Code -ne 2) { $bad++ }
+    $lines += "no file: waits for Enter: $($d.Waits), $($d.Enter), exit code $($d.Code)"
+    Write-Text 'w12_drop.txt' $lines -Append   # the step is run a second time, in the other terminal
+    Check 'w12' ($bad -eq 0) ($lines -join '; ') 'each waits for Enter; exit codes 0, 0, 0 and 2; subtitles for the three files'
+}
+
+Step 'w13' {
+    # Started by a program that shows no window and reads its output, all of it or stdout alone: nobody can press Enter
+    $facts = @()
+    foreach ($all in $true, $false) {
+        $info = New-Object Diagnostics.ProcessStartInfo $LT, '--version'
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardInput = $all
+        $info.RedirectStandardError = $all
+        $p = [Diagnostics.Process]::Start($info)
+        if ($all) { $p.StandardInput.Close() }
+        $ended = $p.WaitForExit(30000)
+        $said = 'nothing read'
+        if ($ended) { $said = $p.StandardOutput.ReadToEnd() } else { $p.Kill() }
+        Write-Text 'w13_hidden.txt' @("all redirected: $all; ended by itself: $ended", $said) -Append
+        $facts += $ended
+    }
+    Check 'w13' ($facts -notcontains $false) "ended by itself within 30 s: with all three redirected $($facts[0]), with stdout alone $($facts[1])" 'True twice: it must not wait for an Enter that nobody can press'
+}
+
+Step 'w15' {
+    # A copy of the bundle under a folder named with e acute, nihon, spaces, & and %; then a nemo-speech that lost a DLL
+    $odd = Join-Path $M0 "w15\essai $E $JP & 100%"
+    Remove-Item (Join-Path $M0 'w15') -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $odd | Out-Null
+    Copy-Item $Root (Join-Path $odd 'lt') -Recurse
+    $exe, $o = (Join-Path $odd 'lt\local-transcribe.exe'), (Join-Path $odd 'projet')
+    $d = Run-Native $exe @('devices') 'w15_devices.txt'
+    $r = Run-Native $exe @('transcribe', $TwoVoices, '-o', $o, '--model', $Small) 'w15_run.txt'
+    $p = Read-Json (Join-Path $o 'project.json')
+    $dll = Join-Path $odd 'lt\engines\nemo\bin\ggml-base.dll'
+    Rename-Item $dll ggml-base.dll.off
+    $no = Run-Native $exe @('devices') 'w15_devices_no_nemo.txt'
+    Rename-Item "$dll.off" ggml-base.dll
+    $gpus = ($d.Lines -match '^gpu:\d').Count
+    $named = ($no.Lines -match '^speakers: nemo-speech cannot list its GPUs: .*a DLL it needs is missing: ggml-base\.dll').Count -gt 0
+    $ok = $d.Code -eq 0 -and $gpus -gt 0 -and $r.Code -eq 0 -and $p.diarization.labels -eq 2 -and $p.engine.attempt -ne 'CPU' -and $no.Code -eq 0 -and $named
+    Check 'w15' $ok "devices: exit code $($d.Code), $gpus gpu:N lines; the run: exit code $($r.Code), on $($p.engine.attempt), $($p.diarization.labels) speakers; devices without ggml-base.dll: exit code $($no.Code), the DLL named: $named" 'exit codes 0, a graphics card used, 2 speakers, True'
+}
+
+# The checks of section 7, then of section 8
 
 Step 'unit' {
     # Section 7, step 4
-    Set-Location (Join-Path $M0 'core')
-    $r = Run-Native $PY @('-m', 'pytest', '-q', '-rs', '-m', 'not engine', '-p', 'no:cacheprovider', '--continue-on-collection-errors') 'core_unit.txt'
+    Set-Location $CoreDir
+    Set-TestEnv
+    try {
+        $r = Run-Native $PY @('-m', 'pytest', '-q', '-rs', '-m', 'not engine', '-p', 'no:cacheprovider', '--continue-on-collection-errors') 'core_unit.txt'
+    } finally { Set-Env }
     $last = @($r.Lines | Where-Object { $_ -match '\d+ (passed|failed|error)' })[-1]
     Check 'unit' (($last -match ('^' + [regex]::Escape($ExpectUnit) + '(,| in )')) -and ($last -notmatch 'failed|error')) $last $ExpectUnit
 }
 
 Step 'engine' {
     # Section 7, step 5
-    Set-Location (Join-Path $M0 'core')
+    Set-Location $CoreDir
+    Set-TestEnv
     $env:LT_REQUIRE_ENGINE = '1'
     try {
         $r = Run-Native $PY @('-m', 'pytest', '-q', '-rs', '-m', 'engine', '-p', 'no:cacheprovider', '--continue-on-collection-errors', '--basetemp', (Join-Path $Out 'core_engine_tmp')) 'core_engine.txt'
-    } finally {
-        Remove-Item Env:LT_REQUIRE_ENGINE -ErrorAction SilentlyContinue
-    }
+    } finally { Set-Env }
     $last = @($r.Lines | Where-Object { $_ -match '\d+ (passed|failed|error)' })[-1]
     Check 'engine' (($last -match ('^' + [regex]::Escape($ExpectEngine) + '(,| in )')) -and ($last -notmatch 'failed|error')) $last $ExpectEngine
 }
@@ -703,13 +1259,18 @@ Step 'versions' {
     # Section 7, step 9
     $v = Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name): driver $($_.DriverVersion) of $($_.DriverDate)" }
     $w = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    Write-Text 'versions.txt' (@($v) + "$($w.ProductName) $($w.DisplayVersion), build $($w.CurrentBuild).$($w.UBR)")
-    Note 'versions' 'OK' (@($v) -join '; ')
+    $more = @()
+    if ($Bundle) {
+        $smart = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
+        $more = @((System-Runtime), "Smart App Control: '$smart' (0 off, 1 on, 2 evaluation)")
+    }
+    Write-Text 'versions.txt' (@($v) + "$($w.ProductName) $($w.DisplayVersion), build $($w.CurrentBuild).$($w.UBR)" + $more)
+    Note 'versions' 'OK' ((@($v) + $more) -join '; ')
 }
 
 Step 'w4' {
     # Section 8.1: nemo-speech's own device lines, then the core's listing
-    $r = Run-Native $env:LT_NEMO_SPEECH @('--verbose', 'doctor', '--json') -Quiet
+    $r = Run-Native $NemoExe @('--verbose', 'doctor', '--json') -Quiet
     Write-Text 'nemo_doctor_verbose.txt' $r.Lines
     Write-Text 'nemo_doctor_verbose_exit.txt' "exit code $($r.Code)"
     $d = LT @('devices') 'core_devices_speakers.txt'
@@ -751,7 +1312,7 @@ Step 'w1' {
     foreach ($m in $names) {
         $model = (Join-Path $w1 "models-$m\Nemotron-3-Diarization.q8_0.gguf") -replace '\\', '/'
         [IO.File]::WriteAllText((Join-Path $plain 'direct.yaml'), "diar:`n  model_path: `"$model`"`n", $Utf8)
-        $r = Run-Native $env:LT_NEMO_SPEECH @('--json', 'diarize', 'audio.wav', '--config', 'direct.yaml', '--preset', 'v3-offline', '--device', 'cpu', '--format', 'json', '-o', 'direct.json', '--force') -Quiet
+        $r = Run-Native $NemoExe @('--json', 'diarize', 'audio.wav', '--config', 'direct.yaml', '--preset', 'v3-offline', '--device', 'cpu', '--format', 'json', '-o', 'direct.json', '--force') -Quiet
         $direct += "$m exit code $($r.Code)"
         $direct += ($r.Lines | Select-Object -Last 1)
     }
@@ -765,7 +1326,7 @@ Step 'w2' {
     # Section 8.3: no nemo-speech.exe left behind, on the CPU, with an hour of audio
     $long = Join-Path $M0 'audio\sample60.wav'
     if (-not (Test-Path $long)) {
-        [void](Run-Native (Join-Path $env:LT_FFMPEG_DIR 'ffmpeg.exe') @('-v', 'error', '-stream_loop', '4', '-i', $Sample, '-c', 'copy', $long))
+        [void](Run-Native (Join-Path $FfmpegDir 'ffmpeg.exe') @('-v', 'error', '-stream_loop', '4', '-i', $Sample, '-c', 'copy', $long))
     }
     $w2 = Join-Path $Out 'w2'
     Remove-Item $w2 -Recurse -Force -ErrorAction SilentlyContinue
@@ -787,7 +1348,7 @@ Step 'w3' {
     # Section 8.4: on a copy of nemo-speech's folder, ggml-base.dll taken away
     $copy = Join-Path $M0 'nemo-copy'
     Remove-Item $copy -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item (Split-Path $env:LT_NEMO_SPEECH) $copy -Recurse
+    Copy-Item (Split-Path $NemoExe) $copy -Recurse
     Rename-Item (Join-Path $copy 'ggml-base.dll') ggml-base.dll.off
     $o = Join-Path $Out 'w3'
     Remove-Item $o -Recurse -Force -ErrorAction SilentlyContinue
@@ -1012,9 +1573,126 @@ Step 'w10' {
     Check 'w10' ($refused -and $most.Code -eq 0 -and $whole -and $asked.prompt_tokens -eq 223 -and $cut -eq 0 -and $none.Code -eq 0 -and $without) $facts 'exit codes 0, 223 tokens, cut in 0 logs, True for the rest; the empty argument is recorded only'
 }
 
+# With -Bundle alone, the rest of section 8.11
+
+Step 'w14' {
+    # The launcher killed, and Ctrl+Break; close, kill, ctrlc and w2 have run through the launcher already
+    Window-Check 'w14-kill' 'whisper-server' 'launcher' 'w14_launcher' @('transcribe', $Sample, '-o', (Join-Path $Out 'w14_launcher')) 'w14_launcher_check.txt' -Fresh
+    Window-Check 'w14-break' 'whisper-server' 'ctrlbreak' 'w14_break' @('transcribe', $Sample, '-o', (Join-Path $Out 'w14_break')) 'w14_break_check.txt' -Fresh
+}
+
+Step 'w16' {
+    # The command that a run prints for the user, pasted in Windows PowerShell. The folder of w15 without nihon, which a
+    # redirected output cannot hold
+    $odd = Join-Path $M0 "w15\essai $E & 100%"
+    $first = Join-Path $M0 "w15\essai $E $JP & 100%"
+    if (Test-Path $first) { Rename-Item $first "essai $E & 100%" }
+    if (-not (Test-Path $odd)) { throw 'no copy of the bundle there: run the step w15 first' }
+    $o = Join-Path $odd 'projet'
+    $keep = $env:LT_DATA_DIR
+    $env:LT_DATA_DIR = Join-Path $M0 'w15\data'
+    try {
+        $add = Run-Native (Join-Path $odd 'lt\local-transcribe.exe') @('voices', 'add', "Zorbl$E", '--project', $o, '--speaker', 'B') 'w16_paste.txt'
+        $line = @($add.Lines | Where-Object { $_ -match '^to name it there: ' } | ForEach-Object { $_ -replace '^to name it there: ', '' })[0]
+        if (-not $line) { throw 'voices add printed no command (see w16_paste.txt)' }
+        $paste = Join-Path $M0 'w15\paste.ps1'
+        [IO.File]::WriteAllText($paste, "$line`r`nexit `$LASTEXITCODE`r`n", (New-Object Text.UTF8Encoding $true))   # a BOM: PowerShell 5.1 then reads UTF-8
+        $r = Run-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $paste) 'w16_paste.txt' -Append
+    } finally { $env:LT_DATA_DIR = $keep }
+    $name = @((Read-Json (Join-Path $o 'project.json')).speakers | Where-Object { $_.letter -eq 'B' })[0].name
+    Check 'w16' ($r.Code -eq 0 -and $name -ceq "Zorbl$E") "pasted: $line; exit code $($r.Code), speaker B is now $name" "exit code 0, Zorbl$E"
+}
+
+Step 'w17' {
+    # An earlier run's sample, made with another ffmpeg: the bundle's gives the same samples, so that only the audio is
+    # made again. This step alone uses C:\m0\ffmpeg, to compare with it
+    $mine = (Run-Native (Join-Path $FfmpegDir 'ffmpeg.exe') @('-version') -Quiet).Lines[0]
+    $old = Get-ChildItem $M0 -Directory -Filter 'out*' | Sort-Object LastWriteTime -Descending | Where-Object {
+        $j = Join-Path $_.FullName 'core_sample12\project.json'
+        $_.FullName -ne $Out -and (Test-Path $j) -and (Read-Json $j).steps.audio.engine -ne $mine } | Select-Object -First 1
+    if (-not $old) {
+        Note 'w17' 'NOT RUN' "no $M0\out-<date> of a run with another ffmpeg to compare with"
+        return
+    }
+    $f = Join-Path $Out 'w17'
+    Remove-Item $f -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $old.FullName 'core_sample12') $f -Recurse
+    $before = (Read-Json (Join-Path $f 'project.json')).steps.audio
+    $r = LT @('transcribe', $Sample, '-o', $f) 'w17_ffmpeg.txt'
+    $p = Read-Json (Join-Path $f 'project.json')
+    $after = $p.steps.audio
+    $lines = @("before: $($before.engine)", "  $($before.output.pcm_sha256)", "now: $($after.engine)", "  $($after.output.pcm_sha256)")
+    $same = $before.output.pcm_sha256 -eq $after.output.pcm_sha256
+    # An aac file too, for the record: between the bundle's ffmpeg and another build, a few samples in 100000 may differ by
+    # 1, and then a project is transcribed again
+    $earlier = Get-ChildItem (Join-Path $M0 'ffmpeg') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    $aac = 'not compared, no C:\m0\ffmpeg'
+    if ($earlier) {
+        $m4a = Join-Path $Out 'w17.m4a'
+        [void](Run-Native $earlier.FullName @('-v', 'error', '-y', '-i', $Sample, '-t', '60', '-c:a', 'aac', $m4a) 'w17_ffmpeg.txt' -Append)
+        $hashes = @()
+        try {
+            foreach ($folder in $earlier.DirectoryName, $FfmpegDir) {
+                $env:LT_FFMPEG_DIR = $folder
+                $g = Join-Path $Out 'w17_aac'
+                Remove-Item $g -Recurse -Force -ErrorAction SilentlyContinue
+                [void](LT @('transcribe', $m4a, '-o', $g, '--model', $Small, '--no-speakers') 'w17_ffmpeg.txt' -Append)
+                $hashes += (Read-Json (Join-Path $g 'project.json')).steps.audio.output.pcm_sha256
+            }
+        } finally { Set-Env }
+        $lines += @("aac, C:\m0\ffmpeg: $($hashes[0])", "aac, the bundle's: $($hashes[1])")
+        $aac = "$($hashes[0] -eq $hashes[1])"
+    }
+    Write-Text 'w17_ffmpeg.txt' $lines -Append
+    $reused = @($p.reused) -join ','
+    Check 'w17' ($r.Code -eq 0 -and $same -and $reused -eq 'transcribe,diarize') "against $($old.Name): exit code $($r.Code), same samples: $same, reused: $reused; an aac file, for the record, same samples: $aac" 'exit code 0, True, transcribe,diarize; the aac file may say False'
+}
+
+Step 'w18' {
+    # After everything: the engines of the sample's run were the bundle's files, and no file of the bundle has changed
+    $files = (Read-Json (Join-Path $Root 'bundle.json')).files.PSObject.Properties
+    $hashes = @($files | Where-Object { $_.Name -like 'engines/*' } | ForEach-Object { $_.Value })
+    $differences = @(Bundle-Differences)
+    Write-Text 'w18_files.txt' (@("differences with bundle.json: $($differences.Count)") + $differences)
+    $f = Join-Path $Out 'core_sample12_project_first.json'
+    if (-not (Test-Path $f)) { throw "$($differences.Count) differences with bundle.json; no core_sample12_project_first.json: run the step sample first" }
+    $made = (Read-Json $f).steps
+    $foreign = @()
+    foreach ($engine in $made.transcribe.engine, $made.diarize.engine) {
+        foreach ($file in @($engine) + @($engine.libraries)) { if ($hashes -notcontains $file.sha256) { $foreign += $file.file } }
+    }
+    $ffmpeg = $made.audio.engine -eq (Run-Native (Join-Path $FfmpegDir 'ffmpeg.exe') @('-version') -Quiet).Lines[0]
+    Write-Text 'w18_files.txt' (@("engine files not of the bundle: $($foreign.Count)") + $foreign) -Append
+    Check 'w18' ($foreign.Count -eq 0 -and $ffmpeg -and $differences.Count -eq 0) "$($foreign.Count) engine files not of the bundle; its ffmpeg: $ffmpeg; $($differences.Count) differences with bundle.json" '0, True, 0'
+}
+
+Step 'byhand' {
+    # What section 8.12 needs: the zip, marked as a browser leaves it; files to drop; and links, which take no space, to
+    # the models where a program started by hand looks for them, so that it downloads nothing
+    $folder = Join-Path $M0 'byhand'
+    Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $zip = Join-Path $folder $Bundle
+    Copy-Item (Join-Path $M0 $Bundle) $zip
+    Set-Content $zip -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+    Copy-Item $TwoVoices (Join-Path $folder "r${E}union & caf${E}.mp3")
+    Copy-Item $Jfk (Join-Path $folder 'second.mp3')
+    Copy-Item $Sample (Join-Path $folder 'long.wav')
+    $data = Join-Path $env:LOCALAPPDATA 'local-transcribe'
+    $there = Test-Path $data
+    $to = Join-Path $data 'models'
+    New-Item -ItemType Directory -Force $to | Out-Null
+    $links = 0
+    foreach ($model in Get-ChildItem (Join-Path $M0 'models') -File) {
+        $link = Join-Path $to $model.Name
+        if (-not (Test-Path $link)) { New-Item -ItemType HardLink -Path $link -Target $model.FullName | Out-Null; $links++ }
+    }
+    Note 'byhand' 'OK' "$folder is ready; $links links made in $to; $data was there before this run: $there"
+}
+
 Step 'copy' {
     # To <shared folder>\results\run-<date>-<time>: out, and the projects of W1, W7 and W8
-    $dest = Join-Path $Share ('results\run-' + $RunStart.ToString('yyyy-MM-dd-HHmm'))
+    $dest = Results-Folder
     New-Item -ItemType Directory -Force $dest | Out-Null
     Note 'copy' 'OK' "to $dest"   # before the copy, so that the summary there has it
     Copy-Item $Out (Join-Path $dest 'out') -Recurse -Force
@@ -1025,6 +1703,11 @@ Step 'copy' {
     foreach ($w in 'w7', 'w8') {
         if (Test-Path (Join-Path $M0 $w)) { Copy-Item (Join-Path $M0 $w) (Join-Path $dest $w) -Recurse -Force }
     }
+    if ($Bundle) {
+        if (Test-Path (Join-Path $M0 'w12')) { Copy-Item (Join-Path $M0 'w12') (Join-Path $dest 'w12') -Recurse -Force }
+        Get-Item (Join-Path $M0 'w15\*\projet') -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName (Join-Path $dest 'w15') -Recurse -Force }
+        Remove-Item (Join-Path $dest 'early') -Recurse -Force -ErrorAction SilentlyContinue   # all in out\ now
+    }
 }
 
 [Console]::OutputEncoding = $SavedOutputEncoding
@@ -1032,3 +1715,8 @@ Set-Location $M0
 Write-Host ''
 Write-Host "Done in $([math]::Round(((Get-Date) - $RunStart).TotalMinutes)) min. Summary ($Out\summary.txt):" -ForegroundColor Cyan
 Get-Content (Join-Path $Out 'summary.txt') -Encoding UTF8 | ForEach-Object { Write-Host $_ }
+if ($Bundle) {
+    Write-Host ''
+    Show-Table
+    if ($Outcomes['copy'] -eq 'OK') { Copy-Item (Join-Path $Out 'table.txt') (Join-Path (Results-Folder) 'out') -Force -ErrorAction SilentlyContinue }
+}
