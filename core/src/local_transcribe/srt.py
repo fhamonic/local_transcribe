@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from local_transcribe import cue_units, settings
 from local_transcribe.transcript import Sentence, Word, split_on_punctuation
 
-# The line width of the default layout that cues() takes, explained in settings.toml
-MAX_LINE = settings.DEFAULTS.subtitles.max_line  # characters per line
 MAX_LINES = 2
 
 

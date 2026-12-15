@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from local_transcribe import settings, srt
+from local_transcribe import cue_units, settings, srt
 from local_transcribe.transcript import Word, join, sentences
 
 
@@ -38,7 +38,7 @@ def test_a_long_sentence_is_cut_after_a_comma_and_every_cue_fits():
     assert len(cues) > 1
     assert cues[0].lines[-1].endswith(",")
     for c in cues:
-        assert len(c.lines) <= srt.MAX_LINES and all(len(line) <= srt.MAX_LINE for line in c.lines)
+        assert len(c.lines) <= srt.MAX_LINES and all(len(line) <= cue_units.MAX_LINE for line in c.lines)
         assert c.end_ms - c.start_ms <= settings.DEFAULTS.subtitles.max_cue_ms
     assert " ".join(" ".join(c.lines) for c in cues).split() == [w.text.strip() for w in words]
 
@@ -103,7 +103,8 @@ def test_a_straight_quote_left_open_does_not_carry_into_the_next_sentence():
 @pytest.mark.parametrize("text", ["Oui" + " ..." * 40, "♪ " * 40 + "la."])
 def test_a_long_run_of_punctuation_is_still_cut_into_lines(text):
     cues = cues_of(words_of(text, step_ms=100))
-    assert all(len(c.lines) <= srt.MAX_LINES and all(len(line) <= srt.MAX_LINE for line in c.lines) for c in cues)
+    assert all(len(c.lines) <= srt.MAX_LINES and all(len(line) <= cue_units.MAX_LINE for line in c.lines)
+               for c in cues)
     assert " ".join(" ".join(c.lines) for c in cues).split() == text.split()
 
 
@@ -184,7 +185,7 @@ def test_every_cue_is_readable_whatever_the_word_times():
             assert 0 <= c.start_ms < c.end_ms <= c.start_ms + settings.DEFAULTS.subtitles.max_cue_ms
             assert all(line and line == line.strip() for line in c.lines)
             assert len(c.lines) <= srt.MAX_LINES
-            assert all(len(line) <= srt.MAX_LINE for line in c.lines) or c.lines[0].split() == [c.lines[0]]
+            assert all(len(line) <= cue_units.MAX_LINE for line in c.lines) or c.lines[0].split() == [c.lines[0]]
             assert not any(line[0] in "?!:;»," or line.endswith("«") for line in c.lines)
         for a, b in zip(cues, cues[1:]):
             assert a.end_ms <= b.start_ms
@@ -352,7 +353,7 @@ def test_every_cue_is_readable_with_names():
         for c, cue in zip(cues, lines):
             assert len(c.lines) <= srt.MAX_LINES and all(line and line == line.strip() for line in cue)
             # As without names, only a word too long for a line runs over, the name before it
-            assert all(len(line) <= srt.MAX_LINE for line in c.lines) or cue[0].split() == [cue[0]]
+            assert all(len(line) <= cue_units.MAX_LINE for line in c.lines) or cue[0].split() == [cue[0]]
             assert not any(line[0] in "?!:;»," or line.endswith("«") for line in cue)
 
 

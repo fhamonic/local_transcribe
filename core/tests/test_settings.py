@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import settings, speakers, srt, text, transcript
+from local_transcribe import cue_units, settings, speakers, srt, text, transcript
 from local_transcribe.pipeline import render, wording
 from local_transcribe.settings import SECTIONS, SettingsError
 from local_transcribe.transcript import Word
@@ -42,7 +42,7 @@ def test_the_defaults_are_those_of_the_shipped_file_and_of_the_modules_constants
         "voices.twin_max_overlap_share": 0.1}
     assert (speakers.DISPLAY, speakers.NEAREST_MS, speakers.JOIN_GAP_MS) == ("Speaker {letter}", 500, 2000)
     assert (wording.UNLABELLED_WARN_SHARE, wording.UNLABELLED_WARN_MIN) == (0.02, 20)
-    assert (srt.MAX_LINE, srt.MAX_LINES) == (42, 2)
+    assert (cue_units.MAX_LINE, srt.MAX_LINES) == (42, 2)
     assert (text.PARAGRAPH_PAUSE_MS, text.PARAGRAPH_MAX_MS) == (2000, 60000)
     assert type(settings.DEFAULTS.speakers.unlabelled_warn_share) is float
 
@@ -413,7 +413,7 @@ CHANGED = settings.Settings(
 def test_given_settings_no_function_reads_the_modules_constants(monkeypatch):
     before = [outputs(values) for values in (settings.DEFAULTS, CHANGED)]
     assert before[0] != before[1]
-    for module, names in ((srt, ("MAX_LINE",)), (speakers, ("NEAREST_MS", "JOIN_GAP_MS")),
+    for module, names in ((cue_units, ("MAX_LINE",)), (speakers, ("NEAREST_MS", "JOIN_GAP_MS")),
                           (text, ("PARAGRAPH_PAUSE_MS", "PARAGRAPH_MAX_MS")),
                           (wording, ("UNLABELLED_WARN_SHARE", "UNLABELLED_WARN_MIN"))):
         for name in names:
