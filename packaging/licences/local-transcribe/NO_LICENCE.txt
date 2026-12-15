@@ -1,0 +1,2 @@
+local-transcribe has no licence yet: its author has not chosen one. This bundle was built for the author's own tests. Do
+not pass it on.

@@ -1,0 +1,27 @@
+# The bundle's wheels for CPython 3.12 on x86_64 Windows. Install with:
+#   python -m pip install --no-deps --only-binary :all: --require-hashes -r requirements-win.lock
+# --no-deps: onnxruntime also declares packages the core never uses; everything it uses is listed here.
+# numpy-2.5.5-cp312-cp312-win_amd64.whl
+numpy==2.5.5 \
+    --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30
+# onnxruntime-1.23.2-cp312-cp312-win_amd64.whl
+onnxruntime==1.23.2 \
+    --hash=sha256:25de5214923ce941a3523739d34a520aac30f21e631de53bba9174dc9c004435
+# kaldi_native_fbank-1.23.3-cp312-cp312-win_amd64.whl
+kaldi-native-fbank==1.23.3 \
+    --hash=sha256:078b0b05925212ac43d1dc6a47af16f3a27c56bcd11f718a52d3943e4fbe174f
+# requests-2.34.2-py3-none-any.whl
+requests==2.34.2 \
+    --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+# urllib3-2.8.1-py3-none-any.whl
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435
+# idna-3.22-py3-none-any.whl
+idna==3.22 \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+# certifi-2026.11.20-py3-none-any.whl
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+# charset_normalizer-3.5.3-cp312-cp312-win_amd64.whl
+charset-normalizer==3.5.3 \
+    --hash=sha256:40b2ba91f0851aa864994b3c7022e4d96d09026717e6a72e44410d6fb3a74a13

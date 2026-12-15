@@ -1,0 +1,12 @@
+Where the source of libgomp is
+==============================
+
+libgomp.so.1, in engines/nemo/lib and again in engines/whisper, is the GCC project's OpenMP runtime library. Both files
+are the copy in NVIDIA's release of NeMo-Speech.cpp 0.3.1, unchanged, which comes from GCC 9 as Debian and Ubuntu
+package it (the file copyright beside this one).
+
+It is under the GNU General Public License, version 3 or later, with the GCC Runtime Library Exception, version 3.1.
+Both texts are beside this file. Its source is in GCC's, in the folder libgomp:
+
+  https://gcc.gnu.org/git/gcc.git, branch releases/gcc-9
+  https://launchpad.net/ubuntu/+source/gcc-9, the Ubuntu package

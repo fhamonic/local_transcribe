@@ -1,0 +1,26 @@
+Where the source of ffmpeg is
+=============================
+
+engines/ffmpeg holds ffmpeg.exe, ffprobe.exe and their DLLs, unchanged, from this build of the FFmpeg-Builds project:
+
+  {build}
+
+They are under the GNU Lesser General Public License, version 3 or later (LICENSE.txt beside this file), which is the
+GNU General Public License, version 3 (GPL-3.0.txt) with more permissions. You may replace these files with a build of
+your own that has the same names.
+
+The source:
+
+  FFmpeg, commit {ffmpeg}
+    https://git.ffmpeg.org/ffmpeg.git, https://github.com/FFmpeg/FFmpeg
+  the scripts that built it, tag {scripts}
+    https://github.com/FFmpeg-Builds/FFmpeg-Builds
+
+The release page that offers this bundle offers both archives too, next to it:
+
+  {attached}
+
+The other libraries inside the DLLs, as those scripts name them: each with its repository and its commit or tag. The
+list is of every variant and system the scripts build, so some of these libraries are not in this build.
+
+{libraries}

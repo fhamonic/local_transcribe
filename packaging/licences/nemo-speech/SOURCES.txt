@@ -1,0 +1,14 @@
+Where the source of nemo-speech is
+==================================
+
+engines/nemo is NVIDIA's own release of NeMo-Speech.cpp 0.3.1, with Vulkan, unchanged. Its licence (Apache 2.0) and its
+notices are beside this file. THIRD_PARTY_NOTICES.md names KenLM, most of which is under the GNU Lesser General Public
+License, version 2.1 or later.
+
+The source of that release, KenLM's included:
+
+  https://github.com/NVIDIA/NeMo-Speech.cpp, tag v0.3.1, commit abb0523d8c9cd47737ebf0f6cbe389e5537ff0f8
+
+KenLM and the other third-party sources are its Git submodules, so clone it with them:
+
+  git clone --recurse-submodules --branch v0.3.1 https://github.com/NVIDIA/NeMo-Speech.cpp

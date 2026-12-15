@@ -1,0 +1,326 @@
+# What the bundles are made of: every file with its address and its sha256, what is left out of each, and what must be
+# in the result. build_bundle.py downloads nothing else, and stops on the first difference. The wheels are in
+# requirements-linux.lock and requirements-win.lock, pip's own format. README.md says how to change an input.
+#
+# An input:
+#   name, version     what bundle.json calls it
+#   target            "linux-x64", "windows-x64" or "any"
+#   url               its address; or, for a file that a release of this repository holds, asset = "<tag>/<file name>"
+#   sha256, bytes
+#   to                its folder in the bundle; without it, the file is used to build and not packed
+#   strip             how many leading folders of its paths are dropped
+#   keep              the paths packed, after strip, and no other: shell patterns, each matched against whole path parts
+#   drop              the paths not packed, the same way. A pattern of keep or drop that matches nothing stops the build
+#   copy              files packed a second time: from, in this input; to, in the bundle
+#   attach            true: handed out beside the bundles in the release, as the source of something in them
+#   licence           its SPDX name; its texts are listed under [[licences]], at the end
+
+format = 1
+
+# This interpreter also assembles and compresses both bundles, on Linux: another Python could compile other bytecode,
+# another zlib compress to other bytes.
+[[input]]
+name = "python"
+version = "3.12.16+20261211"
+target = "linux-x64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "cd332a11067f6b347839bc5f88a350b0bc00437a1e1db7629d66e03a7d4fba56"
+bytes = 31012386
+to = "runtime/python"
+strip = 1
+licence = "Python-2.0.1"
+drop = [
+    # Tcl/Tk, and what only its programs use
+    "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/libtcl9*", "lib/python3.12/lib-dynload/_tkinter.*",
+    "lib/python3.12/tkinter", "lib/python3.12/idlelib", "lib/python3.12/turtledemo", "lib/python3.12/turtle.py",
+    # Berkeley DB: its licence asks for the source of every program that uses it
+    "lib/python3.12/lib-dynload/_dbm.*", "lib/python3.12/dbm",
+    # Line editing and text screens, with libedit and ncurses
+    "lib/python3.12/lib-dynload/readline.*", "lib/python3.12/lib-dynload/_curses*", "lib/python3.12/curses",
+    "lib/libncursesw*",
+    # For building or installing; bin/python3.12 is linked without the shared libpython
+    "lib/libpython3*", "lib/pkgconfig", "lib/python3.12/config-*", "lib/python3.12/ensurepip", "lib/python3.12/lib2to3",
+    "lib/python3.12/site-packages/*", "include", "share", "bin/2to3*", "bin/idle3*", "bin/pip*", "bin/pydoc3*",
+    "bin/python3*-config",
+]
+
+[[input]]
+name = "python"
+version = "3.12.16+20261211"
+target = "windows-x64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+sha256 = "7e10570ab4d0c7b21560f86ddf8b2214f4192a9ec4428c57b8250adab68755cd"
+bytes = 22405108
+to = "runtime/python"
+strip = 1
+licence = "Python-2.0.1"
+# vcruntime140.dll and vcruntime140_1.dll stay: they are part of Python's Windows build, and LICENSE.txt covers them
+drop = [
+    "tcl", "DLLs/tcl*", "DLLs/tk*", "DLLs/_tkinter.pyd", "DLLs/_test*", "DLLs/_ctypes_test.pyd", "DLLs/_msi.pyd",
+    "Lib/msilib", "Lib/tkinter", "Lib/idlelib", "Lib/turtledemo", "Lib/turtle.py", "Lib/ensurepip", "Lib/lib2to3",
+    "Lib/site-packages/*", "include", "libs", "Scripts",
+]
+
+# The licence texts of the libraries linked into Python, in its folder python/licenses: the install_only archives leave
+# them out. The Windows archive holds the same texts, with other line ends.
+[[input]]
+name = "python-licences"
+version = "3.12.16+20261211"
+target = "any"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst"
+sha256 = "92d5f5b5020b6e55685ed5893cd5d8701ee948a4da940cfaac7f9532214dd861"
+bytes = 92582145
+
+# Builds the core's wheel, which is then unpacked in the bundle: pyproject.toml asks only for setuptools 68 or newer,
+# and another version could write other files
+[[input]]
+name = "setuptools"
+version = "84.2.1"
+target = "any"
+url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl"
+sha256 = "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+bytes = 876263
+
+# whisper.cpp 140136e with Vulkan, from run 48129257156 of whisper-vulkan.yml. Kept in a release of this repository: a
+# run's own artifacts expire after 90 days.
+[[input]]
+name = "whisper-server"
+version = "140136e"
+target = "linux-x64"
+asset = "engines-140136e/whisper-vulkan-linux-x64-140136e.tar.gz"
+sha256 = "d4b67289591e333beb37dd1a9b70c7e9ba36b1c0e40fa016b65770bc5871c70b"
+bytes = 20971285
+to = "engines/whisper"
+strip = 1
+licence = "MIT"
+
+# The run's zip without Microsoft's four runtime DLLs and VC_RUNTIME.txt; the 17 other files have the run's bytes
+[[input]]
+name = "whisper-server"
+version = "140136e"
+target = "windows-x64"
+asset = "engines-140136e/whisper-vulkan-win-x64-140136e-no-vc-runtime.zip"
+sha256 = "7f8bdb4711e90df648043a729976ddeda2ce3fa274ce7f07ee0b2bdf9571ce4d"
+bytes = 16989489
+to = "engines/whisper"
+strip = 1
+licence = "MIT"
+
+# NVIDIA's releases, whole: a library more or less in bin/ or lib/ is another engine for the diarization's key
+[[input]]
+name = "nemo-speech"
+version = "0.3.1"
+target = "linux-x64"
+url = "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-linux-x86_64-vulkan.tar.gz"
+sha256 = "8a115b509211dddd23d1fea56cb01c1cb6a869d1f4e198ba67bc8ac3d547d0d6"
+bytes = 19492548
+to = "engines/nemo"
+strip = 1
+licence = "Apache-2.0"
+copy = [{ from = "lib/libgomp.so.1", to = "engines/whisper/libgomp.so.1" }]  # whisper-server links it too
+
+[[input]]
+name = "nemo-speech"
+version = "0.3.1"
+target = "windows-x64"
+url = "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+sha256 = "3427c6c73003fbb68faa6ff1c0a71adabf22a1814688da6bde05ed8a144a91ea"
+bytes = 22426828
+to = "engines/nemo"
+strip = 1
+licence = "Apache-2.0"
+
+# The last build of November 2026, kept by its publisher until about the end of November 2028; the release of the
+# bundle holds its sources (licences/ffmpeg/SOURCES.txt)
+[[input]]
+name = "ffmpeg"
+version = "n9.1-7-gb19b76de55-20261130"
+target = "windows-x64"
+url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip"
+sha256 = "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7"
+bytes = 82792900
+to = "engines/ffmpeg"
+strip = 2
+keep = ["ffmpeg.exe", "ffprobe.exe", "*.dll"]
+licence = "LGPL-3.0-or-later"
+
+# The sources that go with that ffmpeg. GitHub makes these archives when asked: if its bytes ever change, take the copy
+# attached to the last release.
+[[input]]
+name = "ffmpeg-source"
+version = "b19b76de5528db185d0887a931957afbb16d3194"
+target = "windows-x64"
+url = "https://github.com/FFmpeg/FFmpeg/archive/b19b76de5528db185d0887a931957afbb16d3194.tar.gz"
+sha256 = "aab7b57247ee1720666494eb857fe779e43ff41284c897ac08f9b64de5b0b3e5"
+bytes = 18036323
+attach = true
+
+[[input]]
+name = "ffmpeg-build-scripts"
+version = "autobuild-2026-11-30-12-45"
+target = "windows-x64"
+url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/archive/refs/tags/autobuild-2026-11-30-12-45.tar.gz"
+sha256 = "f2bf130cc0238b78bf3ac4860169a3b9d6274ae300d119ededed3cbb897c2f6d"
+bytes = 119529
+attach = true
+
+# What is left out of the wheels: no code of the core reaches it, and its paths are too long for Windows' Extract All.
+# drop: paths in site-packages; drop_named: names of files and folders at any depth of a package
+[wheels]
+drop = [
+    "onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools", "onnxruntime/datasets",
+    "numpy/_core/include",
+]
+drop_named = { numpy = ["tests", "*.a", "*.lib"] }
+
+# launcher/build.sh makes the Windows launcher with Ubuntu 22.04's gcc-mingw-w64-x86-64 10.3.0-14ubuntu1+24.3. The
+# core's version is written in the program, so each version has its own sha256: the build prints it when it differs.
+[launcher]
+version = "0.1.0"
+sha256 = "d5030029022ccf5b0735a60d358188c7b73c74c6ee063ba25ea1bec4e2c31515"
+
+# What the files of the Windows bundle are held to
+[windows]
+# Characters, the archive's own folder included. Extract All makes a folder of the archive's name around it, in a folder
+# whose path has its own length, and Windows' usual limit is 259 in all.
+longest_path = 150
+# The DLLs that Windows 10 and 11 have, with those named api-ms-win-*
+system = [
+    "advapi32.dll", "avicap32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "crypt32.dll",
+    "d2d1.dll", "dbghelp.dll", "dnsapi.dll", "dwrite.dll", "dxgi.dll", "gdi32.dll", "iphlpapi.dll", "kernel32.dll",
+    "msimg32.dll", "msvcrt.dll", "ncrypt.dll", "normaliz.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "propsys.dll",
+    "rpcrt4.dll", "secur32.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll",
+    "usp10.dll", "version.dll", "winmm.dll", "ws2_32.dll",
+]
+# The DLLs that the user installs: vulkan-1.dll with the graphics driver, the others with Microsoft's Visual C++
+# Redistributable. The core says which is missing.
+from_the_user = [
+    "vulkan-1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll",
+]
+# Every file in the bundle whose maker is Microsoft, each as the publisher of its package ships it. No other may enter:
+# the terms of Visual Studio keep its runtime's DLLs from being handed out. Those here are in
+# licences/microsoft/NOTICE.txt; onnxruntime's two files are no part of that runtime, and are under the MIT licence.
+microsoft = [
+    "runtime/python/vcruntime140.dll", "runtime/python/vcruntime140_1.dll",
+    "runtime/python/Lib/site-packages/numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
+    "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
+    "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime_providers_shared.dll",
+    "engines/nemo/bin/concrt140.dll", "engines/nemo/bin/msvcp140.dll", "engines/nemo/bin/msvcp140_1.dll",
+    "engines/nemo/bin/msvcp140_2.dll", "engines/nemo/bin/msvcp140_atomic_wait.dll",
+    "engines/nemo/bin/msvcp140_codecvt_ids.dll", "engines/nemo/bin/vcomp140.dll", "engines/nemo/bin/vcruntime140.dll",
+    "engines/nemo/bin/vcruntime140_1.dll",
+]
+
+# The licence texts, in licences/<folder>/ of the bundle. Every component needs a folder of its name; of names the
+# component when the folder has another. The build stops when one has none, or when a text is missing. A text is from
+#   a path              the bundle itself
+#   wheels:<path>       its site-packages
+#   <input>:<path>      the archive of that input
+#   packaging:<path>    packaging/licences/, for the texts that no input holds
+# A folder is taken whole; * stands for a version number. The repository's own licence goes to local-transcribe/.
+
+[[licences]]
+folder = "python"
+target = "linux-x64"
+texts = ["runtime/python/lib/python3.12/LICENSE.txt"]
+
+[[licences]]
+folder = "python"
+target = "windows-x64"
+texts = ["runtime/python/LICENSE.txt"]
+
+[[licences]]
+folder = "python"
+target = "any"
+texts = [
+    "python-licences:python/licenses/LICENSE.bzip2.txt", "python-licences:python/licenses/LICENSE.expat.txt",
+    "python-licences:python/licenses/LICENSE.libffi.txt", "python-licences:python/licenses/LICENSE.liblzma.txt",
+    "python-licences:python/licenses/LICENSE.libuuid.txt", "python-licences:python/licenses/LICENSE.mpdecimal.txt",
+    "python-licences:python/licenses/LICENSE.openssl-3.txt", "python-licences:python/licenses/LICENSE.sqlite.txt",
+    "python-licences:python/licenses/LICENSE.zlib.txt", "python-licences:python/licenses/LICENSE.zlib-ng.txt",
+    "packaging:python/python-build-standalone-MPL-2.0.txt",
+]
+
+[[licences]]
+folder = "numpy"
+target = "any"
+texts = ["wheels:numpy-*.dist-info/licenses"]
+
+[[licences]]
+folder = "onnxruntime"
+target = "any"
+texts = ["wheels:onnxruntime/LICENSE", "wheels:onnxruntime/ThirdPartyNotices.txt"]
+
+[[licences]]
+folder = "kaldi-native-fbank"
+target = "any"
+texts = [
+    "wheels:kaldi_native_fbank-*.dist-info/licenses/LICENSE", "packaging:kaldi-native-fbank/THIRD_PARTY_NOTICES.txt",
+]
+
+[[licences]]
+folder = "requests"
+target = "any"
+texts = ["wheels:requests-*.dist-info/licenses/LICENSE", "wheels:requests-*.dist-info/licenses/NOTICE"]
+
+[[licences]]
+folder = "urllib3"
+target = "any"
+texts = ["wheels:urllib3-*.dist-info/licenses/LICENSE.txt"]
+
+[[licences]]
+folder = "idna"
+target = "any"
+texts = ["wheels:idna-*.dist-info/licenses/LICENSE.md"]
+
+[[licences]]
+folder = "certifi"
+target = "any"
+texts = ["wheels:certifi-*.dist-info/licenses/LICENSE"]
+
+[[licences]]
+folder = "charset-normalizer"
+target = "any"
+texts = ["wheels:charset_normalizer-*.dist-info/licenses/LICENSE"]
+
+[[licences]]
+folder = "whisper.cpp"
+of = "whisper-server"
+target = "any"
+texts = ["engines/whisper/LICENSE", "packaging:whisper.cpp/THIRD_PARTY_NOTICES.txt"]
+
+[[licences]]
+folder = "nemo-speech"
+target = "any"
+texts = ["engines/nemo/share/licenses/nemo-speech", "packaging:nemo-speech/SOURCES.txt"]
+
+[[licences]]
+folder = "libgomp"
+target = "linux-x64"
+texts = [
+    "engines/nemo/share/licenses/nemo-speech/third_party/gcc-runtime/copyright", "packaging:GPL-3.0.txt",
+    "packaging:GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt", "packaging:libgomp/SOURCES.txt",
+]
+
+[[licences]]
+folder = "ffmpeg"
+target = "windows-x64"
+texts = ["ffmpeg:*/LICENSE.txt", "packaging:GPL-3.0.txt", "packaging:ffmpeg/SOURCES.txt"]
+
+[[licences]]
+folder = "launcher"
+target = "windows-x64"
+texts = [
+    "packaging:launcher/COPYING.MinGW-w64-runtime.txt", "packaging:GPL-3.0.txt",
+    "packaging:GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt",
+]
+
+[[licences]]
+folder = "microsoft"
+target = "windows-x64"
+texts = ["packaging:microsoft/NOTICE.txt"]
+
+[[licences]]
+folder = "models"
+target = "any"
+texts = ["packaging:models/README.txt", "wheels:local_transcribe/licences/OpenMDW-1.1.txt"]

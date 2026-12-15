@@ -1,0 +1,55 @@
+Third-party code inside the whisper-server build
+================================================
+
+whisper-server, its whisper library and its ggml libraries are built from whisper.cpp at commit
+140136efff9100c7888b276182073c138c4e4fde (https://github.com/ggml-org/whisper.cpp). whisper.cpp and ggml are under the
+MIT licence, in LICENSE beside this file. That file does not name the code of others that is compiled in with them.
+Their notices are here, as the source files give them.
+
+Under the MIT licence, whose text is below:
+
+- cpp-httplib 0.20.0 (examples/server/httplib.h), https://github.com/yhirose/cpp-httplib
+  Copyright (c) 2025 Yuji Hirose. All rights reserved.
+
+- JSON for Modern C++ (examples/json.hpp), https://github.com/nlohmann/json
+  Copyright (c) 2013-2022 Niels Lohmann <https://nlohmann.me>
+  It contains:
+  - a UTF-8 decoder, Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>
+  - the Grisu2 algorithm, Copyright (c) 2009 Florian Loitsch <https://florian.loitsch.com/>
+  - the Hedley macros, Copyright (c) 2016-2021 Evan Nemerson <evan@nemerson.com>
+  - code of Google Abseil, Copyright (c) 2018 The Abseil Authors, under the Apache License 2.0
+    (https://www.apache.org/licenses/LICENSE-2.0)
+
+- stb_vorbis 1.22 (examples/stb_vorbis.c), http://nothings.org/stb_vorbis/
+  Copyright (c) 2017 Sean Barrett
+
+- tinyBLAS (ggml/src/ggml-cpu/llamafile/sgemm.cpp)
+  Copyright 2024 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Under MIT No Attribution:
+
+- miniaudio 0.11.24 (examples/miniaudio.h), https://github.com/mackron/miniaudio
+  Copyright 2025 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
