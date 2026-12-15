@@ -1,65 +1,55 @@
 # local-transcribe
 
 Give it a video or an audio file, in French or in English: it writes the subtitles, and a text that says who speaks and
-when. It all runs on your own computer: no account, and your files are not sent anywhere.
+when. It all runs on your own computer, without an account. It goes online only to download its models, from
+huggingface.co: your files are not sent anywhere.
 
-From [a 37-second test file](core/tests/fixtures/two_voices.mp3), two old speeches put together, here are its first two
-subtitles, then the first lines of its text:
-
-```
-1
-00:00:00,460 --> 00:00:04,580
-Speaker B: And so, my
-fellow Americans, ask not.
-
-2
-00:00:05,480 --> 00:00:10,970
-Speaker A: My fellow Americans, this
-day has brought terrible news and great
-```
+The start of its text for [a 37-second test file](core/tests/fixtures/two_voices.mp3), two old speeches put together:
 
 ```
 [00:00:00] Speaker B
 And so, my fellow Americans, ask not.
+
+[00:00:05] Speaker A
+My fellow Americans, this day has brought terrible news and great sadness to our country. [...]
 ```
 
 It is an early version, for people who do not mind a terminal: there is no window to click in. It knows French and
-English, and translates nothing. How well it does was measured on French only.
+English, and translates nothing. It was tried mostly on French. Nobody has counted its mistakes yet, in either language.
 
 - **On Linux, you can install it from its source today**, as shown below. Ready-made packages for Linux and Windows,
-  version 0.2.0, will come on the [Releases page](https://github.com/fhamonic/local_transcribe/releases).
-- **On Windows, wait for the package.** It is built, but has not run on a real Windows yet. It will not be signed, so
-  Windows will warn you when you start it.
-- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Other cards, NVIDIA's and
-  Intel's among them, should work, but nobody has tried:
-  [tell us](https://github.com/fhamonic/local_transcribe/issues).
+  version 0.2.0, will come on the [Releases page](https://github.com/fhamonic/local_transcribe/releases). Until then,
+  that page holds only a part that the install lines below fetch: you need not download it yourself.
+- **On Windows, wait for the package.** It is built, but was tried only on Linux with Wine, which stands in for Windows.
+  It will not be signed, so Windows will warn you when you start it.
+- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Others, NVIDIA's and Intel's
+  too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
 ## What you need
 
-A PC with an Intel or AMD processor, and Linux: it was tried on Ubuntu 22.04, 24.04 and 26.04 and on Debian 13, and
-should run on Debian 12, Fedora 36 and later ones. A graphics card makes it faster, but you can do without:
+A PC with an Intel or AMD processor, and Linux. It was tried on Ubuntu 22.04 with the card above and, without a card, on
+Ubuntu 24.04 and 26.04, Debian 13 and Fedora 45. Debian 12 and Fedora 36 or later should work. A card is not needed:
 
 | | With a graphics card | Without |
 |---|---|---|
-| Writing down a 12-minute video | 1 min 30 s, on a Radeon RX 7900 GRE | 3 min 15 s, on an 8-core Ryzen 7 7800X3D, with a smaller model |
-| Finding who speaks, for an hour of video | 7 s more | 90 s more |
-| Memory of the card | about 4.7 GB, or 1.4 GB with the smaller model | |
+| Time for an hour of video, the speakers included, worked out from 12 minutes | about 7 min 30 s, on a Radeon RX 7900 GRE | about 17 min, on an 8-core Ryzen 7 7800X3D, with a smaller model, `large-v3-turbo-q8_0` |
+| Memory | about 4.7 GB of the card's, or 1.4 GB with the smaller model | about 1.6 GB of the computer's, measured on a 12-minute video |
 | Download, at the first run | 3.2 GB | 1 GB |
 
-Finding who speaks also takes memory of the computer itself: under 1 GB for most videos, about 8 GB for one of several
-hours. The program takes 0.4 GB of disk.
+Finding who speaks also takes memory of the computer: under 1 GB for most videos, about 8 GB for one of several hours.
+On the disk, the program takes 0.4 GB, and the results of an hour of video about 115 MB, for a copy of its sound.
 
 ## Install it on Linux
 
-On Ubuntu and Debian, paste these lines in a terminal. Elsewhere, install the same programs your system's way. An NVIDIA
-card also needs NVIDIA's own driver.
+Open a terminal: it starts in your home folder. On Ubuntu and Debian, paste this line. Elsewhere, install the same
+programs your system's way. An NVIDIA card also needs NVIDIA's own driver.
 
 ```sh
 sudo apt update && sudo apt install git curl python3-venv ffmpeg libvulkan1 mesa-vulkan-drivers
 ```
 
 Then the program, and the two engines it uses: whisper-server, which writes down the words, and NVIDIA's nemo-speech,
-which finds who speaks. The two `sha256sum` lines must answer `OK`.
+which finds who speaks. Both `sha256sum` lines must answer `OK`: if not, paste the lines again from the first `curl`.
 
 ```sh
 git clone https://github.com/fhamonic/local_transcribe
@@ -77,14 +67,14 @@ tar -xzf nemo-speech-0.3.1-linux-x86_64-vulkan.tar.gz --strip-components=1 -C $e
 sudo ln -sf "$PWD/.venv/bin/local-transcribe" /usr/local/bin/
 ```
 
-The program stays in this new folder, `local_transcribe`: do not move it afterwards. Ubuntu 26.04's Python is too new
-for one part, `onnxruntime`: you will see an error about it. Everything works there except recognising people by their
-voice.
+The program stays in this new folder, `local_transcribe`: do not move it. To update it, run `git pull` there, then paste
+the lines above again, from `python3`. With Python 3.14 or newer (Ubuntu 26.04, recent Fedora), you will see an error
+about `onnxruntime`: the program works, but cannot recognise people by their voice.
 
 ## Your first subtitles
 
-In the same terminal, try it on the test file above. `devices` says whether it can use your graphics card. The first
-run downloads the models; if it is cut, the same command goes on from there.
+In the same terminal, try it on the test file above. In the list that `devices` prints, `discrete` marks a graphics card
+that it will use. The first run downloads the models; if it is cut, the same command goes on from there.
 
 ```sh
 local-transcribe devices
@@ -93,16 +83,16 @@ local-transcribe two_voices.mp3
 cat two_voices.mp3.transcript/two_voices.srt
 ```
 
-Then on a video of yours, from any terminal: `local-transcribe ~/Videos/talk.mp4`.
+Then on a video of yours, from any terminal: `local-transcribe ~/Videos/talk.mp4`. The results are in a new folder next
+to it, `talk.mp4.transcript`: the subtitles in `talk.srt`, the text in `talk.txt`. Given again, the same command does
+again only what changed.
 
-The results are in a new folder next to the video, `talk.mp4.transcript`: the subtitles in `talk.srt`, the text in
-`talk.txt`. Read them before you publish them: it makes mistakes, in the words and in who says them. The other files
-there are for the next run: the same command again takes a few seconds, and does again only what changed. It keeps the
-subtitles that you corrected by hand.
+Read the subtitles before you publish them: it makes mistakes, in the words and in who says them. It never writes over
+your corrections. But name the speakers first, as shown below: once you have corrected `talk.srt`, new names go to a
+second file, `talk.speakers.srt`, without your corrections.
 
 If it takes the wrong language, add `--language fr` or `--language en`. For a quick first pass, or a card with little
-memory, add `--model large-v3-turbo-q8_0`: three times faster on the card above, with 1.4 GB of its memory. How many
-more mistakes it makes is not known.
+memory, add `--model large-v3-turbo-q8_0`: three times faster on the card above, but it may make more mistakes.
 
 ## Give the speakers their names
 
@@ -112,10 +102,10 @@ The subtitles call them Speaker A, Speaker B and so on. To write Alice for speak
 local-transcribe name ~/Videos/talk.mp4.transcript B Alice
 ```
 
-With `--register` at the end, it also remembers Alice's voice: in your next videos where several people speak, it
-writes her name by itself, or asks you when it is not sure. The voices stay on your computer. A voice identifies a
-person, like a fingerprint: ask them first. `local-transcribe voices list` shows the people it knows, and
-`local-transcribe voices remove Alice` forgets her.
+With `--register` at the end, it also remembers Alice's voice, on your computer: in your next videos where several
+people speak, it writes her name by itself or, when it is not sure, prints a question with the commands that answer it.
+A voice identifies a person, like a fingerprint: ask them first. `local-transcribe voices remove Alice` deletes her
+voice. Subtitles already written keep her name until you run `local-transcribe name` on their folder.
 
 ## Settings, and names spelt right
 
@@ -124,34 +114,34 @@ video. It explains each setting. A profile does the same for one kind of video. 
 
 1. `local-transcribe settings --profile podcast` writes the profile's file, and says where.
 2. Open it, and turn the line `# prompt = ""` into `prompt = "Quibbix, Trellum, Zorblat"`, with your podcast's names.
-3. `local-transcribe ~/Videos/talk.mp4 --profile podcast` uses it.
+3. `local-transcribe ~/Videos/talk.mp4 --profile podcast` uses it. The video keeps it, until you add `--no-profile`.
 
-This prompt helps it spell the names, **at a cost**: it can make Whisper, the model that writes down the words, skip
-some speech, or write the prompt's own words where something else was said. So give names, not sentences, read the
-subtitles before you publish them, and do without a prompt when every word matters.
+This prompt helps it spell the names, **at a cost**. On the one French video we measured, every prompt made Whisper, the
+model that writes down the words, skip from 1 to 20% of them. It can also write the prompt's own words where something
+else was said, and nothing warns of that. So give names, not sentences, and not the most important one first: Whisper
+may ignore the first. Do without a prompt when every word matters.
 
 ## If something goes wrong
 
 | It says | What to do |
 |---|---|
-| `no discrete GPU` | It found no graphics card, and uses the processor. If you have one, install its driver and run `local-transcribe devices` again |
-| `no GPU works` | Your card may lack memory: add `--model large-v3-turbo-q8_0` |
-| `whisper-server not found`, or `nemo-speech is not installed` | In the `local_transcribe` folder, paste the install lines again, from the first `curl` |
-| `ffmpeg not found`, or `ffprobe not found` | `sudo apt install ffmpeg` |
+| `command not found`, `whisper-server not found`, or `nemo-speech is not installed` | The install did not finish. Open a new terminal, paste the `apt` line, then the other lines again. `git` may then say that `local_transcribe` already exists: that is fine |
+| `no discrete GPU` | It found no separate graphics card, and uses the processor. If you have one, install its driver and run `local-transcribe devices` again |
+| `no GPU works` | It goes on with the processor, more slowly. If your card has less than 5 GB of memory, try `--model large-v3-turbo-q8_0` |
 | `invalid choice`, then the path of your video | There is no file there: check the path. A name with spaces goes in quotes: `~/Videos/"my talk.mp4"` |
 
 For the rest, [open an issue](https://github.com/fhamonic/local_transcribe/issues). Send what
 `local-transcribe --version` and `local-transcribe devices` print, the last lines on the screen, and
-`logs/attempt0/whisper-server.log` from the video's `.transcript` folder. Everybody can read an issue, and these hold
-the names of your folders and files, your user name among them: replace them first. **Never send** the `.transcript`
-folder itself, the subtitles, the text or `audio.wav`: they are what was said. Never send the `voices` folder: voices
-identify people.
+`logs/attempt0/whisper-server.log` from the video's `.transcript` folder. Everybody can read an issue, and these show
+your user name, the names of your folders and files, and sometimes those of the people who speak or of your prompt:
+replace them first. **Never send** the `.transcript` folder itself, the subtitles, the text or `audio.wav`: they are
+what was said. Never send the `voices` folder: voices identify people.
 
 ## Remove it
 
 Your `.transcript` folders stay next to your videos. Where nothing could be written there, they are in
 `~/.local/share/local-transcribe/projects`: take them out first. These lines remove the rest, voices and models too, if
-you ran the install lines in your home folder:
+you installed it in your home folder. The programs that `apt` installed stay.
 
 ```sh
 sudo rm /usr/local/bin/local-transcribe

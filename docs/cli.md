@@ -3,6 +3,9 @@
 Every command of `local-transcribe`, its files, its settings and its exit codes. The [README](../README.md) has the
 installation and a first run. `local-transcribe COMMAND --help` lists every option of a command, the rare ones too.
 
+On Windows, with the ready-made package, open PowerShell in the program's folder, and write `.\local-transcribe.exe` in
+place of `local-transcribe`.
+
 | Command | What it does |
 |---|---|
 | [`transcribe VIDEO`](#transcribe) | a video or audio file in; subtitles, a text and the project folder out |
@@ -27,6 +30,8 @@ folder's `projects/`.
 
 The same command again reuses what is done and still holds: the audio, the transcription and the speakers. It does a
 step again when the video, the engine, the model or a setting of that step changed.
+
+When it hears no speech, the subtitles and the text are empty, and the run ends as a good one does, with 0.
 
 | Option | What it does |
 |---|---|
@@ -106,10 +111,11 @@ Prompts and profiles have run on Linux only so far.
 `local-transcribe transcribe talk.mp4 --prompt "Quibbix, Trellum, Zorblat"` gives Whisper, the model that transcribes,
 the names and terms of the video. On a 12-minute French sample, six terms went from 2 right of 10 to 10 of 10.
 
-The cost: every prompt tried made Whisper skip some speech, from 1 to 20% of the words. The run warns when it finds
-much speech without words, but misses smaller losses. Whisper can also write the prompt's own words where something else
-was said, and nothing warns of that. So give names, not sentences, and read the subtitles before you publish them.
-Leave the prompt out when every word matters.
+The cost: on that sample, every prompt tried made Whisper skip some speech, from 1 to 20% of the words. The run warns
+when it finds much speech without words, but misses smaller losses. Whisper can also write the prompt's own words where
+something else was said, and nothing warns of that. So give names, not sentences, and read the subtitles before you
+publish them. Whisper may ignore a name put first: put the most important one later. Leave the prompt out when every
+word matters.
 
 ## name
 
@@ -121,7 +127,7 @@ The subtitles call the speakers A, B and so on: A speaks the longest.
 | `local-transcribe name PROJECT B NAME --register` | also stores B's voice in the voice library, as a sample of NAME's, with their agreement |
 | `local-transcribe name PROJECT B --not NAME` | B is never taken for NAME, a person of the voice library |
 | `local-transcribe name PROJECT B --unnamed` | B stays unnamed |
-| `local-transcribe name PROJECT B --auto` | drops your decision: B is named by voice again |
+| `local-transcribe name PROJECT B --auto` | drops your decision: B is named by voice again, but never as a person refused with `--not`. To take a refusal back, name B yourself |
 | `local-transcribe name PROJECT` | names the speakers again with the voice library and your earlier decisions |
 | `local-transcribe name PROJECT --register` | stores the voice of every speaker named, each under their name |
 
@@ -139,7 +145,7 @@ A voice identifies a person, so ask for their agreement. It stays on your comput
 | `local-transcribe voices add NAME --project PROJECT --speaker B` | adds the voice of a project's speaker |
 | `local-transcribe voices add NAME --file VIDEO --range 1:02-1:15` | adds a stretch of a file where NAME speaks alone. Several `--range` can be given |
 | `local-transcribe voices rename OLD NEW` | renames a person |
-| `local-transcribe voices remove NAME` | removes a person and every sample of their voice, after asking. There is no undoing it |
+| `local-transcribe voices remove NAME` | removes a person and every sample of their voice, after asking. There is no undoing it. In a script, which cannot be asked, add `--yes` |
 
 A project shows a new name, or forgets a person removed, the next time `name` or `transcribe` runs on it. A voice close
 to someone's but not close enough is asked about: the run prints the commands that answer.
@@ -194,6 +200,6 @@ The tests have [two more](development.md#tests).
 |---|---|
 | 0 | done |
 | 1 | an error, printed as `error: ...` (an engine or a file not found, a disk full, a settings file that cannot be used) |
-| 2 | a usage error: an unknown option, or options that do not go together |
+| 2 | a usage error: an unknown option, options that do not go together, or `local-transcribe VIDEO` with several files, a folder, or a path where there is no file. `local-transcribe transcribe VIDEO` ends with 1 for the last two |
 | 130 | Ctrl+C, printed as `cancelled` |
 | 128+n | ended by signal n (SIGTERM, SIGHUP when the terminal closes, SIGBREAK on Windows), after the engine is stopped and partial files are removed |
