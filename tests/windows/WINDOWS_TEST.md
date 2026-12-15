@@ -861,7 +861,7 @@ Expected:
 - `pytest.zip`, if there is one: the program that runs the tests. Without it, the script downloads pytest with the installed Python 3.12 (section 7, step 1);
 - the models and `audio\sample12.wav`, as in section 1. Those already in `C:\m0` are not copied again.
 
-The script itself, `run_windows_tests.ps1`, is of the same commit, and needs no line. Leave `C:\m0\out` and `C:\m0\ffmpeg` of an earlier session where they are: W17 compares with them. About 2 GB must be free on `C:`.
+The script itself, `run_windows_tests.ps1`, is of the same commit, and needs no line. Leave `C:\m0\out` and `C:\m0\ffmpeg` of an earlier session where they are: W17 compares with them. About 2 GB must be free on `C:`, and 2 GB more if the folders `C:\m0\modèles` and `C:\m0\modèles-Ω` of an earlier session are gone: the script stops at once when there is less than it needs.
 
 **The command.** Close the other programs, above all those that use the graphics card. Open "Windows PowerShell" from the Start menu, not as administrator. Paste this line, with the shared folder's drive letter and the zip's name:
 
@@ -869,9 +869,11 @@ The script itself, `run_windows_tests.ps1`, is of the same commit, and needs no 
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip
 ```
 
-It takes about 40 minutes: 25 for the checks that earlier sessions ran, and an estimate for the new ones. Do not touch the computer meanwhile: windows open and close by themselves. The script asks Windows not to go to sleep. It goes on after a check that fails. It stops early only when nothing else could work: the zip is absent, damaged or cannot be unpacked, or the disk is full. It then says so in one sentence.
+It takes about 40 minutes: 25 for the checks that earlier sessions ran, and an estimate for the new ones. Do not touch the computer meanwhile: windows open and close by themselves. The script asks Windows not to go to sleep, and to open no error box for the programs it starts, since a box waits for a click. It goes on after a check that fails. It stops early only when nothing else could work: the zip is absent, damaged or cannot be unpacked, or the disk is full. It then says so in one sentence.
 
 At the end it shows a table, one line for each step: `OK`, `NOT OK` or `not run`. `C:\m0\out\summary.txt` says what each one saw, and what was expected. The results go to the shared folder, in `results\run-<date>-<time>\`: `out\`, and the folders of W1, W7, W8, W12 and W15. Until the end, its folder `early\` holds the text files of the steps already done.
+
+If `files` or `setup` is not OK and the script does not say `STOPPED EARLY`, let it go on. If nothing moves for 15 minutes, look for a box behind the windows, write down its words and close it. If that does not help, close the PowerShell window: `early\` has what was done. Then run the same command again, with `-Only`, the names of the steps that are left, and `copy`.
 
 **What each step expects.** The most telling come first, right after `files` and `setup`:
 
@@ -886,7 +888,7 @@ At the end it shows a table, one line for each step: `OK`, `NOT OK` or `not run`
 | W16 | Takes the command that `voices add` prints for the user, and pastes it in PowerShell. Its path holds `é`, spaces, `&` and `%`. | Exit code 0, and the speaker has the name. |
 | W17 | Runs again on an earlier session's project, made with another ffmpeg. | The sound is the same, sample for sample, so the transcription and the speakers are reused. For an `.m4a` file it only records: a few samples may differ by 1. |
 | W18 | Looks at which engines made the 12-minute sample, and compares every file again. | The bundle's. No difference: nothing was written in its folder. |
-| `byhand` | Prepares `C:\m0\byhand` for section 8.12. It also links the models to `%LOCALAPPDATA%\local-transcribe\models`, where the program looks for them when started by hand, so that it does not download 3.2 GB. | `OK`. Its line says whether `%LOCALAPPDATA%\local-transcribe` was there before: note it for the cleaning. |
+| `byhand` | Prepares `C:\m0\byhand` for section 8.12. It also links the models to `%LOCALAPPDATA%\local-transcribe\models`, where the program looks for them when started by hand, so that it does not download 3.2 GB. | `OK`. If it had to make `%LOCALAPPDATA%\local-transcribe`, it puts the file `made_by_the_tests.txt` there, for the cleaning. |
 
 W11 also prints the version of each of Microsoft's DLLs, in `System32` and in the bundle. This matters on a computer that has them in `System32`: if the bundle lost its own, everything would still work there, and only W11 would tell.
 
@@ -910,35 +912,44 @@ To run some steps alone, add `-Only` and their names, as in section 0. The bundl
 | Open the zip itself with a double-click, go into its folder, double-click `local-transcribe.exe` there, and choose Run if Windows asks. | `local-transcribe.exe runs only from its whole folder`, and the window stays. |
 | In the extracted folder, rename `runtime\python\python312.dll`; double-click `local-transcribe.exe`; then give the file its name back. | What Windows shows, and whether it tells you what to do: `Extract the zip again` is expected. |
 | Right-click the extracted folder, Scan with Microsoft Defender. Then look at the Protection history. | No threat, or the name and the file. |
+| The way that the release's text gives. Make a folder `C:\m0\byhand\checked`, and copy the zip and `SHA256SUMS` there. In PowerShell, run the two lines below this table. Then right-click that zip, Properties, tick Unblock, OK; Extract All; drop `second.mp3` on the program. | The second line prints one line that ends with the zip's name. Windows shows no dialog when the program starts. |
 
-**W12 again, in the other terminal.** Windows shows a program's window in "Windows Console Host" or in "Windows Terminal", and the launcher must wait for Enter in both. `out\w12_drop.txt` says which one the script had. Choose the other in Settings, System, For developers (in later versions, Advanced), Terminal. Then run the step again, and drop the `réunion` file once more by hand:
+```powershell
+cd C:\m0\byhand\checked
+Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256SUMS
+```
+
+**W12 again, in the other terminal.** Windows shows a program's window in "Windows Console Host" or in "Windows Terminal", and the launcher must wait for Enter in both. In Settings, System, For developers (in later versions, Advanced), Terminal, write down what is chosen. If it is Windows Terminal or Let Windows decide, choose Windows Console Host. If it is Windows Console Host, choose Windows Terminal. (`out\w12_drop.txt` says what was chosen when the script ran. Let Windows decide counts as Windows Terminal here: on 2026-12-11, this computer's consoles went to Windows Terminal.) Then run the step again, and drop the `réunion` file once more by hand:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
 ```
 
-**W20. The window closed.** Drop `long.wav`, after deleting the folder `long.wav.transcript` if it is there: the program would reuse it. Once the window says `transcribing`, close it with its X. Open Task Manager, Details: after 5 seconds, there is no `whisper-server.exe` and no `python.exe` of the bundle's. Drop the file again: it ends without an error. Do it in this terminal, then in the first one, which you choose again in Settings.
+**W20. The window closed.** Drop `long.wav`, after deleting the folder `long.wav.transcript` if it is there: the program would reuse it. Once the window says `transcribing`, close it with its X. Open Task Manager, Details: after 5 seconds, there is no `whisper-server.exe` and no `python.exe` of the bundle's. Drop the file again: it ends without an error. Do it in this terminal. Then, in Settings, choose again what you wrote down, and do it once more.
 
-**W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste:
+**W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste these three lines. The first two keep the invented voice out of your own voice library:
 
 ```
+set LT_DATA_DIR=C:\m0\byhand\data
+set LT_MODELS_DIR=C:\m0\models
 C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe voices add Zorblat --project C:\m0\out\w11 --speaker A
 ```
 
-Its last line starts with `to name it there:`. Paste what follows these words. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
+The last line starts with `to name it there:`. Paste what follows these words, in the same window. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
 
 **W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing`, sign out of Windows, then in again. Expected: no `whisper-server.exe` in Task Manager, and the next drop works.
 
 **A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
 
-**Cleaning up.** Give the terminal its first setting back. Then, in PowerShell:
+**Cleaning up.** Give the terminal its first setting back, if you have not. Then, in PowerShell:
 
 ```powershell
 Remove-Item C:\m0\bundle, C:\m0\bundle-tests, C:\m0\pytest, C:\m0\w12, C:\m0\w15, C:\m0\byhand -Recurse -Force
-Remove-Item "$env:LOCALAPPDATA\local-transcribe" -Recurse -Force   # only if the step byhand said that it was not there before
+$data = "$env:LOCALAPPDATA\local-transcribe"
+if (Test-Path "$data\made_by_the_tests.txt") { Remove-Item $data -Recurse -Force } else { "$data was there before the tests: left as it is" }
 ```
 
-The second line takes away the links to the models, not the models of `C:\m0\models`. Do not run it if that folder was yours before: it would take your voice library and your settings.
+The last line deletes the program's data folder only if the tests made it. That takes away the links to the models, not the models of `C:\m0\models`. Leave this line out if you have used the program for yourself since: your voice library and your settings are in that folder. Where the folder was there before, the tests added two things to it: links to the models it did not have, which take no space as long as `C:\m0\models` is there, and `profiles\podcast.toml`, if the check of the shortcut wrote it.
 
 What no check here can tell, since this computer has Microsoft's DLLs and a graphics driver: how the bundle does on a computer without them; on Windows 10; with an NVIDIA or Intel card; where Smart App Control is on; with another antivirus; and with another code page than Western Europe's.
 
