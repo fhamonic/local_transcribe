@@ -53,7 +53,7 @@ jobs:
       - name: Install the launcher's compiler
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends zstd gcc-mingw-w64-x86-64
+          sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64
           x86_64-w64-mingw32-gcc --version | sed -n 1p
 
       # What can be tried of the launcher on Linux: how it takes its arguments from the command line

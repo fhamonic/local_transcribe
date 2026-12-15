@@ -3,13 +3,12 @@ and the engines.
 
     python3 packaging/build_bundle.py --downloads DIR --out DIR
 
-It builds both on x86-64 Linux, with Python 3.11 or newer, git, zstd and Ubuntu 22.04's mingw-w64 (README.md). The core
+It builds both on x86-64 Linux, with Python 3.11 or newer, git and Ubuntu 22.04's mingw-w64 (README.md). The core
 is the one of the commit checked out; everything else is named in bundle.lock.toml and the two requirements files, with
 its sha256. Two builds of a commit give the same bytes: what follows the downloads runs in the lock file's own Python,
 and no date, folder or name of this machine enters an archive."""
 import argparse
 import fnmatch
-import functools
 import gzip
 import hashlib
 import io
@@ -161,7 +160,7 @@ class Entry:
 
 
 def entries(archive: Path, strip: int = 0, wanted=lambda path: True):
-    """The entries of a .zip, .whl, .tar.gz or .tar.zst whose path, without its `strip` first folders, is `wanted`."""
+    """The entries of a .zip, .whl or .tar.gz whose path, without its `strip` first folders, is `wanted`."""
     def inner(name: str) -> str:
         parts = name.rstrip("/").split("/")
         if name.startswith("/") or "\\" in name or ".." in parts:
@@ -175,19 +174,15 @@ def entries(archive: Path, strip: int = 0, wanted=lambda path: True):
                 if path and not m.is_dir() and wanted(path):
                     yield Entry(path, z.read(m), None, bool(m.external_attr >> 16 & 0o100))
         return
-    with tempfile.TemporaryFile() as plain:
-        if archive.name.endswith(".zst"):  # Python reads it only from 3.14 on
-            subprocess.run([tool("zstd"), "-dc", str(archive)], stdout=plain, check=True)
-            plain.seek(0)
-        with tarfile.open(fileobj=plain) if archive.name.endswith(".zst") else tarfile.open(archive) as t:
-            for m in t:
-                path = inner(m.name)
-                if not path or m.isdir() or not wanted(path):
-                    continue
-                if not m.issym() and not m.isreg():
-                    raise Problem(f"{archive.name}: {m.name} is neither a file, a folder nor a symbolic link")
-                yield Entry(path, b"" if m.issym() else t.extractfile(m).read(), m.linkname if m.issym() else None,
-                            bool(m.mode & 0o100))
+    with tarfile.open(archive) as t:
+        for m in t:
+            path = inner(m.name)
+            if not path or m.isdir() or not wanted(path):
+                continue
+            if not m.issym() and not m.isreg():
+                raise Problem(f"{archive.name}: {m.name} is neither a file, a folder nor a symbolic link")
+            yield Entry(path, b"" if m.issym() else t.extractfile(m).read(), m.linkname if m.issym() else None,
+                        bool(m.mode & 0o100))
 
 
 def tool(name: str) -> str:
@@ -371,11 +366,6 @@ def launcher(target: str, version: str, lock: dict, work: Path) -> Entry:
 
 # --- The texts -------------------------------------------------------------------------------------------------------
 
-@functools.cache
-def licence_files(archive: Path) -> dict[str, bytes]:
-    return {e.path: e.content for e in entries(archive, wanted=lambda p: "LICENSE" in p.rsplit("/", 1)[-1])}
-
-
 def ffmpeg_sources(lock: dict, downloads: Downloads) -> dict[str, str]:
     """What licences/ffmpeg/SOURCES.txt gives, read from the lock file and the scripts that built ffmpeg."""
     build, ffmpeg, scripts = (the_input(lock, name, WINDOWS) for name in
@@ -406,10 +396,10 @@ def taken(text: str, root: Path, site: Path, lock: dict, downloads: Downloads, t
     origin, _, pattern = text.rpartition(":")
     folders = {"": root, "wheels": site, "packaging": HERE / "licences"}
     if origin not in folders:
-        files = licence_files(downloads.path(the_input(lock, origin, target)))
-        found = [p for p in files if fnmatch.fnmatchcase(p, pattern)]
+        archive = downloads.path(the_input(lock, origin, target))
+        found = list(entries(archive, wanted=lambda path: fnmatch.fnmatchcase(path, pattern)))
         if len(found) == 1:
-            return {posixpath.basename(found[0]): files[found[0]]}
+            return {posixpath.basename(found[0].path): found[0].content}
     else:
         found = sorted(folders[origin].glob(pattern))
         if len(found) == 1 and found[0].is_dir():

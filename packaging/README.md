@@ -16,15 +16,15 @@ runtime.
 
 ## Building
 
-On x86-64 Linux, with Python 3.11 or newer, git, zstd, and the mingw-w64 of Ubuntu 22.04 for the Windows launcher
+On x86-64 Linux, with Python 3.11 or newer, git, and the mingw-w64 of Ubuntu 22.04 for the Windows launcher
 (another version gives a program with another sha256, which the build refuses):
 
 ```sh
-sudo apt install git zstd gcc-mingw-w64-x86-64
+sudo apt install git gcc-mingw-w64-x86-64
 python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
 ```
 
-- `--downloads` is the folder that keeps the inputs, about 370 MB. A file already there is used when it has an input's
+- `--downloads` is the folder that keeps the inputs, about 300 MB. A file already there is used when it has an input's
   sha256, whatever its name. The two whisper-server archives are assets of this repository's release `engines-140136e`:
   set `GITHUB_REPOSITORY` to `OWNER/NAME` to download them, or put them in the folder.
 - It builds the commit checked out, and refuses uncommitted changes. Two builds of a commit give the same `SHA256SUMS`.
@@ -56,7 +56,9 @@ that changes has a new one.
 2. Build. It stops when a path to leave out is gone, when a licence text is missing, or when the Windows bundle needs a
    DLL, or holds a file of Microsoft's, that the lock file does not list. Read what changed before you change the list.
 3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
-   named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank.
+   named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank. Python's
+   archive leaves out the licences of the libraries linked into it: take `licenses/` of the same release's
+   `pgo+lto-full` archive again, for [licences/python/](licences/python/).
 
 Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more
 or less beside it, makes every project transcribed or diarized again; a new ffmpeg makes the audio extracted again, and

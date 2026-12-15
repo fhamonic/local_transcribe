@@ -61,16 +61,6 @@ drop = [
     "Lib/site-packages/*", "include", "libs", "Scripts",
 ]
 
-# The licence texts of the libraries linked into Python, in its folder python/licenses: the install_only archives leave
-# them out. The Windows archive holds the same texts, with other line ends.
-[[input]]
-name = "python-licences"
-version = "3.12.16+20261211"
-target = "any"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst"
-sha256 = "92d5f5b5020b6e55685ed5893cd5d8701ee948a4da940cfaac7f9532214dd861"
-bytes = 92582145
-
 # Builds the core's wheel, which is then unpacked in the bundle: pyproject.toml asks only for setuptools 68 or newer,
 # and another version could write other files
 [[input]]
@@ -232,14 +222,7 @@ texts = ["runtime/python/LICENSE.txt"]
 [[licences]]
 folder = "python"
 target = "any"
-texts = [
-    "python-licences:python/licenses/LICENSE.bzip2.txt", "python-licences:python/licenses/LICENSE.expat.txt",
-    "python-licences:python/licenses/LICENSE.libffi.txt", "python-licences:python/licenses/LICENSE.liblzma.txt",
-    "python-licences:python/licenses/LICENSE.libuuid.txt", "python-licences:python/licenses/LICENSE.mpdecimal.txt",
-    "python-licences:python/licenses/LICENSE.openssl-3.txt", "python-licences:python/licenses/LICENSE.sqlite.txt",
-    "python-licences:python/licenses/LICENSE.zlib.txt", "python-licences:python/licenses/LICENSE.zlib-ng.txt",
-    "packaging:python/python-build-standalone-MPL-2.0.txt",
-]
+texts = ["packaging:python"]
 
 [[licences]]
 folder = "numpy"
