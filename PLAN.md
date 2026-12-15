@@ -438,7 +438,9 @@ core/                the Python package local_transcribe
   src/local_transcribe/   pipeline/, the commands behind a facade, and flat modules; models.json (the manifest of
                           models), settings.toml (the shipped settings) and licences/ are package data, which a
                           wheel carries
-  tests/                  unit tests with stand-ins for the engines, engine tests (marked engine), fixtures/
+  tests/                  unit tests with stand-ins for the engines, engine tests (marked engine), fixtures/;
+                          golden/, a fake run's project frozen whole and the step keys of fixed files; tools/, the
+                          pytest plugins that predict the Windows counts and run the tests without the voices extra
 tests/windows/       WINDOWS_TEST.md, the Windows test sheet, and run_windows_tests.ps1, which runs its core checks
 .github/workflows/   core.yml: the core's tests at every push; whisper-vulkan.yml: whisper-server's Vulkan build, by hand
 spikes/              the dated probes and evaluation scripts behind section 3, kept as they ran
@@ -446,7 +448,7 @@ spikes/              the dated probes and evaluation scripts behind section 3, k
 
 The layout first planned here put the manifest in a root `models/`, the build recipes in a root `engines/`, the evaluation in `eval/` and the tests in a root `tests/`. The manifest stays in the package, where a wheel or a frozen build finds it; the recipe stays where GitHub Actions runs it; Milestone 0's evaluation is in `spikes/`; and the core's tests stay in `core/tests/`, where the core's archive for Windows and the sheet expect them.
 
-The refactor started on 2026-12-11, on branch `refactor`, moves the core's code without changing what the tool outputs. Its target:
+The refactor started on 2026-12-11, on branch `refactor`, moves the core's code without changing what the tool outputs. Its target, which the branch has reached but for `events.py`:
 
 ```
 core/src/local_transcribe/
@@ -458,7 +460,7 @@ core/src/local_transcribe/
   device_info.py     what `devices` prints, as data
   cue_units.py       the runs of words that a line or cue break may not split, for the subtitles and the speakers
   events.py          after the refactor, for the desktop app: what the core reports, as a code, data and today's text
-  ...                the other modules, flat as today
+  ...                the other modules, flat as before
 ```
 
 The rest of the layout first planned here waits for M3: `api/` in the core, `ui/` (the web front-end) and `shell/` (the Tauri app), `eval/` for the evaluation sets and scripts still to come, and the core's `engines/`, `domain/`, `exports/` and `store/` sub-packages, if the API needs them.
