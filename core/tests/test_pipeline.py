@@ -722,7 +722,7 @@ def test_skipped_speech_is_warned_of_by_the_run_and_by_the_one_that_reuses_it(ru
 
 
 def replace_with_a_tone(path: Path) -> None:
-    subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+    subprocess.run([media.tool("ffmpeg"), "-v", "error", "-y", "-filter_complex", "sine=frequency=440:duration=3",
                     str(path)], check=True)
 
 

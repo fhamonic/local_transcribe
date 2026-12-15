@@ -29,8 +29,7 @@ class _OnFirstUse:
 
 
 MADE, FROM_LIBRARY = "made", "from the voice library"  # a label's status in project.json's `voiceprints`
-NOT_THE_AUDIO = ("audio.wav is not the audio the speakers were found in: run local-transcribe transcribe on its video "
-                 "again")
+NOT_THE_AUDIO = "audio.wav is not the audio the speakers were found in: transcribe its video again"
 
 
 class NotTheAudio(Exception):

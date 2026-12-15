@@ -58,6 +58,9 @@ class Server:
     def alive(self) -> bool:
         return self.process.poll() is None
 
+    def exit_reason(self) -> str:
+        return proc.exit_reason(self.process.returncode, self.process.args[0])
+
     def stop(self) -> None:
         # Not a longer wait: on SIGTERM whisper-server first finishes the request in flight, tens of seconds, for a
         # result nobody reads
@@ -212,7 +215,7 @@ def _port_taken(srv: Server) -> str:
             if _NO_BIND in srv.log():
                 return "the port was taken while the model loaded"
             raise EngineError(f"{srv.attempt.description}: the server exited while loading "
-                              f"({proc.exit_reason(srv.process.returncode)})")
+                              f"({srv.exit_reason()})")
         try:
             if http.LOCAL.get(f"{srv.url}/health", timeout=2).status_code == 200:
                 break
@@ -249,14 +252,14 @@ def _check(srv: Server) -> str:
                 srv.process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
-            state = f"exited ({proc.exit_reason(srv.process.returncode)})" if not srv.alive() else "still running"
+            state = f"exited ({srv.exit_reason()})" if not srv.alive() else "still running"
             raise EngineError(f"{attempt.description}: the first request failed ({e.__class__.__name__}); "
                               f"server {state}") from e
     if not srv.alive():
         if _NO_BIND in srv.log():
             return "the port was taken while the model loaded"
         raise EngineError(f"{attempt.description}: the server exited "
-                          f"({proc.exit_reason(srv.process.returncode)}) after "
+                          f"({srv.exit_reason()}) after "
                           + ("its first request" if attempt.device is not None else "starting"))
     return ""
 

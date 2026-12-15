@@ -370,6 +370,7 @@ def test_every_child_gets_no_window_and_utf8(fake_paths, tmp_path, monkeypatch):
 def test_exit_reasons():
     assert proc.exit_reason(3) == "exit code 3"
     assert proc.exit_reason(0xC0000135).startswith("exit code 0xC0000135: a DLL it needs is missing")
+    assert proc.exit_reason(0xC0000139).startswith("exit code 0xC0000139: a DLL it needs is too old")
     assert proc.exit_reason(0xC0000005) == "exit code 0xC0000005"
     assert proc.exit_reason(-signal.SIGABRT) == "killed by SIGABRT"
 

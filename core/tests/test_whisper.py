@@ -324,9 +324,12 @@ MUSIC = ("0.25*sin(2*PI*220*pow(2,mod(floor(t*4)*7,12)/12)*t)*(1-0.7*mod(t*4,1))
 
 
 def intro_then_jfk(out: Path, expression: str, seconds: int, speech=True) -> Path:
-    cmd = [media.tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", f"aevalsrc=exprs='{expression}':s=16000:d={seconds}"]
+    # A source filter, not -f lavfi: the Windows bundle's ffmpeg has no libavdevice, which that input belongs to
+    made, given = f"aevalsrc=exprs='{expression}':s=16000:d={seconds}", []
     if speech:
-        cmd += ["-i", str(FIXTURES / "jfk.mp3"), "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1"]
+        made += ",aformat=channel_layouts=mono[intro];[intro][0:a]concat=n=2:v=0:a=1"
+        given = ["-i", str(FIXTURES / "jfk.mp3")]
+    cmd = [media.tool("ffmpeg"), "-v", "error", *given, "-filter_complex", made]
     subprocess.run(cmd + ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(out)], check=True)
     return out
 

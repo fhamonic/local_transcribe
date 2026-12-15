@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import make_bundle
 from local_transcribe import media, proc
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -28,15 +29,15 @@ def test_extract_gives_16k_mono_pcm(ffmpeg, tmp_path):
 
 def test_a_video_reports_its_frame_rate(ffmpeg, tmp_path):
     video = tmp_path / "v.mp4"
-    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=1", "-f", "lavfi",
-                    "-i", "sine=frequency=440:duration=1", "-shortest", "-pix_fmt", "yuv420p", str(video)], check=True)
+    subprocess.run([ffmpeg, "-v", "error", "-filter_complex", "testsrc=size=64x64:rate=25:duration=1;"
+                    "sine=frequency=440:duration=1", "-shortest", "-pix_fmt", "yuv420p", str(video)], check=True)
     info = media.probe(video)
     assert info.has_audio and info.fps == pytest.approx(25) and not info.variable_fps
 
 
 def test_a_file_without_audio_fails_clearly(ffmpeg, tmp_path):
     video = tmp_path / "silent.mp4"
-    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10:duration=1",
+    subprocess.run([ffmpeg, "-v", "error", "-filter_complex", "testsrc=size=64x64:rate=10:duration=1",
                     "-pix_fmt", "yuv420p", str(video)], check=True)
     assert not media.probe(video).has_audio
     with pytest.raises(RuntimeError, match="ffmpeg failed"):
@@ -57,7 +58,7 @@ def test_a_rename_that_keeps_failing_leaves_no_partial(ffmpeg, tmp_path, monkeyp
 
 def test_the_source_is_never_replaced_by_its_audio(ffmpeg, tmp_path):
     source = tmp_path / "audio.wav"
-    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "48000", "-ac",
+    subprocess.run([ffmpeg, "-v", "error", "-filter_complex", "sine=frequency=440:duration=1", "-ar", "48000", "-ac",
                     "2", str(source)], check=True)
     before = source.read_bytes()
     with pytest.raises(ValueError, match="source itself"):
@@ -70,6 +71,24 @@ def test_tool_takes_a_file_not_a_folder_of_that_name(tmp_path, monkeypatch):
     (tmp_path / "ffmpeg.exe").write_text("")
     monkeypatch.setenv("LT_FFMPEG_DIR", str(tmp_path))
     assert media.tool("ffmpeg") == str(tmp_path / "ffmpeg.exe")
+
+
+def test_a_windows_bundles_ffmpeg_comes_after_the_variable_and_the_path_never(tmp_path, monkeypatch):
+    given, bundled = tmp_path / "given", make_bundle(tmp_path / "bundle", monkeypatch) / "engines/ffmpeg"
+    for folder in (given, bundled):
+        folder.mkdir(parents=True)
+        (folder / "ffmpeg").write_text("")
+    monkeypatch.setattr(media.shutil, "which", lambda name: "the path's")
+    monkeypatch.setattr(proc, "WINDOWS", True)
+    monkeypatch.setenv("LT_FFMPEG_DIR", str(given))
+    assert media.tool("ffmpeg") == str(given / "ffmpeg")
+    monkeypatch.delenv("LT_FFMPEG_DIR")
+    assert media.tool("ffmpeg") == str(bundled / "ffmpeg")
+    (bundled / "ffmpeg").unlink()
+    with pytest.raises(FileNotFoundError, match="ffmpeg is missing: extract the archive"):
+        media.tool("ffmpeg")
+    monkeypatch.setattr(proc, "WINDOWS", False)  # Linux's bundle has none
+    assert media.tool("ffmpeg") == "the path's"
 
 
 def riff(*chunks: tuple[bytes, bytes]) -> bytes:

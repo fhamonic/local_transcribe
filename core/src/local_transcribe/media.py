@@ -12,20 +12,20 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from local_transcribe import proc
+from local_transcribe import paths, proc
 
 
 def tool(name: str) -> str:
-    """ffmpeg or ffprobe: LT_FFMPEG_DIR if set, else the PATH."""
+    """ffmpeg or ffprobe: LT_FFMPEG_DIR if set, else the bundle's, which Windows' alone has, else the PATH."""
     folder = os.environ.get("LT_FFMPEG_DIR")
     if folder:
         for candidate in (Path(folder) / name, Path(folder) / f"{name}.exe"):
             if candidate.is_file():
                 return str(candidate)
-    found = shutil.which(name)
+    found = (proc.WINDOWS and paths.bundled(f"engines/ffmpeg/{name}")) or shutil.which(name)
     if not found:
         raise FileNotFoundError(f"{name} not found: install ffmpeg, or set LT_FFMPEG_DIR to the folder holding it")
-    return found
+    return str(found)
 
 
 @dataclass(frozen=True)
@@ -37,9 +37,11 @@ class MediaInfo:
 
 
 def probe(path: Path) -> MediaInfo:
-    out = proc.run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
-                    str(path)])
+    ffprobe = tool("ffprobe")
+    out = proc.run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)])
     if out.returncode != 0:
+        if not out.stderr.strip():  # it did not start, or it crashed: the file may be fine
+            raise RuntimeError(f"ffprobe failed with {proc.exit_reason(out.returncode, ffprobe)}")
         raise RuntimeError(f"ffprobe cannot read {path.name}: {out.stderr.strip()[-300:]}")
     info = json.loads(out.stdout)
     streams = info.get("streams", [])
@@ -71,9 +73,10 @@ WAV_OPTIONS = ["-vn", "-sn", "-dn", "-map", "0:a:0", "-af", "aresample=async=1:r
 
 def version() -> str:
     """ffmpeg's first `-version` line, such as "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) ..."."""
-    out = proc.run([tool("ffmpeg"), "-version"])
+    ffmpeg = tool("ffmpeg")
+    out = proc.run([ffmpeg, "-version"])
     if out.returncode != 0 or not out.stdout.strip():
-        raise RuntimeError(f"ffmpeg -version failed with {proc.exit_reason(out.returncode)}: "
+        raise RuntimeError(f"ffmpeg -version failed with {proc.exit_reason(out.returncode, ffmpeg)}: "
                            f"{out.stderr.strip()[-300:]}")
     return out.stdout.strip().splitlines()[0]
 
@@ -139,7 +142,7 @@ def extract_wav(source: Path, target: Path, on_line=None) -> None:
         raise
     if ffmpeg.wait() != 0:
         partial.unlink(missing_ok=True)
-        raise RuntimeError(f"ffmpeg failed with {proc.exit_reason(ffmpeg.returncode)}:\n" + "\n".join(last))
+        raise RuntimeError(f"ffmpeg failed with {proc.exit_reason(ffmpeg.returncode, cmd[0])}:\n" + "\n".join(last))
     try:
         proc.replace(partial, target)
     except OSError:

@@ -490,8 +490,8 @@ def test_audio_wav_is_checked_to_hold_the_speakers_audio_before_a_voiceprint_is_
     with pytest.raises(voiceprints_step.NotTheAudio):
         prints.of(["speaker_1"])
     assert step.embedded == [] == step.fetched
-    assert voiceprints_step.NOT_THE_AUDIO == ("audio.wav is not the audio the speakers were found in: run "
-                                              "local-transcribe transcribe on its video again")
+    assert voiceprints_step.NOT_THE_AUDIO == ("audio.wav is not the audio the speakers were found in: transcribe its "
+                                              "video again")
     assert step.prints(checked=False).of(["speaker_1"])["speaker_1"]["status"] == voiceprints_step.MADE
 
 

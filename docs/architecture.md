@@ -75,7 +75,8 @@ What the commands share:
 - **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs),
   whisper_prompt.py (the prompt given to Whisper: its form, its length in tokens, what is refused), nemo.py and
   diarize.py (nemo-speech and the speakers' turns), voiceprint.py (the voiceprints, with the voices extra), media.py
-  (ffmpeg), proc.py (child processes), http.py (requests to the engines on 127.0.0.1).
+  (ffmpeg), proc.py (child processes), vcruntime.py (Microsoft's runtime DLLs, which the engines and the voiceprints need
+  on Windows), http.py (requests to the engines on 127.0.0.1).
 
 ## The layer rules
 

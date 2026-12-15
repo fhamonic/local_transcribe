@@ -10,6 +10,8 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+from local_transcribe import vcruntime
+
 MODEL = "wespeaker-resnet34-lm"  # its name in models.json
 # The model and the features: a voiceprint made under another recipe is never compared with these
 RECIPE = "wespeaker-resnet34-lm@7bb2f06e/fbank80-hamming-cmn/1"
@@ -174,6 +176,9 @@ def label_vectors(wav: Path, turns: dict, embedder, min_speech_ms: int) -> dict[
 
 def _packages() -> list:
     """numpy, kaldi_native_fbank and onnxruntime, imported."""
+    unfit = vcruntime.unfit_for_onnxruntime()
+    if unfit:
+        raise VoicesUnavailable(unfit)
     found = []
     for module, distribution in PACKAGES:
         try:
@@ -227,6 +232,7 @@ class Embedder:
             data = Path(model).read_bytes()
         except OSError as e:
             raise VoicesUnavailable(f"cannot read {model}: {e.strerror or e}") from e
+        ort.disable_telemetry_events()  # on by default in onnxruntime's Windows wheels
         opts = ort.SessionOptions()
         opts.inter_op_num_threads = 1
         try:

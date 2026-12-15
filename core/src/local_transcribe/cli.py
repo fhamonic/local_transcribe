@@ -1,12 +1,15 @@
 """Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, `local-transcribe settings [VIDEO]`,
 `local-transcribe profiles`, `local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`,
-and `local-transcribe VIDEO`, which is what a video dropped on the executable gives."""
+and `local-transcribe VIDEO`, with transcribe's options or none, which is what a video dropped on the executable
+gives."""
 import argparse
+import platform
 import re
 import sys
 from pathlib import Path
 
-from local_transcribe import device_info, diarize, library, paths, pipeline, profiles, settings, startup, whisper
+from local_transcribe import (__version__, device_info, diarize, fileio, library, paths, pipeline, profiles, settings,
+                              startup, vcruntime, whisper)
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings", "profiles", "name", "voices")
@@ -73,8 +76,33 @@ def time_range(text: str) -> tuple[int, int]:
     return a, b
 
 
+def version() -> str:
+    """What a report of a problem starts with: this core's version and what runs it; in a bundle, the commit and the
+    components it was built from."""
+    lines = [f"local-transcribe {__version__}", f"Python {platform.python_version()}, {platform.platform()}"]
+    app = paths.app_dir()
+    if app is not None:
+        bundle = fileio.read_json(app / "bundle.json")
+        lines.append(f"bundle {bundle.get('target')}, commit {bundle.get('commit')}"
+                     + (", for its author's own tests only" if bundle.get("own_tests_only") else ""))
+        lines += [f"{c['name']} {c['version']}" for c in bundle.get("components", [])]
+    if vcruntime.system32() is not None:
+        lines.append(vcruntime.described())
+    return "\n".join(lines)
+
+
+class ShowVersion(argparse.Action):
+    """argparse's own `version` action would wrap the lines into a paragraph."""
+
+    def __call__(self, p, namespace, values, option_string=None):
+        print(version())
+        p.exit()
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="local-transcribe", description="Local transcription with word times.")
+    p.add_argument("--version", action=ShowVersion, nargs=0, help="the versions of the program and of what it is "
+                                                                  "made of, for a report of a problem")
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("transcribe", help="a video or audio file in, a project folder with subtitles out",
                        epilog="--prompt, --language, --model and --speakers count for this run alone: to keep a "
@@ -193,12 +221,22 @@ def check(p: argparse.ArgumentParser, args) -> None:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    if len(argv) == 1 and argv[0] not in COMMANDS and not argv[0].startswith("-") and Path(argv[0]).is_file():
-        argv = ["transcribe", argv[0]]
+    dropped = bool(argv) and argv[0] not in COMMANDS and not argv[0].startswith("-") and Path(argv[0]).exists()
+    not_one_file = dropped and (Path(argv[0]).is_dir() or len(argv) > 1 and all(Path(a).exists() for a in argv))
+    if dropped:
+        argv = ["transcribe", *argv]
     startup.prepare()
+    startup.stdout_escapes()
     console = Console()
     try:
         p = parser()
+        if not argv:  # a double click on the executable
+            p.print_help(sys.stderr)
+            console.report("\nDrop a video on this program, or give it one: local-transcribe VIDEO")
+            return 2
+        if not_one_file:
+            console.report("error: one video at a time: drop or give a single file, not several and not a folder")
+            return 2
         args = p.parse_args(argv)
         check(p, args)
         with startup.signals_end_the_run():
@@ -262,7 +300,6 @@ def show_settings(source: Path | None, out: Path | None, profile: str | None, co
     prints the profile the video's project keeps, and the settings in effect for every video, for that one, or with
     that profile, and where each comes from. A settings file that cannot be used raises SettingsError, before anything
     is written."""
-    startup.stdout_escapes()
     # Read first: the template written below changes none of them
     if source is not None:
         folder, chosen = pipeline.video_settings(source, out, console.report)
@@ -290,7 +327,6 @@ def show_settings(source: Path | None, out: Path | None, profile: str | None, co
 
 def show_profiles() -> int:
     """`profiles`: each profile with the values it sets, or why its file cannot be used."""
-    startup.stdout_escapes()
     found = profiles.listing()
     if found:
         print(f"{profiles.folder()}: {len(found)} profile{'s' if len(found) > 1 else ''}")
@@ -311,7 +347,6 @@ def voices(args, console: Console) -> int:
         found = library.read()
         for name in found.unreadable:
             console.report(f"warning: {found.folder / name} {found.why(name)}: left out")
-        startup.stdout_escapes()
         for line in library.listing(found, values.voices.same_person_min_score):
             print(line)
     elif args.action == "add" and args.project is not None:

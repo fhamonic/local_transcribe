@@ -43,6 +43,7 @@ In a terminal (PowerShell), from this folder. VIDEO is the path of a video, PROJ
   .\local-transcribe.exe transcribe VIDEO       the same as dropping it
   .\local-transcribe.exe devices                the graphics cards it can use
   .\local-transcribe.exe settings               writes a file of settings to edit
+  .\local-transcribe.exe settings --profile X   the same for a kind of video: then transcribe VIDEO --profile X
   .\local-transcribe.exe name PROJECT B NAME    gives speaker B their name
   .\local-transcribe.exe voices list            the people it knows by voice
   .\local-transcribe.exe COMMAND --help         every option of a command

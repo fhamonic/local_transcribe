@@ -7,11 +7,14 @@ import subprocess
 import sys
 import time
 
+from local_transcribe import vcruntime
+
 WINDOWS = sys.platform == "win32"
 LINUX = sys.platform.startswith("linux")
 # Under a host without a console (pythonw, a GUI sidecar), Windows opens a new console window for each console program
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
 STATUS_DLL_NOT_FOUND = 0xC0000135
+STATUS_ENTRYPOINT_NOT_FOUND = 0xC0000139
 
 
 class EngineError(RuntimeError):
@@ -51,9 +54,13 @@ def stop(process: subprocess.Popen) -> None:
             process.wait()
 
 
-def exit_reason(code: int) -> str:
+def exit_reason(code: int, program: str | os.PathLike | None = None, vulkan: bool = False) -> str:
+    """How a process ended, in words. `program` is what ran, which the words about a DLL are for; `vulkan`: it does not
+    start without the Vulkan loader."""
     if code == STATUS_DLL_NOT_FOUND:
-        return "exit code 0xC0000135: a DLL it needs is missing (the VC++ runtime?)"
+        return f"exit code 0xC0000135: a DLL it needs is missing{vcruntime.not_found(program, vulkan)}"
+    if code == STATUS_ENTRYPOINT_NOT_FOUND:
+        return f"exit code 0xC0000139: a DLL it needs is too old{vcruntime.too_old(program, vulkan)}"
     if code > 0xFFFF:  # a Windows NTSTATUS
         return f"exit code 0x{code:08X}"
     if code < 0:

@@ -15,7 +15,9 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import cli, diarize, nemo, pipeline, proc, profiles, settings, startup, supervisor, voiceprint
+from conftest import make_bundle
+from local_transcribe import (__version__, cli, diarize, nemo, pipeline, proc, profiles, settings, startup, supervisor,
+                              vcruntime, voiceprint)
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, run,  # noqa: F401
                            stand_in_embedder)  # run: the fixture
 
@@ -57,6 +59,30 @@ def test_bad_options_are_usage_errors(stub, capsys, option, message):
     with pytest.raises(SystemExit) as e:
         cli.main(["transcribe", "talk.mp3", *option])
     assert e.value.code == 2 and message in capsys.readouterr().err and not stub.calls
+
+
+def test_a_double_click_shows_what_to_do(stub, capsys):
+    assert cli.main([]) == 2
+    err = capsys.readouterr().err
+    assert "usage: local-transcribe" in err and "Drop a video on this program" in err and not stub.calls
+
+
+def test_version_names_the_core_and_the_python_that_runs_it(monkeypatch, capsys):
+    monkeypatch.setattr(vcruntime, "system32", lambda: None)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--version"])
+    lines = capsys.readouterr().out.splitlines()
+    assert e.value.code == 0 and lines[0] == f"local-transcribe {__version__}"
+    assert lines[1].startswith(f"Python {sys.version.split()[0]}, ")
+
+
+def test_version_of_a_bundle_names_its_components_and_its_commit(tmp_path, monkeypatch):
+    components = [{"name": "whisper-server", "version": "140136e"}, {"name": "nemo-speech", "version": "0.3.1"}]
+    make_bundle(tmp_path / "bundle", monkeypatch, target="windows-x64", commit="0" * 40, own_tests_only=True,
+                components=components)
+    assert cli.version().splitlines()[2:5] == [
+        f"bundle windows-x64, commit {'0' * 40}, for its author's own tests only", "whisper-server 140136e",
+        "nemo-speech 0.3.1"]
 
 
 def test_every_whisper_model_and_device_form_is_accepted(stub):
@@ -158,6 +184,17 @@ def test_a_file_alone_is_transcribed(stub, tmp_path, monkeypatch):
     assert cli.main(["devices"]) == 0 and len(stub.calls) == 1  # a command wins over a file of that name
     with pytest.raises(SystemExit):
         cli.main([str(tmp_path / "missing.mp4")])
+    # With transcribe's options too, even one that names something that exists
+    assert cli.main([str(video), "--model", "large-v3-turbo-q8_0", "-o", str(tmp_path)]) == 0
+    assert (stub.calls[-1].source, stub.calls[-1].model, stub.calls[-1].out) == (video, "large-v3-turbo-q8_0", tmp_path)
+
+
+def test_several_files_or_a_folder_dropped_are_refused_in_words(stub, tmp_path, capsys):
+    for dropped in ([str(FIXTURES / "jfk.mp3"), str(FIXTURES / "two_voices.mp3")], [str(tmp_path)]):
+        assert cli.main(dropped) == 2
+        assert capsys.readouterr().err == (
+            "error: one video at a time: drop or give a single file, not several and not a folder\n")
+    assert not stub.calls
 
 
 def test_error_dialogs_are_turned_off_first(stub, monkeypatch):
@@ -179,7 +216,7 @@ def test_a_console_of_its_own_waits_for_enter(stub, monkeypatch, processes, paus
     monkeypatch.setattr("builtins.input", lambda prompt="": prompts.append(prompt) or "")
     assert cli.main([str(FIXTURES / "jfk.mp3")]) == 0
     with pytest.raises(SystemExit):
-        cli.main([])  # a usage error must stay readable too
+        cli.main(["--no-such-option"])  # a usage error must stay readable too
     assert len(prompts) == (2 if pauses else 0)
 
 
@@ -304,6 +341,19 @@ def test_devices_with_a_nemo_speech_that_cannot_be_used(engines, tmp_path, monke
     # A path given and not found is an error, as for whisper-server
     assert cli.main(["devices", "--whisper-server", str(server), "--nemo-speech", str(tmp_path / "nowhere")]) == 1
     assert "nemo-speech not found" in capsys.readouterr().err
+
+
+def test_devices_redirected_writes_a_character_its_output_cannot_hold_as_an_escape(stub, tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "gpu_attempts", lambda server, report=None, *, lister: [])
+    nemo_speech = tmp_path / "日本/nemo-speech"
+    nemo_speech.parent.mkdir()
+    nemo_speech.write_bytes(b"no program")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict", newline="\n")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert cli.main(["devices", "--nemo-speech", str(nemo_speech)]) == 0
+    out.flush()
+    assert b"speakers: nemo-speech cannot list its GPUs: cannot run " in out.buffer.getvalue()
+    assert rb"\u65e5\u672c" in out.buffer.getvalue()
 
 
 def test_transcribe_end_to_end(run, capsys):

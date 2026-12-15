@@ -83,7 +83,9 @@ def version(binary: Path) -> str:
         raise EngineError(f"cannot run {binary}: {e.strerror or e}") from e
     lines = out.stdout.strip().splitlines()
     if out.returncode != 0 or not lines:
-        raise EngineError(f"{binary} --version printed no version ({proc.exit_reason(out.returncode)})")
+        missing = vulkan.NO_LIBRARY.search(out.stderr)
+        raise EngineError(f"{binary} cannot start: {missing[0]}" if missing else
+                          f"{binary} --version printed no version ({_exit_reason(out.returncode, binary)})")
     return lines[0].strip()
 
 
@@ -105,12 +107,12 @@ def list_devices(binary: Path, env: dict | None = None, timeout: float = 60, war
     missing = vulkan.NO_LIBRARY.search(out.stderr)
     # Before the exit-1 rule below: a missing library is an install fault, not a machine without a GPU
     if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
-        raise EngineError(f"{binary} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
+        raise EngineError(f"{binary} cannot start: {missing[0] if missing else _exit_reason(out.returncode, binary)}")
     report = _json_object(out.stdout)
     if out.returncode == 1 and (not devices or report.get("accelerator_available") is False):
         return []
     if not devices and out.returncode != 0:
-        raise vulkan.ListingFailed(f"{binary} doctor ended with {proc.exit_reason(out.returncode)}")
+        raise vulkan.ListingFailed(f"{binary} doctor ended with {_exit_reason(out.returncode, binary)}")
     listed = _json_gpus(report, env)
     if listed is None or _same_gpus(devices, listed):
         return devices
@@ -309,7 +311,8 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
     if code is None:
         raise Fault(f"timed out after {limit:.0f} s")
     if code != 0:
-        raise Fault(_json_error(log_path.read_bytes()[start:].decode("utf-8", errors="replace")) or _exit_reason(code))
+        raise Fault(_json_error(log_path.read_bytes()[start:].decode("utf-8", errors="replace"))
+                    or _exit_reason(code, binary))
     try:
         # Its "file" is the input's path in the file system's bytes (the ANSI code page on Windows), which the core
         # does not keep: replaced, not escaped, so that nothing written from it can fail on a surrogate
@@ -345,9 +348,10 @@ def _json_error(text: str) -> str | None:
         return None
 
 
-def _exit_reason(code: int) -> str:
+def _exit_reason(code: int, binary: Path | None = None) -> str:
     # Linux's out-of-memory killer sends SIGKILL, and nemo-speech needs about 1.1 GiB per hour of audio
-    return proc.exit_reason(code) + (" (out of memory?)" if proc.LINUX and code == -signal.SIGKILL else "")
+    memory = " (out of memory?)" if proc.LINUX and code == -signal.SIGKILL else ""
+    return proc.exit_reason(code, binary, vulkan=True) + memory
 
 
 def _number(x, kind=(int, float)) -> bool:

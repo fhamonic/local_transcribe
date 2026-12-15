@@ -253,7 +253,7 @@ def test_a_kept_profile_this_version_cannot_use_is_refused_with_the_way_out(data
             profiles.in_effect(project, {"profile": kept})
         assert profiles.in_effect(project, {"profile": kept}, profiles.NONE).profile is None
         return str(e.value)
-    way_out = "; run local-transcribe transcribe on its video again with --profile NAME or --no-profile"
+    way_out = "; transcribe its video again with --profile NAME or --no-profile"
     held = project / "project.json"
     assert refusal({"name": "podcast", "settings": {"transcribe": {"speed": 2}}}) == (
         f"{held}, the kept profile podcast: unknown setting speed in [transcribe]: the settings of [transcribe] are "

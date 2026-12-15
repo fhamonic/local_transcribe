@@ -41,6 +41,7 @@ VIDEO is the path of a video, PROJECT that of its .transcript folder. From this 
   local-transcribe transcribe VIDEO       the same as local-transcribe VIDEO
   local-transcribe devices                the graphics cards it can use
   local-transcribe settings               writes a file of settings to edit
+  local-transcribe settings --profile X   the same for a kind of video: then transcribe VIDEO --profile X
   local-transcribe name PROJECT B NAME    gives speaker B their name
   local-transcribe voices list            the people it knows by voice
   local-transcribe COMMAND --help         every option of a command

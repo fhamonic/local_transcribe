@@ -59,7 +59,7 @@ def opened(folder: Path) -> Project:
     describes. A path that is not there, a file (a video's project folder named when there is one where
     project_folder() puts it) and a project.json that cannot be read each get their own message."""
     path = folder / "project.json"
-    again = "run local-transcribe transcribe on its video again"
+    again = "transcribe its video again"
     if not folder.exists():
         raise ValueError(f"{folder}: no such folder")
     if not folder.is_dir():
@@ -76,7 +76,7 @@ def opened(folder: Path) -> Project:
     except ValueError as e:  # UnicodeDecodeError included
         raise ValueError(f"{path} cannot be read: not JSON ({e})") from None
     if not isinstance(p, dict) or not p:
-        raise ValueError(f"{folder} holds no project of local-transcribe: run local-transcribe transcribe first")
+        raise ValueError(f"{folder} holds no project of local-transcribe: transcribe a video first")
     if "id" not in p and "app" in p:  # Milestone 1's projects have no id
         raise ValueError(f"{folder / 'project.json'} was made by an earlier version of local-transcribe: {again}")
     try:

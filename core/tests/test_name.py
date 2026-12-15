@@ -22,8 +22,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import pytest
 
 from conftest import NO_EXTRA, ffmpeg_or_skip
-from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, pipeline, settings, speakers,
-                              srt, transcript, voiceprint)
+from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, paths, pipeline, settings,
+                              speakers, srt, transcript, voiceprint)
 from local_transcribe.pipeline import layout, render, voiceprints_step, wording
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, Run, project, stand_in_embedder,
                            stand_in_row)
@@ -417,6 +417,19 @@ def test_a_question_about_a_name_a_shell_would_change_prints_a_command_that_give
         assert shlex.split(so) == ["local-transcribe", "name", str(folder), "A", name]
 
 
+@pytest.mark.parametrize("folder, windows, shown", [
+    ("tools/lt-0.2.0", False, "{}/local-transcribe"),
+    ("my tools", False, '"{}/local-transcribe"'),
+    ("tools", True, "{}/local-transcribe.exe"),
+    ("Hélène_日本", True, "{}/local-transcribe.exe"),  # cmd.exe takes no &, and these letters need no quotes
+    ("my tools & more", True, '& "{}/local-transcribe.exe"'),
+    ("50$ tools", True, "& '{}/local-transcribe.exe'"),
+])
+def test_a_bundles_commands_call_its_launcher_which_is_not_on_the_path(monkeypatch, folder, windows, shown):
+    monkeypatch.setattr(paths, "app_dir", lambda: PurePosixPath("/home") / folder)
+    assert wording.this_program(windows) == shown.format(f"/home/{folder}")
+
+
 def test_decisions_follow_the_speakers_to_another_diarization_and_are_told(made, capsys):
     # Written for a diarization where A's turns were speaker_9's
     earlier = {"format": 1, "speakers": {"turns_sha256": "0" * 64, "labels": {
@@ -654,7 +667,7 @@ def test_what_name_refuses_it_says_and_writes_nothing(made, capsys, tmp_path, ar
     assert (code, err[-1]) == (1, f"error: {message.format(made=made)}")
     assert state(made) == before and not (tmp_path / "data/voices").exists()
     assert command(capsys, "name", tmp_path)[1] == [
-        f"error: {tmp_path} holds no project of local-transcribe: run local-transcribe transcribe first"]
+        f"error: {tmp_path} holds no project of local-transcribe: transcribe a video first"]
 
 
 def test_what_is_given_instead_of_a_project_folder_is_said(tmp_path, capsys, monkeypatch):
@@ -677,7 +690,7 @@ def test_what_is_given_instead_of_a_project_folder_is_said(tmp_path, capsys, mon
             ("talk.mp3", f"{{}} is a file: give its project folder, {tmp_path / 'talk.mp3.transcript'}"),
             ("clip.mp4", f"{{}} is a file: give its project folder, {tmp_path / 'data/projects/clip.mp4.transcript'}"),
             ("notes.txt", "{} is a file: give its project folder"),
-            ("data", "{} holds no project of local-transcribe: run local-transcribe transcribe first"),
+            ("data", "{} holds no project of local-transcribe: transcribe a video first"),
             ("held", f"{tmp_path / 'held/project.json'} cannot be read: {why}")):
         path = tmp_path / given
         assert command(capsys, "name", path, "A", "Zorblat") == (1, [f"error: {message.format(path)}"])
@@ -691,7 +704,7 @@ BROKEN_WHISPER = "{} cannot be read (TypeError(\"'int' object is not subscriptab
 
 def test_files_that_are_not_those_project_json_names_or_cannot_be_used_are_refused_and_left_as_they_are(
         made, prebuilt, capsys, tmp_path, monkeypatch):
-    again = "run local-transcribe transcribe on its video again"
+    again = "transcribe its video again"
 
     def another(step):
         return lambda d: {**d, "steps": {**d["steps"], step: {**d["steps"][step], "model": "another"}}}
@@ -1049,13 +1062,13 @@ def test_a_source_path_is_read_as_its_system_does_and_name_refuses_exports_windo
         before = state(folder)
         assert command(capsys, "name", folder, "A", "Trellum") == (1, [
             f"error: {json.dumps(stem + '.srt')}, named after the video, is not a file name in {folder} on this "
-            "system: run local-transcribe transcribe on its video again on this system"])
+            "system: transcribe its video again on this system"])
         assert state(folder) == before
     # One Windows puts in the folder goes on, to the transcription this folder lacks
     made_of("/films/Q and A, part 1.mp3")
     assert command(capsys, "name", folder, "A", "Trellum") == (1, [
-        f"error: {folder / 'whisper.json'} is not the transcription project.json names: run local-transcribe "
-        "transcribe on its video again"])
+        f"error: {folder / 'whisper.json'} is not the transcription project.json names: transcribe its "
+        "video again"])
 
 
 def test_an_export_is_a_file_of_the_project_folder_only_when_the_system_joins_its_name_there():
@@ -1086,8 +1099,8 @@ def test_name_refuses_a_folder_it_cannot_write_or_exports_this_system_cannot_wri
     fileio.write_json(made / "project.json", {**p, "source": {**p["source"], "path": "/films/a\0b.mp3"}})
     before = state(made)
     assert command(capsys, "name", made, "A", "Zorblat", "--register") == (1, [
-        f'error: "a\\u0000b.srt", named after the video, is not a file name in {made} on this system: run '
-        "local-transcribe transcribe on its video again on this system"])
+        f'error: "a\\u0000b.srt", named after the video, is not a file name in {made} on this system: '
+        "transcribe its video again on this system"])
     assert state(made) == before and not (tmp_path / "data/voices").exists()
 
 

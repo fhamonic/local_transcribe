@@ -1,3 +1,4 @@
+import json
 import os
 import urllib.parse
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from local_transcribe import media, voiceprint
+from local_transcribe import media, paths, voiceprint
 
 ENGINE_MODEL = "ggml-large-v3-turbo-q8_0.bin"  # the smallest model the app uses: keeps the engine tests short
 VAD_MODEL = "ggml-silero-v6.2.0.bin"
@@ -20,6 +21,24 @@ def no_voices_dir(monkeypatch):
     # paths.voices_dir() takes LT_VOICES_DIR over LT_DATA_DIR: one exported in the shell would lead a test that sets
     # only LT_DATA_DIR to write in that library. A test of LT_VOICES_DIR sets it itself.
     monkeypatch.delenv("LT_VOICES_DIR", raising=False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_bundle():
+    """The suite also runs on a bundle's own Python, whose engines a test that expects none installed must not find. A
+    test of a bundle makes its own, with make_bundle()."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv("LT_APP_DIR", raising=False)
+        mp.setattr(paths, "_PREFIX", Path("no bundle"))
+        yield
+
+
+def make_bundle(folder: Path, monkeypatch, **content) -> Path:
+    """`folder` as an unpacked bundle that the core runs from, its bundle.json holding `content`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "bundle.json").write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setattr(paths, "_PREFIX", folder / "runtime/python")
+    return folder
 
 
 LOOPBACK = "127.0.0.1"  # the only host the engines listen on, and the tests' servers too

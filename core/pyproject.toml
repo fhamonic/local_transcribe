@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-transcribe-core"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Local transcription with word times: the pipeline, the engine supervisor and the exports"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -17,6 +17,9 @@ voices = ["numpy>=2,<3", "onnxruntime>=1.23,<1.24", "kaldi-native-fbank>=1.23"]
 
 [project.scripts]
 local-transcribe = "local_transcribe.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "local_transcribe.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

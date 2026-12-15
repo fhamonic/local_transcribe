@@ -18,7 +18,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     folder = Path(os.path.abspath(folder))
     opened = project_view.opened(folder)
     if opened.content is None:
-        raise ValueError(f"{folder} has no speakers: run local-transcribe transcribe on its video with speakers")
+        raise ValueError(f"{folder} has no speakers: transcribe its video again, with speakers")
     label = opened.label(speaker)
     letter = opened.letters[label]
     # The project's settings, as `name` takes them: its voiceprints are those `name` would make
@@ -40,7 +40,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
                                      f"library, or in a file it leaves out: {library.to_correct(voices, left_out)}")
                 raise ValueError(f"{letter} is named {decision.name} in {folder}, a voice not in this voice library; "
                                  f"to register {letter}'s voice as {name}'s and name {letter} so there: "
-                                 f"local-transcribe name {wording.shell_word(str(folder))} {letter} "
+                                 f"{wording.this_program()} name {wording.shell_word(str(folder))} {letter} "
                                  f"{wording.shell_word(name)} --register")
             was = "kept unnamed" if decision.unnamed and decision.person is None and decision.name is None else (
                 f"named {known.name if known else decision.name}")
@@ -51,7 +51,7 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
     made = name_cmd.to_add(opened, label, voices, prints, "add")
     added = library.add(name, opened.sample(label, made), same_person, values.voices.same_person_min_score)
     name_cmd.report_added([(added, f"the voiceprint of {letter} in {folder}")], report)
-    report(f"to name it there: local-transcribe name {wording.shell_word(str(folder))} {letter} "
+    report(f"to name it there: {wording.this_program()} name {wording.shell_word(str(folder))} {letter} "
            f"{wording.shell_word(added.person.name)}")
 
 

@@ -102,7 +102,7 @@ def in_effect(project_folder: Path, project: dict, name: str | None = None,
     except settings.SettingsError as e:
         # Correcting the profile's file would not help: the values refused are the copy's
         if name is None and settings.KEPT in str(e):
-            raise settings.SettingsError(f"{e}; run local-transcribe transcribe on its video again with --profile NAME "
+            raise settings.SettingsError(f"{e}; transcribe its video again with --profile NAME "
                                          "or --no-profile") from None
         raise
 

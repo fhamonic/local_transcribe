@@ -9,8 +9,7 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import (library, media, models, proc, steps, supervisor, transcript, vulkan, whisper,
-                              whisper_prompt)
+from local_transcribe import library, media, models, steps, supervisor, transcript, vulkan, whisper, whisper_prompt
 from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
@@ -33,7 +32,7 @@ def _device_failure(e: Exception, server: supervisor.Server) -> str | None:
         except subprocess.TimeoutExpired:
             pass
     if not server.alive():
-        return f"the server exited ({proc.exit_reason(server.process.returncode)})"
+        return f"the server exited ({server.exit_reason()})"
     if isinstance(e, whisper.Stalled):
         return "it stopped making progress"
     if isinstance(e, requests.HTTPError):

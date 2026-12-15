@@ -122,6 +122,16 @@ def test_a_nemo_speech_that_cannot_start_is_reported_not_taken_for_no_gpu(monkey
         nemo.list_devices(Path("nemo-speech"))
 
 
+def test_a_run_names_the_library_nemo_speech_lacks(monkeypatch):
+    doctor(monkeypatch, "nemo-speech: error while loading shared libraries: libvulkan.so.1: cannot open shared object "
+                        "file: No such file or directory\n", "", code=127)
+    with pytest.raises(vulkan.EngineError, match="cannot start: error while loading .* libvulkan.so.1: cannot open"):
+        nemo.version(Path("nemo-speech"))
+    doctor(monkeypatch, "", "", code=3)
+    with pytest.raises(vulkan.EngineError, match=r"printed no version \(exit code 3\)"):
+        nemo.version(Path("nemo-speech"))
+
+
 @pytest.mark.parametrize("code", [-signal.SIGSEGV, 2])
 def test_a_doctor_that_fails_without_listing_a_gpu_is_a_listing_failure(monkeypatch, code):
     doctor(monkeypatch, "", "", code=code)

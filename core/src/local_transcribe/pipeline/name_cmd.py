@@ -45,8 +45,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     for name in (f"{source.stem}.srt", f"{source.stem}.txt", f"{source.stem}.speakers.srt"):
         if not layout.plain_name(name):
             raise ValueError(f"{json.dumps(name, ensure_ascii=False)}, named after the video, is not a file name in "
-                             f"{folder} on this system: run local-transcribe transcribe on its video again on this "
-                             "system")
+                             f"{folder} on this system: transcribe its video again on this system")
     chosen = profiles.in_effect(folder, p)
     values = chosen.settings
     for line in profiles.told(chosen, transcribing=False):
@@ -61,16 +60,16 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
     result = fileio.read_json(folder / "whisper.json")
     if not steps.same(steps.stored(result, "transcribe"), steps.stored(p, "transcribe")) or not isinstance(
             result.get("segments"), list):
-        raise ValueError(f"{folder / 'whisper.json'} is not the transcription project.json names: run "
-                         "local-transcribe transcribe on its video again")
+        raise ValueError(f"{folder / 'whisper.json'} is not the transcription project.json names: "
+                         "transcribe its video again")
     try:
         words = transcript.whisper_words(result)
     except (KeyError, TypeError, AttributeError, IndexError) as e:
-        raise ValueError(f"{folder / 'whisper.json'} cannot be read ({e!r}): run local-transcribe transcribe on its "
-                         "video again") from None
+        raise ValueError(f"{folder / 'whisper.json'} cannot be read ({e!r}): transcribe its video "
+                         "again") from None
     voices = library.read()
     if change is not None and content is None:
-        raise ValueError(f"{folder} has no speakers: run local-transcribe transcribe on its video with speakers")
+        raise ValueError(f"{folder} has no speakers: transcribe its video again, with speakers")
     warnings = []
 
     def warn(message: str) -> None:
@@ -140,7 +139,7 @@ def _changed(opened: project_view.Project, decided: dict | None, change: Change,
     name = library.checked_name(change.person)
     if voices.may_hold(name):
         report(f"warning: {name} may be in a file the voice library leaves out: {letter} is named {name}, but not as "
-               "that person; once the file is corrected: local-transcribe name "
+               f"that person; once the file is corrected: {wording.this_program()} name "
                f"{wording.shell_word(str(opened.folder))} {letter} {wording.shell_word(name)}")
     return edits.decided(decided, sha, label, turns, name=name)
 

@@ -2,9 +2,10 @@
 commands that answer, quoted for the user's shell; the warning for the words left without a speaker; counts and
 scores as the messages show them."""
 import os
+import re
 from pathlib import Path
 
-from local_transcribe import naming, settings
+from local_transcribe import naming, paths, settings
 
 # The defaults of unlabelled_warning()'s share and minimum, explained in settings.toml
 UNLABELLED_WARN_SHARE = settings.DEFAULTS.speakers.unlabelled_warn_share
@@ -44,6 +45,19 @@ def shell_word(text: str, windows: bool = os.name == "nt") -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
+def this_program(windows: bool = os.name == "nt") -> str:
+    """How a command printed for the user to paste calls this program: by name; in a bundle, which is not on the PATH,
+    by its launcher's path. PowerShell runs a quoted path only after an &, which cmd.exe does not take there: a path
+    that needs no quotes has none."""
+    app = paths.app_dir()
+    if app is None:
+        return "local-transcribe"
+    path = str(app / ("local-transcribe.exe" if windows else "local-transcribe"))
+    if re.fullmatch(r"[\w:\\/.-]+" if windows else r"[\w/.-]+", path):
+        return path
+    return f"& {shell_word(path, windows)}" if windows else shell_word(path, windows)
+
+
 def told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: Path,
          limits: settings.Voices = settings.DEFAULTS.voices, unreadable: bool = False,
          left_out: frozenset[str] = frozenset()) -> list[str]:
@@ -51,7 +65,7 @@ def told(outcomes: dict[str, naming.Outcome], letters: dict[str, str], folder: P
     library does not know (E1), and the questions, with the commands that answer them. Each score is shown on its
     side of the `limits` it was read against. A person not in the library may be in a file it leaves out: any, with
     `unreadable`; else those whose ids are in `left_out`."""
-    command = f"local-transcribe name {shell_word(str(folder))}"
+    command = f"{this_program()} name {shell_word(str(folder))}"
     voiced = [f"{letters[label]} {o.name} ({beside(o.score, limits.name_min_score)})" for label, o in outcomes.items()
               if o.by == naming.VOICE]
     lines = [f"named by voice: {', '.join(voiced)}"] if voiced else []

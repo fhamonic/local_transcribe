@@ -15,7 +15,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from local_transcribe import proc
+from local_transcribe import proc, vcruntime
 from local_transcribe.proc import EngineError
 
 _DEVICE = re.compile(r"^ggml_vulkan: (\d+) = (.*) \(([^()]*)\) \| uma: (\d) \|.*\| matrix cores: (\S+)")
@@ -79,9 +79,14 @@ def list_devices(server: Path, env: dict | None = None, timeout: float = 60) -> 
     devices = parse_devices(text, env)
     missing = NO_LIBRARY.search(text)
     if not devices and (out.returncode == proc.STATUS_DLL_NOT_FOUND or (out.returncode != 0 and missing)):
-        raise EngineError(f"{server} cannot start: {missing[0] if missing else proc.exit_reason(out.returncode)}")
+        reason = missing[0] if missing else proc.exit_reason(out.returncode, server)
+        raise EngineError(f"{server} cannot start: {reason}")
     if not devices and out.returncode != 0:  # --help exits 0 with or without a GPU
-        raise ListingFailed(f"{server} --help ended with {proc.exit_reason(out.returncode)}")
+        raise ListingFailed(f"{server} --help ended with {proc.exit_reason(out.returncode, server)}")
+    # Without ggml-vulkan.dll it runs, and lists no GPU. Told once: for the listing without another driver's variables
+    gone = None if devices or env else vcruntime.lost(server)
+    if gone:
+        raise ListingFailed(f"{server} lacks {', '.join(gone)}. {vcruntime.EXTRACT}")
     return devices
 
 
