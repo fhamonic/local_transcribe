@@ -1,10 +1,19 @@
 Where the source of nemo-speech is
 ==================================
 
-engines/nemo is NVIDIA's own release of NeMo-Speech.cpp 0.3.1, with Vulkan, unchanged. Its licence (Apache 2.0) and its
-notices are beside this file, and its source is at
+engines/nemo is NVIDIA's own release of NeMo-Speech.cpp 0.3.1, with Vulkan, unchanged. Its licence (Apache 2.0) and
+NVIDIA's notices are beside this file, and its source is at
 
   https://github.com/NVIDIA/NeMo-Speech.cpp, tag v0.3.1, commit abb0523d8c9cd47737ebf0f6cbe389e5537ff0f8
 
 THIRD_PARTY_NOTICES.md covers that whole source, also what this release was built without. Of these is KenLM, under the
 GNU Lesser General Public License: none of it is in this bundle.
+
+Two notices that NVIDIA's packages lack:
+
+- darts-clone, under the BSD licence, is part of SentencePiece, inside nemo_speech_asr and nemo_speech_speechlm.
+  NVIDIA's package for Linux has its licence, third_party/sentencepiece/darts-clone-LICENSE; the one for Windows names
+  it and leaves it out, so for Windows it was taken from the one for Linux.
+- JSON for Modern C++ 3.12.0, Copyright (c) 2013-2025 Niels Lohmann, https://github.com/nlohmann/json, is inside
+  llama-common, under the MIT licence. whisper-server holds an older version of it: the licence's text, and the
+  copyrights of the code that it took from others, are in licences/whisper.cpp/THIRD_PARTY_NOTICES.txt.

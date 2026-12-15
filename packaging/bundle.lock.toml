@@ -338,6 +338,12 @@ folder = "nemo-speech"
 target = "any"
 texts = ["engines/nemo/share/licenses/nemo-speech", "packaging:nemo-speech/SOURCES.txt"]
 
+# A notice that NVIDIA's package for Windows names and lacks, at the path where the one for Linux has it
+[[licences]]
+folder = "nemo-speech"
+target = "windows-x64"
+texts = ["packaging:nemo-speech/windows-x64"]
+
 [[licences]]
 folder = "gcc-runtime"
 target = "linux-x64"

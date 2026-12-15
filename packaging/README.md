@@ -86,9 +86,11 @@ that changes has a new one.
    DLL, or holds a file of Microsoft's, that the lock file does not list, or when a file in it was linked by a newer
    toolset than the copy of Microsoft's runtime it loads. Read what changed before you change a list.
 3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
-   named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank. Python's
-   archive leaves out the licences of the libraries linked into it: take `python/licenses/` of the same release's
-   `pgo+lto-full` archive again, for [licences/python/](licences/python/).
+   named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank. NVIDIA's
+   package for Windows may lack a notice that the one for Linux has. Python's archive leaves out the licences of the
+   libraries linked into it: take `python/licenses/` of the same release's `pgo+lto-full` archive again, for
+   [licences/python/](licences/python/), and the chapter of `Doc/license.rst` that
+   [INCORPORATED-SOFTWARE.txt](licences/python/INCORPORATED-SOFTWARE.txt) copies, from Python's source.
 
 Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more
 or less beside it, makes every project transcribed or diarized again (beside whisper-server, only the files named
