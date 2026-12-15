@@ -398,4 +398,5 @@ texts = ["packaging:microsoft/TERMS.txt"]
 [[licences]]
 folder = "models"
 target = "any"
-texts = ["packaging:models/README.txt", "wheels:local_transcribe/licences/OpenMDW-1.1.txt"]
+# The core's folder whole: it may also hold the licence of something of a model's that is in the core itself
+texts = ["packaging:models/README.txt", "wheels:local_transcribe/licences"]
