@@ -3,17 +3,20 @@
     python3 packaging/smoke_test.py ARCHIVE --models DIR --work DIR
 
 It checks the archive against its bundle.json, unpacks it in a folder with a difficult name and moves it, runs the
-commands, the unit tests with the bundle's own Python, and a transcription on the CPU, twice; then it checks that no
-file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come from the
-repository this script is in, which must be at the bundle's commit. Python 3.10 or newer, standard library only; pytest
-is downloaded, unless --pytest gives a folder that holds it. The system must have what README.txt asks for, on Linux a
-Vulkan driver too, if only mesa-vulkan-drivers without a graphics card.
+commands, the unit tests with the bundle's own Python, a transcription on the CPU, twice, and a voiceprint. On Windows,
+it says which copies of Microsoft's Visual C++ runtime the bundle's programs loaded, which must be the bundle's. Last,
+it checks that no file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come
+from the repository this script is in, which must be at the bundle's commit. Python 3.10 or newer, standard library
+only; pytest is downloaded, unless --pytest gives a folder that holds it. The system must have what README.txt asks for,
+on Linux a Vulkan driver too, if only mesa-vulkan-drivers without a graphics card.
 
-With --without-vc-runtime, on Windows and as an administrator, it only checks that a computer without Microsoft's Visual
-C++ runtime is told what is missing: it renames the runtime's DLLs in System32, and puts them back. Only for a machine
-made to be thrown away: cut short, it leaves a Windows where most programs do not start. It runs only where the variable
-CI is set."""
+With --without-vc-runtime, on Windows and as an administrator, all of it runs as on a computer where nobody installed
+Microsoft's runtime: it renames the runtime's DLLs in System32, and puts them back at the end. Only for a machine made
+to be thrown away: cut short, it leaves a Windows where most programs do not start. It runs only where the variable CI
+is set."""
 import argparse
+import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -24,6 +27,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -34,6 +38,7 @@ DIFFICULT = "essai é 日本 & 100%"
 MODEL = "large-v3-turbo-q8_0"  # the smallest Whisper model of models.json
 HEARD = ("Americans", "Houston")  # in two_voices.mp3; single words, which no line or subtitle breaks
 RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
+RUNTIME_NAME = re.compile(r"(msvcp|vcruntime|vcomp|concrt)\d", re.IGNORECASE)  # numpy's renamed copy too
 SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 LOADER = not WINDOWS or (SYSTEM32 / "vulkan-1.dll").is_file()  # nemo-speech does not start without it, even for the CPU
 WHERE = """import json
@@ -269,7 +274,17 @@ def check_transcription(b: Bundle) -> None:
                                       f"{', '.join(steps)}", said)
 
 
-def check_without_runtime(b: Bundle) -> None:
+def check_voiceprint(b: Bundle) -> None:
+    """A voiceprint of the transcription's first speaker, made in the core's own process by onnxruntime."""
+    if LOADER:  # without it, no speaker
+        said = b.run(b.launcher, "voices", "add", "Ada", "--project",
+                     str(b.work / "vidéo & 日本/two_voices.mp3.transcript"), "--speaker", "A")
+        check("Ada" in b.run(b.launcher, "voices", "list"), "a voiceprint is made and kept", said)
+
+
+@contextlib.contextmanager
+def without_runtime(b: Bundle):
+    """Microsoft's runtime out of System32, as on a computer where nobody installed it."""
     b.env["PATH"] = os.pathsep.join([str(SYSTEM32), str(SYSTEM32.parent)])  # other programs' folders may hold the DLLs
     away = []
     try:
@@ -278,13 +293,69 @@ def check_without_runtime(b: Bundle) -> None:
                 (SYSTEM32 / name).rename(SYSTEM32 / f"{name}.away")
                 away.append(name)
         print(f"renamed in {SYSTEM32}: {', '.join(away) or 'nothing, none was there'}", flush=True)
-        said = b.run(b.launcher, "devices", code=1)
+        yield
     finally:
         for name in away:
             (SYSTEM32 / f"{name}.away").rename(SYSTEM32 / name)
-    print(said.rstrip())
-    check(all(name in said for name in RUNTIME) and "vc_redist.x64.exe" in said,
-          "without the Visual C++ runtime, it names what is missing and where to get it", said)
+
+
+def loaded_runtimes(root: Path) -> set[tuple[Path, Path]]:
+    """(program, DLL) for each copy of Microsoft's runtime that a program of the bundle has loaded at this moment."""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    ids, size = (ctypes.c_uint32 * 8192)(), ctypes.c_uint32()
+    modules, name = (ctypes.c_void_p * 1024)(), ctypes.create_unicode_buffer(32768)
+
+    def path(process, module) -> Path:
+        length = kernel32.K32GetModuleFileNameExW(process, ctypes.c_void_p(module), name, len(name))
+        return Path(name.value if length else "")
+
+    kernel32.K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(size))
+    found = set()
+    for i in ids[:size.value // ctypes.sizeof(ctypes.c_uint32)]:
+        process = ctypes.c_void_p(kernel32.OpenProcess(0x0410, False, i))  # to query it and to read its memory
+        if not process:
+            continue
+        # It fails for a process that is starting or ending: another look finds what this one misses
+        if kernel32.K32EnumProcessModules(process, modules, ctypes.sizeof(modules), ctypes.byref(size)):
+            count = min(size.value, ctypes.sizeof(modules)) // ctypes.sizeof(ctypes.c_void_p)
+            program = path(process, modules[0])
+            if program.is_relative_to(root):
+                found |= {(program, dll) for dll in (path(process, m) for m in modules[1:count])
+                          if RUNTIME_NAME.match(dll.name)}
+        kernel32.CloseHandle(process)
+    return found
+
+
+@contextlib.contextmanager
+def watched_runtimes(b: Bundle):
+    """Looks, all along, at which copies of Microsoft's runtime the bundle's programs load, and says it at the end: each
+    must be the bundle's where the bundle has that DLL beside the program. A program that ends between two looks is not
+    seen, hence the check of those that last."""
+    seen, done = set(), threading.Event()
+
+    def look():
+        while not done.wait(0.2):
+            seen.update(loaded_runtimes(b.root))
+
+    watcher = threading.Thread(target=look)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
+    for program, dll in sorted(seen):
+        print(f"{program.relative_to(b.root)} loaded {dll}", flush=True)
+    wrong = [f"{program.name}: {dll}" for program, dll in sorted(seen)
+             if not dll.is_relative_to(b.root) and (program.parent / dll.name).is_file()]
+    check(not wrong, "every copy of Microsoft's runtime that the bundle also has was loaded from the bundle",
+          "\n".join(wrong))
+    expected = {"python.exe": "msvcp140_1.dll", "whisper-server.exe": "vcomp140.dll"}
+    if LOADER:
+        expected["nemo-speech.exe"] = "vcomp140.dll"
+    names = {(program.name.lower(), dll.name.lower()) for program, dll in seen}
+    check(expected.items() <= names, f"{', '.join(expected)} were seen with theirs", str(sorted(names)))
 
 
 def main() -> int:
@@ -295,8 +366,8 @@ def main() -> int:
     p.add_argument("--models", type=Path, required=True, help="the models folder; those missing are downloaded (1 GB)")
     p.add_argument("--work", type=Path, required=True, help="a new folder for the test, which is left there")
     p.add_argument("--pytest", type=Path, help="a folder that holds pytest, instead of downloading it")
-    p.add_argument("--without-vc-runtime", action="store_true", help="only check what is said without Microsoft's "
-                                                                     "Visual C++ runtime (Windows, administrator, on "
+    p.add_argument("--without-vc-runtime", action="store_true", help="take Microsoft's Visual C++ runtime out of "
+                                                                     "System32 meanwhile (Windows, administrator, on "
                                                                      "a machine to be thrown away)")
     args = p.parse_args()
     if args.without_vc_runtime and not (WINDOWS and os.environ.get("CI")):
@@ -314,13 +385,13 @@ def main() -> int:
         check(not any(args.work.iterdir()), "the work folder is empty", str(args.work))
         args.models.mkdir(parents=True, exist_ok=True)
         b = Bundle(args.archive, top, description, args.work.resolve(), args.models.resolve())
-        if args.without_vc_runtime:
-            check_without_runtime(b)
-        else:
+        nothing = contextlib.nullcontext()
+        with without_runtime(b) if args.without_vc_runtime else nothing, watched_runtimes(b) if WINDOWS else nothing:
             check_engines(b)
             check_commands(b)
             check_unit_tests(b, args.pytest and args.pytest.resolve())
             check_transcription(b)
+            check_voiceprint(b)
         b.check_unchanged()
     except Failed as e:
         print(f"FAILED: {e}", flush=True)

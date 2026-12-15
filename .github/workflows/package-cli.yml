@@ -12,8 +12,9 @@
 #
 # After a failure, choose "Re-run all jobs": the failed ones alone would not find the bundles again.
 #
-# Every input is named with its sha256 in packaging/bundle.lock.toml. The two whisper-server archives come from this
-# repository's release engines-140136e.
+# Every input is named with its sha256 in packaging/bundle.lock.toml. Linux's whisper-server comes from this repository's
+# release engines-140136e. NOT SETTLED YET: where the build job takes Windows' from. It is published nowhere
+# (packaging/README.md), so the build stops there, saying so, until the job has a place to take it from.
 
 name: package-cli
 
@@ -59,10 +60,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install the launcher's compiler
+      - name: Install the launcher's compiler, and what unpacks Microsoft's package
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64
+          sudo apt-get install -y -q --no-install-recommends cabextract gcc-mingw-w64-x86-64
           x86_64-w64-mingw32-gcc --version | sed -n 1p
 
       # What can be tried of the launcher on Linux: how it takes its arguments from the command line
@@ -146,7 +147,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 150  # everything is tried twice
     defaults:
       run:
         # A pwsh step fails only on the exit code of its last native command, hence the $LASTEXITCODE checks
@@ -180,13 +181,6 @@ jobs:
           key: models-${{ hashFiles('core/src/local_transcribe/models.json') }}
           enableCrossOsArchive: true
 
-      # The runner has Microsoft's runtime installed, unlike some users' machines: first without it
-      - name: Without the Visual C++ runtime, the core names what is missing
-        run: |
-          $zip = Get-Item dist/local-transcribe-*-windows-x64.zip
-          python packaging/smoke_test.py $zip --models models --work "$env:RUNNER_TEMP\without" --without-vc-runtime
-          if ($LASTEXITCODE -ne 0) { throw "the test ended with exit code $LASTEXITCODE" }
-
       # nemo-speech needs the Vulkan loader, which comes with a graphics driver, even for the CPU. One runner gets
       # LunarG's, so that the speakers are found on Windows too; the other shows what is said without one.
       - name: Install the Vulkan loader
@@ -200,6 +194,14 @@ jobs:
           if ($sha -ne "a25a927aa8b9f0371048f1861cf88ac3b9bc9b1fb332c42d897c8ab32695769a") { throw "its sha256 is $sha" }
           Expand-Archive "$env:RUNNER_TEMP\$name.zip" -DestinationPath $env:RUNNER_TEMP
           Copy-Item "$env:RUNNER_TEMP\$name\x64\vulkan-1.dll" "$env:SystemRoot\System32"
+
+      # The runner has Microsoft's Visual C++ runtime in System32, unlike a Windows just installed: first without it, then
+      # with it, which must not be loaded in place of the bundle's
+      - name: Try the bundle without the runner's Visual C++ runtime
+        run: |
+          $zip = Get-Item dist/local-transcribe-*-windows-x64.zip
+          python packaging/smoke_test.py $zip --models models --work "$env:RUNNER_TEMP\without" --without-vc-runtime
+          if ($LASTEXITCODE -ne 0) { throw "the test ended with exit code $LASTEXITCODE" }
 
       - name: Try the bundle
         run: |
