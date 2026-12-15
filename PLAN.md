@@ -441,9 +441,11 @@ auto-editor (Unlicense) already writes these timeline formats and reads its own 
 The repository on 2026-12-16:
 
 ```
-README.md            what the tool is, installing it from source, its commands
+README.md            for who wants to use the tool: what it does, what it needs, installing it, a first run, its use
 PLAN.md              this plan
-docs/                architecture.md: the core's modules, the rules of their imports and of the tests' patches;
+docs/                cli.md: the commands, the files, the settings, the variables and the exit codes;
+                     development.md: installing it to work on it, the engines, the tests and the layout;
+                     architecture.md: the core's modules, the rules of their imports and of the tests' patches;
                      spikes/: the dated probes and evaluation scripts behind section 3, kept as they ran
 core/                the Python package local_transcribe
   pyproject.toml

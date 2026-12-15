@@ -53,8 +53,8 @@ jobs:
           ffmpeg -version | sed -n 1p
           ffprobe -version | sed -n 1p
 
-      # The voices extra as the README installs it: onnxruntime last, without the packages it declares, which the
-      # voiceprints do not need
+      # The voices extra as docs/development.md installs it: onnxruntime last, without the packages it declares, which
+      # the voiceprints do not need
       - name: Install the core
         id: install
         run: |
