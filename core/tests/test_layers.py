@@ -308,7 +308,7 @@ def readers(modules: dict[str, ast.Module], source: str, name: str) -> list[str]
     return found
 
 
-def test_a_name_patched_on_a_module_is_defined_there_and_imported_by_name_nowhere():
+def test_a_name_patched_on_a_module_reaches_every_caller():
     modules = sources()
     by_name = {}  # (module, name): the modules that import that name from it
     for m, tree in modules.items():
