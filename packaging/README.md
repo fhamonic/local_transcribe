@@ -35,6 +35,7 @@ python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
 - **To hand out a Windows bundle that you build, you need a Visual Studio licence of your own** (see
   [below](#microsofts-files-in-the-windows-bundle)).
 - It builds the commit checked out, and refuses uncommitted changes. Two builds of a commit give the same `SHA256SUMS`.
+- It stops when the core of that commit does not know that it runs from a bundle: the bundle would not find its engines.
 - Without a LICENSE file in the repository, nobody else may use a bundle, so it refuses to build one.
   `--for-own-tests` builds it all the same, and says in its `README.txt` and `bundle.json` that it is not to be passed
   on. With it, `--uncommitted` builds the tracked files as they are in the working tree (`git add` a new one first).

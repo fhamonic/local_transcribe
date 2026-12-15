@@ -375,12 +375,13 @@ def component(i: dict, licence: str) -> dict:
     return {"name": i["name"], "version": i["version"], "sha256": i["sha256"], "licence": licence}
 
 
-def run_python(wrong: str, *arguments: str, **options) -> None:
-    """Runs this interpreter on `arguments`; when it fails, the build stops with `wrong` and what it printed."""
+def run_python(wrong: str, *arguments: str, **options) -> str:
+    """What this interpreter prints, run on `arguments`; when it fails, the build stops with `wrong` and that."""
     done = subprocess.run([sys.executable, "-I", "-B", *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, **options)
     if done.returncode != 0:
         raise Problem(f"{wrong}:\n{done.stdout}")
+    return done.stdout
 
 
 BUILD_WHEEL = """import sys
@@ -588,6 +589,25 @@ def check_windows(root: Path, top: str, allowed: dict) -> None:
         raise Problem("\n".join(["the Windows bundle:", *problems]))
 
 
+# --- The whole bundle ------------------------------------------------------------------------------------------------
+
+SAY_VERSION = """import sys
+sys.path.insert(0, sys.argv[1])
+from local_transcribe import cli
+cli.main(["--version"])"""
+
+
+def check_core(root: Path, target: str, source: Source) -> None:
+    """The bundle's core knows which bundle it runs from: without that, it looks for its engines in the user's data
+    folder, and the bundle cannot transcribe. Asked through this Python, for Windows' too."""
+    wrong = ("the core of this commit does not know that it runs from a bundle, so it would not find the bundle's "
+             "engines. Build from a commit whose core has paths.app_dir() and --version")
+    said = run_python(wrong, "-c", SAY_VERSION, str(root / LIB[target] / "site-packages"),
+                      env={**os.environ, "LT_APP_DIR": str(root)})
+    if source.commit not in said:
+        raise Problem(f"{wrong}:\n{said}")
+
+
 # --- The archives ----------------------------------------------------------------------------------------------------
 
 def bundle_json(root: Path, target: str, source: Source, components: list[dict], own_tests: bool) -> str:
@@ -664,6 +684,7 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, files: 
         check_windows(root, top, lock["windows"])
     description = bundle_json(root, target, source, components, own_tests)
     put(root, Entry("bundle.json", description.encode("utf-8"), None, False))
+    check_core(root, target, source)
     archive = out / (top + (".zip" if target == WINDOWS else ".tar.gz"))
     (pack_zip if target == WINDOWS else pack_tar_gz)(root, top, source.date, archive)
     unpacked = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
