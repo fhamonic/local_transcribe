@@ -1,0 +1,14 @@
+Where the source of libgomp and libatomic is
+============================================
+
+Two libraries of the GCC project are in this bundle: libgomp.so.1, in engines/nemo/lib and again in engines/whisper, and
+libatomic.so.1, in engines/nemo/lib. They are the copies in NVIDIA's release of NeMo-Speech.cpp 0.3.1, unchanged: the
+files of Ubuntu 20.04's packages libgomp1 and libatomic1, version 10.5.0-1ubuntu1~20.04, built from GCC 10.5.0.
+
+They are under the GNU General Public License, version 3 or later, with the GCC Runtime Library Exception, version 3.1.
+Both texts are beside this file. The file copyright is the one NVIDIA ships, from Ubuntu's package of GCC 9.
+
+Their source:
+
+  https://launchpad.net/ubuntu/+source/gcc-10/10.5.0-1ubuntu1~20.04, the Ubuntu package
+  https://gcc.gnu.org/git/gcc.git, tag releases/gcc-10.5.0, folders libgomp and libatomic

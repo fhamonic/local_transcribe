@@ -295,11 +295,11 @@ target = "any"
 texts = ["engines/nemo/share/licenses/nemo-speech", "packaging:nemo-speech/SOURCES.txt"]
 
 [[licences]]
-folder = "libgomp"
+folder = "gcc-runtime"
 target = "linux-x64"
 texts = [
     "engines/nemo/share/licenses/nemo-speech/third_party/gcc-runtime/copyright", "packaging:GPL-3.0.txt",
-    "packaging:GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt", "packaging:libgomp/SOURCES.txt",
+    "packaging:GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt", "packaging:gcc-runtime/SOURCES.txt",
 ]
 
 [[licences]]

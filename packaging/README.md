@@ -56,7 +56,7 @@ that changes has a new one.
 2. Build. It stops when a path to leave out is gone, when a licence text is missing, or when the Windows bundle needs a
    DLL, or holds a file of Microsoft's, that the lock file does not list. Read what changed before you change the list.
 3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
-   named in [licences/](licences/) for whisper.cpp, nemo-speech, libgomp and kaldi-native-fbank.
+   named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank.
 
 Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more
 or less beside it, makes every project transcribed or diarized again; a new ffmpeg makes the audio extracted again, and
