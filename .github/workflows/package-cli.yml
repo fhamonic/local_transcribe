@@ -1,0 +1,221 @@
+# The bundles of the command line for Linux and Windows, built from packaging/bundle.lock.toml and tried on clean
+# machines: each runs the unit tests with its own Python, and transcribes a fixture on the CPU (packaging/README.md).
+#
+# It runs only by hand, from this repository's Actions: package-cli > Run workflow. It keeps nothing to download: on a
+# public repository anyone signed in to GitHub can download a run's artifacts. The bundles go from job to job through
+# the Actions cache, and the last job deletes them. They are marked as not to be passed on, and need no licence file.
+#
+# With "draft" ticked, they are built to be handed out, which takes a LICENSE file in the repository, and once every
+# check has passed they go into a draft release, which only people who can write to the repository see. Publishing it is
+# done by hand, on the release's page.
+#
+# Every input is named with its sha256 in packaging/bundle.lock.toml. The two whisper-server archives come from this
+# repository's release engines-140136e.
+
+name: package-cli
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Put the bundles in a draft release, for the people who can write to the repository
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # build_bundle.py's option: none for the bundles of a draft release
+  FOR: ${{ !inputs.draft && '--for-own-tests' || '' }}
+
+jobs:
+  build:
+    # 22.04: the compiler of the launcher, whose sha256 the lock file gives
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install the launcher's compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends zstd gcc-mingw-w64-x86-64
+          x86_64-w64-mingw32-gcc --version | sed -n 1p
+
+      # What can be tried of the launcher on Linux: how it takes its arguments from the command line
+      - name: Test the launcher's arguments
+        run: |
+          awk '/^static const wchar_t \*arguments/,/^}/' packaging/launcher/local-transcribe.c > "$RUNNER_TEMP/arguments.inc"
+          gcc -Wall -Wextra -fsanitize=address,undefined -I "$RUNNER_TEMP" -o "$RUNNER_TEMP/test_arguments" \
+            packaging/launcher/test_arguments.c
+          "$RUNNER_TEMP/test_arguments"
+
+      # Twice, from the downloads of the first time: the same bytes both times
+      - name: Build
+        id: build
+        run: |
+          python packaging/build_bundle.py $FOR --downloads "$RUNNER_TEMP/downloads" --out dist
+          python packaging/build_bundle.py $FOR --downloads "$RUNNER_TEMP/downloads" --out "$RUNNER_TEMP/again"
+          diff dist/SHA256SUMS "$RUNNER_TEMP/again/SHA256SUMS"
+          python packaging/build_bundle.py --print-version | sed 's/^/version=/' >> "$GITHUB_OUTPUT"
+          { echo '```'; cat dist/SHA256SUMS; ls -l dist; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand the bundles to the next jobs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+
+  linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout, for the tests and the checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python, for the checks; the bundle runs its own
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Take the bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Keep the models between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ hashFiles('core/src/local_transcribe/models.json') }}
+          enableCrossOsArchive: true
+
+      # What README.txt asks of an Ubuntu user
+      - name: Install what the bundle takes from the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libvulkan1
+
+      - name: Try the bundle
+        run: |
+          (cd dist && sha256sum -c --ignore-missing SHA256SUMS)
+          python packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --models models --work "$RUNNER_TEMP/smoke"
+
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        # A pwsh step fails only on the exit code of its last native command, hence the $LASTEXITCODE checks
+        shell: pwsh
+    steps:
+      - name: Keep the line ends
+        run: git config --global core.autocrlf false
+
+      - name: Checkout, for the tests and the checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python, for the checks; the bundle runs its own
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Take the bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Keep the models between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ hashFiles('core/src/local_transcribe/models.json') }}
+          enableCrossOsArchive: true
+
+      # The runner has Microsoft's runtime installed, unlike some users' machines: first without it
+      - name: Without the Visual C++ runtime, the core names what is missing
+        run: |
+          $zip = Get-Item dist/local-transcribe-*-windows-x64.zip
+          python packaging/smoke_test.py $zip --models models --work "$env:RUNNER_TEMP\without" --without-vc-runtime
+          if ($LASTEXITCODE -ne 0) { throw "the test ended with exit code $LASTEXITCODE" }
+
+      - name: Try the bundle
+        run: |
+          $zip = Get-Item dist/local-transcribe-*-windows-x64.zip
+          python packaging/smoke_test.py $zip --models models --work "$env:RUNNER_TEMP\smoke"
+          if ($LASTEXITCODE -ne 0) { throw "the test ended with exit code $LASTEXITCODE" }
+
+  draft:
+    needs: [build, linux, windows]
+    if: inputs.draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Take the bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: bundles-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      # gh fails when the release exists: a version is given out once
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/*.zip dist/*.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft --prerelease --title "local-transcribe $VERSION" \
+            --notes-file dist/RELEASE_NOTES.md
+
+  clean:
+    needs: [build, linux, windows, draft]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the bundles from the cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh cache delete "bundles-${{ github.run_id }}-${{ github.run_attempt }}" --repo "$GITHUB_REPOSITORY"
