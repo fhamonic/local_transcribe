@@ -30,7 +30,8 @@ The engines are not installed by the core yet:
 
 - **whisper-server** (needed): the build of [whisper-vulkan.yml](.github/workflows/whisper-vulkan.yml), which runs by
   hand in this repository's Actions. Put its files in the data folder's `engines/whisper/`, or give the binary with
-  `--whisper-server` or `LT_WHISPER_SERVER`.
+  `--whisper-server` or `LT_WHISPER_SERVER`. On Windows it needs Microsoft's Visual C++ runtime, as the voices extra
+  does: install <https://aka.ms/vc14/vc_redist.x64.exe>.
 - **nemo-speech** (for the speakers; without it a run has none): NeMo-Speech.cpp 0.3.1's Vulkan release. Put its
   `bin/` and `lib/` in the data folder's `engines/nemo/` (on Windows, the exe and its DLLs in `bin/`), or give the
   binary with `--nemo-speech` or `LT_NEMO_SPEECH`.

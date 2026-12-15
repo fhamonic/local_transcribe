@@ -47,7 +47,7 @@ venv*/
 # a video's project folder, made next to it: its transcript and the speakers' names
 *.transcript/
 
-# engine builds and archives: the Windows ones carry DLLs that may not be redistributed (PLAN.md section 7)
+# engine builds and archives: some hold DLLs of Microsoft's, which go out only in the Windows bundle (packaging/README.md)
 *.exe
 *.dll
 *.so
