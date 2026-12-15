@@ -192,12 +192,19 @@ def audio_step(source: Path, recorded_source: dict, wav: Path, stored: dict | No
 
 def stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | None:
     """(whisper.json's content `result`, its transcription record) when its record has the expected key and holds what
-    project.json takes from it."""
+    project.json and prompt_warnings() take from it."""
     record = steps.stored(result, "transcribe")
     if (not steps.same(record, expected) or not isinstance(result.get("segments"), list)
-            or not isinstance(record.get("device"), dict) or record.get("language") not in whisper.LANGUAGES):
+            or not isinstance(record.get("device"), dict) or record.get("language") not in whisper.LANGUAGES
+            or not _stretches(record.get("speech_without_words", []))):
         return None
     return result, record
+
+
+def _stretches(found) -> bool:
+    """Whether `found` is a list of speech_without_words(), of whole numbers."""
+    return isinstance(found, list) and all(
+        isinstance(stretch, list) and [type(ms) for ms in stretch] == [int] * 3 for stretch in found)
 
 
 def prompt_record(prompt: str, result: dict, log: str) -> dict:
@@ -210,8 +217,8 @@ def prompt_record(prompt: str, result: dict, log: str) -> dict:
 
 
 # With a prompt, Whisper can skip speech, and nothing in its answer shows it. On one recording of 12 minutes, the speech
-# without words was 3.2 s at most without a prompt, and 15 s or more in each of the 11 runs with a prompt that lost 100
-# words or more. Smaller losses go unseen.
+# without words was 3.2 s at most in whisper.TRANSCRIBE's request without a prompt, and 15 s or more in each of the 11
+# runs with a prompt that lost 100 words or more. Smaller losses go unseen.
 NEAR_MS = 3000
 SHORT_MS = 500
 WARN_MS = 10_000

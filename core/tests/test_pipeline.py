@@ -704,8 +704,16 @@ def test_skipped_speech_is_warned_of_by_the_run_and_by_the_one_that_reuses_it(ru
         p = project(folder)
         assert p["warnings"] == warnings and ("transcribe" in p["reused"]) is reused
         assert [m for m in run.messages if m.startswith("warning: ")] == [f"warning: {w}" for w in warnings]
-    record = whisper_json(folder)["steps"]["transcribe"]
+    made = whisper_json(folder)
+    record = made["steps"]["transcribe"]
     assert (record["speech_without_words"], record["prompt_cut"]) == ([[10_210, 45_000, 25_000]], True)
+
+    def stored(found) -> tuple | None:
+        damaged = {**made, "steps": {"transcribe": {**record, "speech_without_words": found}}}
+        return transcription_step.stored_transcription(damaged, record)
+    assert stored([]) is not None and stored([[0, 1, 2], [3, 4, 5]]) is not None
+    # A record that could not be warned from is no result to reuse: the transcription is made again
+    assert [stored(found) for found in (None, 5, [5], [[0, 1]], [[0, 1, "2"]], [[0, 1, True]])] == [None] * 6
     folder = run(speakers=False)
     assert project(folder)["warnings"] == []
     assert not {"prompt_tokens", "speech_without_words", "prompt_cut"} & {*whisper_json(folder)["steps"]["transcribe"]}
