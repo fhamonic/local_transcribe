@@ -15,7 +15,7 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import cli, diarize, nemo, pipeline, proc, settings, supervisor, voiceprint
+from local_transcribe import cli, diarize, nemo, pipeline, proc, settings, startup, supervisor, voiceprint
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, run,  # noqa: F401
                            stand_in_embedder)  # run: the fixture
 
@@ -170,7 +170,7 @@ def test_signal_handlers_are_restored_after_a_run(stub):
         seen = {}
         stub.body = lambda progress: seen.update({s: signal.getsignal(s) for s in signals})
         cli.main(["transcribe", "talk.mp3"])
-        assert all(seen[s] is cli._on_signal for s in signals)
+        assert all(seen[s] is startup._on_signal for s in signals)
         assert all(signal.getsignal(s) is callers_own for s in signals)
     finally:
         for s, handler in saved.items():

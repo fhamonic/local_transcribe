@@ -2,17 +2,13 @@
 `local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`, and `local-transcribe VIDEO`, which
 is what a video dropped on the executable gives."""
 import argparse
-import ctypes
 import os
 import re
-import signal
 import sys
-import threading
-from contextlib import contextmanager
 from pathlib import Path
 
-from local_transcribe import (diarize, library, nemo, paths, pipeline, proc, settings, supervisor, voiceprint, vulkan,
-                              whisper)
+from local_transcribe import (diarize, library, nemo, paths, pipeline, settings, startup, supervisor, voiceprint,
+                              vulkan, whisper)
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings", "name", "voices")
@@ -172,53 +168,17 @@ def check(p: argparse.ArgumentParser, args) -> None:
             p.error("voices add: --file goes with one --range START-END or more, and without --speaker")
 
 
-def _on_signal(signum, frame):
-    raise SystemExit(128 + signum)
-
-
-@contextmanager
-def _signals_end_the_run():
-    """SIGTERM, SIGHUP (a closed terminal) and SIGBREAK would end Python without running its finally blocks, which stop
-    the engine and remove partial files: they raise SystemExit instead. Restored afterwards, for callers in-process."""
-    if threading.current_thread() is not threading.main_thread():  # signal.signal works only there
-        yield
-        return
-    previous = {}
-    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
-        sig = getattr(signal, name, None)
-        # Ignored on purpose (nohup, a launcher): left ignored, as Python itself leaves an ignored SIGINT
-        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
-            previous[sig] = signal.signal(sig, _on_signal)
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            if handler is not None:
-                signal.signal(sig, handler)
-
-
-def _own_console() -> bool:
-    """True on Windows when no other process shares this console: Explorer opened it for a file dropped on the
-    executable, and closes it, messages included, as soon as the process ends. A launcher in front of Python (pip's
-    script .exe, a venv's python.exe, PyInstaller's one-file bootloader) shares the console too: only a one-process
-    build gets the pause."""
-    if not proc.WINDOWS:
-        return False
-    ids = (ctypes.c_uint32 * 2)()
-    return ctypes.WinDLL("kernel32").GetConsoleProcessList(ids, 2) == 1
-
-
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if len(argv) == 1 and argv[0] not in COMMANDS and not argv[0].startswith("-") and Path(argv[0]).is_file():
         argv = ["transcribe", argv[0]]
-    proc.suppress_error_dialogs()
+    startup.prepare()
     console = Console()
     try:
         p = parser()
         args = p.parse_args(argv)
         check(p, args)
-        with _signals_end_the_run():
+        with startup.signals_end_the_run():
             return run(args, console)
     except KeyboardInterrupt:
         console.report("cancelled")
@@ -229,7 +189,7 @@ def main(argv=None) -> int:
         return 1
     finally:
         console.end_line()
-        if _own_console():
+        if startup.own_console():
             try:
                 input("Press Enter to close this window.")
             except (EOFError, OSError, KeyboardInterrupt):
@@ -282,7 +242,7 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
     (project_folder(), which may refuse it), unless the file is there; then prints the settings in effect for every
     video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError, before
     anything is written."""
-    _stdout_escapes()
+    startup.stdout_escapes()
     user = paths.data_dir() / settings.FILE
     project = None
     if source is not None:
@@ -305,13 +265,6 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
     return 0
 
 
-def _stdout_escapes() -> None:
-    # Redirected on Windows, stdout writes the ANSI code page and fails on a character outside it (a name, a path):
-    # such a character is written as \uXXXX instead, as stderr writes it
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="backslashreplace")
-
-
 def voices(args, console: Console) -> int:
     """`voices list`, `voices add`, `voices rename` and `voices remove`; list and add --file read the data folder's
     settings.toml alone. remove asks first, on a terminal, unless --yes; elsewhere it needs --yes."""
@@ -320,7 +273,7 @@ def voices(args, console: Console) -> int:
         found = library.read()
         for name in found.unreadable:
             console.report(f"warning: {found.folder / name} {found.why(name)}: left out")
-        _stdout_escapes()
+        startup.stdout_escapes()
         for line in library.listing(found, values.voices.same_person_min_score):
             print(line)
     elif args.action == "add" and args.project is not None:
