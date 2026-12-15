@@ -1,6 +1,7 @@
 """The voice library: its folder, the person files and the reference made per recording, adding a sample (E3, the
 duplicates) and samples together (all or nothing), renaming, removing, the names allowed, removed.json, the samples that stand
 for a project's speakers, `voices list`'s lines and the lock."""
+import dataclasses
 import json
 import math
 import os
@@ -377,6 +378,35 @@ def test_voices_list_says_each_persons_samples_and_what_to_look_at(voices):
     assert library.described({"kind": library.FILE_RANGES, "file": "/v.mp3", "ranges_ms": [[62000, 75500],
                                                                                            [3600000, 3601000]]}) == (
         "/v.mp3 1:02-1:15.500, 1:00:00-1:00:01")
+
+
+def test_the_summary_holds_what_voices_list_shows_and_never_a_voiceprint(voices):
+    library.add("Zorblat", sample({0: 1.0}, "r1", seconds=20.5), same_person=False, min_score=0.6)
+    library.add("Zorblat", sample({0: 1.0}, "r1", label="speaker_2", seconds=10.0), same_person=False, min_score=0.6)
+    odd = sample({0: 0.5, 1: math.sqrt(0.75)}, "r2", seconds=12.0)
+    library.add("Zorblat", odd, same_person=True, min_score=0.6)
+    library.add("Quibbix", {**sample({2: 1.0}, "r4", seconds=7.0), "model": "another/recipe"}, same_person=False,
+                min_score=0.6)
+    found = library.read()
+    people = library.summary(found, 0.6)
+    assert [(p.id, p.name, p.samples, p.recordings, p.speech, p.other_model) for p in people] == [
+        (found.find("Quibbix").id, "Quibbix", 1, 1, 7.0, 1), (found.find("Zorblat").id, "Zorblat", 3, 2, 42.5, 0)]
+    assert people[0].outliers == []
+    (outlier,) = people[1].outliers
+    assert (outlier.sample, f"{outlier.score:.2f}", outlier.source) == (
+        odd["id"], "0.50", "speaker_1 of /projects/talk.mp3.transcript")
+    seen = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            seen.extend(value)
+            value = list(value.values())
+        if isinstance(value, (list, tuple)):
+            assert len(value) != DIM
+            for item in value:
+                walk(item)
+    walk([dataclasses.asdict(p) for p in people])
+    assert "vector" not in seen and {"id", "name", "outliers", "score"} <= set(seen)
 
 
 def test_a_score_just_under_its_limit_is_shown_under_it(voices):

@@ -433,6 +433,44 @@ def _counted(n: int, what: str) -> str:
     return f"{n} {what}" if n == 1 else f"{n} {what}s"
 
 
+@dataclass(frozen=True)
+class Outlier:
+    """A sample that scores under the least score against the reference of the person's other samples (E3)."""
+    sample: str | None  # its id
+    score: float
+    source: str  # where it comes from, as described() says it
+
+
+@dataclass(frozen=True)
+class Summary:
+    """A person of the library as `voices list` shows them."""
+    id: str
+    name: str
+    samples: int
+    recordings: int
+    speech: float  # seconds, all their samples together
+    other_model: int  # the samples of another recipe, never compared
+    outliers: list[Outlier]
+
+
+def summary(library: Library, min_score: float) -> list[Summary]:
+    """Each person of `library`: their samples, from how many recordings, their speech, the samples of another recipe,
+    and the samples that score under `min_score` against the reference of the person's others (E3's outliers). Counts,
+    ids, scores and words only: never a voiceprint."""
+    found = []
+    for p in library.people:
+        current = [s for s in p.samples if usable(s)]
+        outliers = []
+        for s in current:
+            others = reference([x for x in current if x is not s])
+            if others is not None and (score := naming.cosine(s["vector"], others)) < min_score:
+                outliers.append(Outlier(s.get("id"), score, described(s.get("source"))))
+        found.append(Summary(p.id, p.name, len(p.samples), len({str(s.get("recording")) for s in p.samples}),
+                             sum(s["seconds"] for s in p.samples if type(s.get("seconds")) in (int, float)),
+                             len(p.samples) - len(current), outliers))
+    return found
+
+
 def listing(library: Library, min_score: float) -> list[str]:
     """`voices list`: a line per person, with their samples, recordings and speech; and what to look at: samples of
     another recipe, never compared, and samples that score under `min_score` against the reference of the person's
@@ -440,21 +478,16 @@ def listing(library: Library, min_score: float) -> list[str]:
     if not library.people:
         return ["the voice library is empty"]
     lines = []
-    for p in library.people:
-        current = [s for s in p.samples if usable(s)]
-        recordings = len({str(s.get("recording")) for s in p.samples})
-        speech = sum(s["seconds"] for s in p.samples if type(s.get("seconds")) in (int, float))
-        line = (f"{p.name}: {_counted(len(p.samples), 'sample')} from {_counted(recordings, 'recording')}, "
-                f"{speech:.1f} s of speech")
-        if len(current) < len(p.samples):
-            line += f"; {len(p.samples) - len(current)} of another model, never compared"
-        if not current:
+    for p in summary(library, min_score):
+        line = (f"{p.name}: {_counted(p.samples, 'sample')} from {_counted(p.recordings, 'recording')}, "
+                f"{p.speech:.1f} s of speech")
+        if p.other_model:
+            line += f"; {p.other_model} of another model, never compared"
+        if p.other_model == p.samples:
             line += "; never named by voice: no sample of this version's model"
         lines.append(line)
-        for s in current:
-            others = reference([x for x in current if x is not s])
-            if others is not None and (score := naming.cosine(s["vector"], others)) < min_score:
-                lines.append(f"  sample {s.get('id')} scores {_under(score, min_score)} against {p.name}'s others, "
-                             f"under voices.same_person_min_score = {min_score}: perhaps another person's voice "
-                             f"({described(s.get('source'))})")
+        for o in p.outliers:
+            lines.append(f"  sample {o.sample} scores {_under(o.score, min_score)} against {p.name}'s others, "
+                         f"under voices.same_person_min_score = {min_score}: perhaps another person's voice "
+                         f"({o.source})")
     return lines
