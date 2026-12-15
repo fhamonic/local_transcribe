@@ -186,7 +186,7 @@ def test_speakers_are_found_on_the_first_discrete_gpu_and_written_with_their_rec
     folder = run()
     assert diarized(run.nemo_runs) == ["gpu0"]
     data, p = diarization_json(folder), project(folder)
-    end = round(diarize.wav_seconds(folder / "audio.wav"), 3)
+    end = round(media.wav_seconds(folder / "audio.wav"), 3)
     # The stand-in's turns: two speakers taking turns every 2 s, the second's first turn starting 0.5 s early
     assert data["diarization"] == {"speaker_1": [[0.0, 2.0], [4.0, 6.0], [8.0, 10.0]],
                                    "speaker_2": [[1.5, 4.0], [6.0, 8.0], [10.0, end]]}
@@ -836,7 +836,7 @@ def test_long_audio_diarized_slowly_on_a_discrete_gpu_is_warned(speakers, monkey
 def test_ten_minutes_or_more_under_100x_real_time_on_a_discrete_gpu_is_warned(speakers, monkeypatch, seconds, x,
                                                                               warned):
     # The 11 s audio taken for `seconds` of it, diarized at `x` times real time
-    monkeypatch.setattr(diarize, "wav_seconds", lambda path: seconds)
+    monkeypatch.setattr(media, "wav_seconds", lambda path: seconds)
     monkeypatch.setattr(diarize, "available_ram", lambda: None)
     real = nemo.run
     monkeypatch.setattr(nemo, "run", lambda *args, **kwargs: dataclasses.replace(real(*args, **kwargs),

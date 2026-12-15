@@ -7,7 +7,7 @@ import time
 import wave
 from pathlib import Path
 
-from local_transcribe import http
+from local_transcribe import http, media
 
 
 def cpu_threads() -> int:
@@ -110,8 +110,8 @@ def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None,
             error.append(e)
 
     if log_path and stall_s is None:
-        stall_s = max(STALL_S, _seconds(wav) / 10)
-    first_s = max(stall_s, 2 * _seconds(wav)) if log_path else None
+        stall_s = max(STALL_S, media.wav_seconds(wav) / 10)
+    first_s = max(stall_s, 2 * media.wav_seconds(wav)) if log_path else None
     start = _size(log_path)
     thread = threading.Thread(target=post, daemon=True)
     thread.start()
@@ -154,11 +154,6 @@ def _head(wav: Path, seconds: float) -> bytes:
         out.setparams(params)
         out.writeframes(frames)
     return buf.getvalue()
-
-
-def _seconds(wav: Path) -> float:
-    with wave.open(str(wav)) as w:
-        return w.getnframes() / w.getframerate()
 
 
 def _size(log_path: Path | None) -> int:

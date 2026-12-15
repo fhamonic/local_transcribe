@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import wave
 from collections import deque
 from dataclasses import dataclass
 from fractions import Fraction
@@ -100,6 +101,11 @@ def pcm_sha256(path: Path) -> str:
                     size -= len(block)
                 return h.hexdigest()
             f.seek(size + size % 2, os.SEEK_CUR)  # chunks are padded to an even size; the pad is not counted
+
+
+def wav_seconds(path: Path) -> float:
+    with wave.open(str(path)) as w:
+        return w.getnframes() / w.getframerate()
 
 
 def extract_wav(source: Path, target: Path, on_line=None) -> None:

@@ -3,10 +3,9 @@
 import bisect
 import ctypes
 import re
-import wave
 from pathlib import Path
 
-from local_transcribe import models, nemo, paths, proc, steps, supervisor, vulkan
+from local_transcribe import media, models, nemo, paths, proc, steps, supervisor, vulkan
 from local_transcribe.proc import EngineError
 
 WAV = "audio.wav"
@@ -69,11 +68,6 @@ def exclusive(turns) -> dict:
         else:
             pieces.append([a, b])
     return {label: [[a / 1000, b / 1000] for a, b in pieces] for label, pieces in labels.items()}
-
-
-def wav_seconds(path: Path) -> float:
-    with wave.open(str(path)) as w:
-        return w.getnframes() / w.getframerate()
 
 
 def describe_model(name: str, preset: str) -> str:
@@ -190,7 +184,7 @@ class Diarization:
         """(diarization.json's content, its record, whether this run made it). Raises EngineError when nemo-speech or
         its model cannot be had, or every attempt failed; `failures` then holds the attempts that failed on their
         device."""
-        key, duration = self.key(), wav_seconds(self.folder / WAV)
+        key, duration = self.key(), media.wav_seconds(self.folder / WAV)
         found = stored(self.earlier, key, duration)
         if found is not None:
             data, record = found
