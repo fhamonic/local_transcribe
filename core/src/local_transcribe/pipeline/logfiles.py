@@ -13,7 +13,7 @@ _ATTEMPT_FILES = ("whisper-server.log", nemo.LOG, nemo.CONFIG, nemo.OUTPUT, nemo
 
 def remove_log(folder: Path) -> None:
     # A log a viewer holds open on Windows cannot be removed: it stays, and attempt folders are numbered around it
-    for path in [*(folder / name for name in _ATTEMPT_FILES), *folder.glob("nemotron.*.gguf")]:
+    for path in [*(folder / name for name in _ATTEMPT_FILES), *folder.glob(nemo.MODEL_COPIES)]:
         with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
     with contextlib.suppress(OSError):

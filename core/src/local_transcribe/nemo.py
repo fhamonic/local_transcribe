@@ -30,6 +30,8 @@ PRESET = "v3-offline"  # Milestone 0's choice; the default preset streams, 6.6x 
 TIMEOUT_BASE_S = 120
 SAMPLE_S = 0.2
 LOG, CONFIG, OUTPUT = "nemo-speech.log", "diarize.nemo.yaml", "diarization.nemo.json"
+# The names _windows_model_path() gives the model's link or copy in an attempt folder: change the two together
+MODEL_COPIES = "nemotron.*.gguf"
 MISMATCH = ("nemo-speech's device lines and its JSON list different GPUs (a version this core does not know?): the "
             "JSON's are used, their drivers unknown")
 
@@ -300,7 +302,7 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
             tmp.unlink(missing_ok=True)
         # The model's link or copy (Windows), also one that write_config() could not return: a copy cut short, or made
         # for a settings file that could not be written
-        for copy in attempt_dir.glob("nemotron.*.gguf"):
+        for copy in attempt_dir.glob(MODEL_COPIES):
             with contextlib.suppress(OSError):
                 copy.unlink()
     # Before the exit code: stopped by the core, it reads as killed
