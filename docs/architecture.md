@@ -64,7 +64,9 @@ What the commands share:
   what `devices` says, as data: the GPUs, where speakers are found for each, whether voiceprints can be made. Only
   front ends import startup.py and device_info.py.
 - **What a project holds:** transcript.py (words and sentences), speakers.py (words to speakers), naming.py (speakers
-  to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files).
+  to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files), profiles.py (the
+  profiles, settings for a kind of video, and the settings in effect for a project folder, with the profile it keeps).
+  Only the commands and front ends import profiles.py, and nothing else reads a project folder's settings.
 - **The exports:** srt.py (the subtitles) and text.py (the text); cue_units.py, the runs of words a line or cue
   break may not split, which speakers.py takes too.
 - **What is stored:** fileio.py (the writes that leave a file whole, of a project's JSON files and exports and of

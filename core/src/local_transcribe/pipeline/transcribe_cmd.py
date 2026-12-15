@@ -5,7 +5,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from local_transcribe import (__version__, edits, fileio, library, media, paths, settings, steps, supervisor,
+from local_transcribe import (__version__, edits, fileio, library, media, profiles, settings, steps, supervisor,
                               transcript, vulkan)
 from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
                                        voiceprints_step)
@@ -14,13 +14,14 @@ from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, sp
 def video_settings(source: Path, out_dir: Path | None = None, report=print,
                    options: dict | None = None) -> tuple[Path, settings.Chosen]:
     """The project folder of the video `source` (`out_dir`, or project_folder()'s default, which may refuse it), and the
-    settings a `transcribe` of it with `options` takes: the defaults, then the data folder's settings.toml, then the
-    project folder's, then `options` (settings.load()). Leaves nothing on the disk."""
+    settings a `transcribe` of it with `options` takes (profiles.in_effect()). Leaves nothing on the disk."""
     source = Path(os.path.abspath(source))
     if not source.is_file():
         raise FileNotFoundError(f"{source}: no such file")
     folder = layout.project_folder(source, out_dir, report)
-    return folder, settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE, options=options)
+    project = fileio.read_json(folder / "project.json")
+    # Another video's project, in a folder given with -o, keeps the profile of that video
+    return folder, profiles.in_effect(folder, project if layout.is_project_of(project, source) else {}, options=options)
 
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str | None = None,
@@ -39,16 +40,15 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     the voiceprints naming needs, which are made in memory only (voiceprints_step.for_naming()). The subtitles and the
     text (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to
     this diarization, else by voice from the voice library, which is read and never created here (render.render()).
-    The settings are video_settings()'s; each value changed from its default is reported, but for those given here."""
+    The settings are video_settings()'s, reported as profiles.told() says them."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     # Read before anything is written: a settings file, an option or an edits.json that cannot be used ends the run here
     folder, chosen = video_settings(source, out_dir, report, options={
         "language": language, "model": model, "prompt": prompt, "speakers": speakers})
     stat = source.stat()
-    for name, value, origin in chosen.changed():
-        if origin != settings.THIS_RUN:  # the user has just typed those
-            report(f"setting {name} = {settings.brief(value)}, from {origin}")
+    for line in profiles.told(chosen):
+        report(line)
     values, asked = chosen.settings, chosen.settings.transcribe
     held = edits.read(folder)  # for the refusals alone: the decisions are read again before they are carried
     for path in layout.outputs(source, folder):

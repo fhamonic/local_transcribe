@@ -1,11 +1,11 @@
 """What a run asks of the engines, and the choices that shape the subtitles, the text, the speakers' names, their
 voiceprints and naming them by voice: their defaults, in the settings.toml that comes with the package and explains each
-of them, and what changes them: the users' settings.toml files, the data folder's for every video and a project folder's
-for its video, then a run's options."""
+of them, and what changes them, a later one winning: the data folder's settings.toml, for every video; a profile, for a
+kind of video (profiles.py finds it); a project folder's settings.toml, for its video; a run's options."""
 import json
 import re
 import unicodedata
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from importlib import resources
 from os.path import commonprefix
 from pathlib import Path
@@ -19,12 +19,14 @@ from local_transcribe import models, whisper, whisper_prompt
 
 FILE = "settings.toml"  # the name of each of the three files
 THIS_RUN = "this run's options"  # where a value given by an option of `transcribe` comes from
+KEPT = "the kept profile"  # where a value of the profile a project keeps comes from, with the profile's name
 LETTER = "{letter}"  # where a speaker's letter goes in speakers.name
 _SHIPPED = resources.files("local_transcribe").joinpath(FILE)
 
 
 class SettingsError(ValueError):
-    """A settings file or a run's option that cannot be used; the message starts with the file's path, or THIS_RUN."""
+    """A settings file, a run's option or a kept profile that cannot be used; the message starts with the file's path,
+    THIS_RUN or KEPT."""
 
 
 def _within(low, high):
@@ -118,10 +120,27 @@ SECTIONS = {f.name: {g.name: g for g in fields(f.type)} for f in fields(Settings
 
 
 @dataclass(frozen=True)
+class Profile:
+    """Settings for a kind of video, under a name: a file among the profiles, or the copy a project keeps of one."""
+    name: str
+    values: dict[str, dict]  # {section: {key: value}} of those it sets alone
+    path: Path | None = None  # its file; None: a project's copy
+
+    @property
+    def origin(self) -> Path | str:
+        return self.path if self.path is not None else f"{KEPT} {self.name}"
+
+    def kept(self) -> dict:
+        """project.json's `profile`, which kept_profile() reads."""
+        return {"name": self.name, "settings": self.values}
+
+
+@dataclass(frozen=True)
 class Chosen:
     """The settings in effect, and where each value that is set comes from."""
     settings: Settings
-    origins: dict[str, Path | str]  # {"section.key": the last file that sets it, or THIS_RUN}
+    origins: dict[str, Path | str]  # {"section.key": the last file that sets it, the kept profile, or THIS_RUN}
+    profile: Profile | None = None
 
     def changed(self) -> list[tuple[str, object, Path | str]]:
         """(section.key, value, origin) of each value that differs from the default, in the order of the sections and
@@ -147,7 +166,7 @@ class Row:
     """A setting in effect, as `local-transcribe settings` shows it."""
     name: str  # "section.key"
     value: object
-    origin: Path | str | None  # the last file that sets it, or THIS_RUN; None: the default
+    origin: Path | str | None  # as in Chosen.origins; None: the default
     range: tuple | None  # a number's allowed values, from the first to the second included
     choices: tuple | None  # the allowed values of a setting that takes one of a few
 
@@ -201,7 +220,7 @@ def _wanted(section: str, key: str) -> str:
         return "true or false is wanted, without quotes"
     if kind is str:
         return allowed["wanted"] if "wanted" in allowed else (
-            f"{_listed([shown(choice) for choice in allowed['choices']], 'or')} is wanted")
+            f"{listed([shown(choice) for choice in allowed['choices']], 'or')} is wanted")
     low, high = allowed["range"]
     if kind is float:
         return f"a number from {low} to {high} is wanted"
@@ -237,14 +256,14 @@ def _home(key: str) -> str | None:
     return next((section for section, keys in SECTIONS.items() if key in keys), None)
 
 
-def _listed(names: list[str], last: str = "and") -> str:
+def listed(names: list[str], last: str = "and") -> str:
     return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else names[0]
 
 
 def _checked(origin, tables: dict) -> dict[str, dict]:
-    """The values of a parsed settings file, or of a run's options, by section, each checked alone; `origin` says in the
-    messages which."""
-    sections = _listed([f"[{s}]" for s in SECTIONS])
+    """The values of a parsed settings file, of a run's options or of a kept profile, by section, each checked alone, in
+    the order of the sections and keys; `origin` says in the messages which."""
+    sections = listed([f"[{s}]" for s in SECTIONS])
     out = {}
     for section, table in tables.items():
         if not isinstance(table, dict):  # tomllib takes a key before the first [section] as one outside any
@@ -258,9 +277,10 @@ def _checked(origin, tables: dict) -> dict[str, dict]:
                 home = _home(key)
                 hint = f" ({key} goes under [{home}])" if home else ""
                 raise SettingsError(f"{origin}: unknown setting {key} in [{section}]{hint}: the settings of "
-                                    f"[{section}] are {_listed(list(SECTIONS[section]))}")
+                                    f"[{section}] are {listed(list(SECTIONS[section]))}")
             out.setdefault(section, {})[key] = _value(origin, section, key, value)
-    return out
+    return {section: {key: out[section][key] for key in keys if key in out[section]}
+            for section, keys in SECTIONS.items() if section in out}
 
 
 def _read(path) -> dict[str, dict] | None:
@@ -282,6 +302,24 @@ def _read(path) -> dict[str, dict] | None:
     return _checked(path, tables)
 
 
+def read_profile(path: Path) -> Profile:
+    """The profile of the file `path`, whose name is the profile's; one that sets nothing when there is no file. A file
+    that cannot be used raises SettingsError."""
+    return Profile(unicodedata.normalize("NFC", path.stem), _read(path) or {}, path)
+
+
+def kept_profile(project: dict, path: Path) -> Profile | None:
+    """The profile that `project`, the content of the project.json `path`, keeps, or None. It is checked as a file is:
+    another version, or a hand, may have written it."""
+    kept = project.get("profile")
+    if kept is None:
+        return None
+    if not (isinstance(kept, dict) and isinstance(kept.get("name"), str) and isinstance(kept.get("settings"), dict)):
+        raise SettingsError(f"{path}: {KEPT} cannot be read")
+    profile = Profile(kept["name"], {})
+    return replace(profile, values=_checked(f"{path}, {profile.origin}", kept["settings"]))
+
+
 def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
     """The settings from all their values, checked together; `origins` tells where those that are set come from."""
     made = Settings(**{f.name: f.type(**values[f.name]) for f in fields(Settings)})
@@ -289,7 +327,7 @@ def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
 
     def files(*names: str) -> str:
         found = list(dict.fromkeys(str(origins[n]) for n in names if n in origins))
-        return _listed(found) if found else str(_SHIPPED)
+        return listed(found) if found else str(_SHIPPED)
 
     longest = t.max_line // 2 - 2  # the name, its letter and ": " take half a line at most
     if len(s.name.replace(LETTER, "A")) > longest:
@@ -314,19 +352,25 @@ def _defaults() -> Settings:
     missing = [f"{section}.{key}" for section, keys in SECTIONS.items() for key in keys
                if key not in (values or {}).get(section, {})]
     if missing:
-        raise SettingsError(f"{_SHIPPED}: {_listed(missing)} missing")
+        raise SettingsError(f"{_SHIPPED}: {listed(missing)} missing")
     return _made(values, {})
 
 
 DEFAULTS = _defaults()
 
 
-def load(user: Path | None, project: Path | None = None, options: dict | None = None) -> Chosen:
+def load(user: Path | None, project: Path | None = None, profile: Profile | None = None,
+         options: dict | None = None) -> Chosen:
     """The settings in effect, a later one winning: the defaults, then those of the file `user` (the data folder's, for
-    every video), then those of `project` (a project folder's, for its video), then a run's `options` ({a key of
-    [transcribe]: its value, or None when it is not given}). A missing file is none; a file or an option that cannot be
-    used raises SettingsError."""
-    layers = [(path, _read(path)) for path in (user, project) if path is not None]
+    every video), then those of `profile`, then those of the file `project` (a project folder's, for its video), then a
+    run's `options` ({a key of [transcribe]: its value, or None when it is not given}). A missing file is none; a file
+    or an option that cannot be used raises SettingsError. A project folder's file is given by profiles.in_effect()
+    alone, which knows the profile that goes with it."""
+    layers = [] if user is None else [(user, _read(user))]
+    if profile is not None:
+        layers.append((profile.origin, profile.values))
+    if project is not None:
+        layers.append((project, _read(project)))
     given = {key: value for key, value in (options or {}).items() if value is not None}
     layers.append((THIS_RUN, _checked(THIS_RUN, {"transcribe": given})))
     values, origins = asdict(DEFAULTS), {}
@@ -335,7 +379,7 @@ def load(user: Path | None, project: Path | None = None, options: dict | None = 
             for key, value in table.items():
                 values[section][key] = value
                 origins[f"{section}.{key}"] = origin
-    return Chosen(_made(values, origins), origins)
+    return Chosen(_made(values, origins), origins, profile)
 
 
 _KEY = re.compile(r"[a-z_]+ = ")

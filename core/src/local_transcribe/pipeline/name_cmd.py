@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from local_transcribe import edits, fileio, library, paths, settings, steps, transcript, voiceprint
+from local_transcribe import edits, fileio, library, paths, profiles, settings, steps, transcript, voiceprint
 from local_transcribe.pipeline import layout, model_fetch, project_view, render, voiceprints_step, wording
 
 
@@ -47,11 +47,10 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
             raise ValueError(f"{json.dumps(name, ensure_ascii=False)}, named after the video, is not a file name in "
                              f"{folder} on this system: run local-transcribe transcribe on its video again on this "
                              "system")
-    chosen = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
+    chosen = profiles.in_effect(folder, p)
     values = chosen.settings
-    for name, value, origin in chosen.changed():
-        if not name.startswith("transcribe."):  # nothing here applies those
-            report(f"setting {name} = {settings.brief(value)}, from {origin}")
+    for line in profiles.told(chosen, transcribing=False):
+        report(line)
     for key, (now, then) in steps.asked_otherwise(steps.stored(p, "transcribe"), values.transcribe).items():
         # A default differs too, when an option gave the words' run another value: nothing the user wrote waits then
         if (origin := chosen.origins.get(f"transcribe.{key}")) is not None:

@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from local_transcribe import diarize, edits, library, media, models, paths, settings, voiceprint
+from local_transcribe import diarize, edits, library, media, models, paths, profiles, settings, voiceprint
 from local_transcribe.pipeline import model_fetch, name_cmd, project_view, render, wording
 
 
@@ -21,8 +21,8 @@ def add_from_project(name: str, folder: Path, speaker: str, same_person: bool, r
         raise ValueError(f"{folder} has no speakers: run local-transcribe transcribe on its video with speakers")
     label = opened.label(speaker)
     letter = opened.letters[label]
-    # The project's settings too, as `name` takes them: its voiceprints are those `name` would make
-    values = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE).settings
+    # The project's settings, as `name` takes them: its voiceprints are those `name` would make
+    values = profiles.in_effect(folder, opened.project).settings
     voices = library.read()
     decided = edits.read(folder)
     decision = edits.decisions(render.carried_edits(decided, opened.content, voices)[0]).get(label)
