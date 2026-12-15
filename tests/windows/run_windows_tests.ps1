@@ -113,6 +113,9 @@ if ($Bundle) {
 $Jfk = Join-Path $CoreDir 'tests\fixtures\jfk.mp3'
 $TwoVoices = Join-Path $CoreDir 'tests\fixtures\two_voices.mp3'
 $Small = 'large-v3-turbo-q8_0'
+# The models folders of the step accents, and what it copies there: 1 GB in each
+$AccentFolders = @((Join-Path $M0 "mod${EGRAVE}les"), (Join-Path $M0 "mod${EGRAVE}les-$OMEGA"))
+$AccentModels = @('ggml-large-v3-turbo-q8_0.bin', 'ggml-silero-v6.2.0.bin', 'Nemotron-3-Diarization.q8_0.gguf', 'voxceleb_resnet34_LM.onnx')
 
 # With -Bundle: the step that runs, what each step that ran came to, and why the rest is left out, if it is
 $Current = ''
@@ -150,7 +153,7 @@ function Write-Text([string]$Name, [string[]]$Lines, [switch]$Append) {
 
 function Note([string]$Step, [string]$Status, [string]$What) {
     $line = '{0,-10} {1,-6} {2}' -f $Step, $Status, $What
-    Write-Text 'summary.txt' $line -Append
+    try { Write-Text 'summary.txt' $line -Append } catch { Write-Host "not written in summary.txt: $($_.Exception.Message)" }
     $color = 'Yellow'
     if ($Status -eq 'OK') { $color = 'Green' } elseif ($Status -eq 'FAILED') { $color = 'Red' }
     Write-Host $line -ForegroundColor $color
@@ -285,10 +288,16 @@ function System-Runtime {
     return "Microsoft's runtime in System32: $($found -join ', ')"
 }
 
-function Keep-Awake {
-    # Windows puts to sleep a computer that nobody touches, whatever its programs do: asked not to, until this process ends
-    Add-Type -Name Power -Namespace LtCheck -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);'
-    [void][LtCheck.Power]::SetThreadExecutionState([uint32]2147483649)   # ES_CONTINUOUS and ES_SYSTEM_REQUIRED
+function Run-Unattended {
+    # Until this process ends: the computer does not go to sleep, as it does when nobody touches it; and a program started
+    # from here that lacks a DLL, or crashes, ends with an error code, where Windows would open a box and wait for a click
+    Add-Type -Name Unattended -Namespace LtCheck -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
+[DllImport("kernel32.dll")] public static extern uint GetErrorMode();
+[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+'@
+    [void][LtCheck.Unattended]::SetThreadExecutionState([uint32]2147483649)   # ES_CONTINUOUS and ES_SYSTEM_REQUIRED
+    [void][LtCheck.Unattended]::SetErrorMode([uint32]([LtCheck.Unattended]::GetErrorMode() -bor 0x8003))   # the core's, proc.py
 }
 
 function Results-Folder { return Join-Path $Share ('results\run-' + $RunStart.ToString('yyyy-MM-dd-HHmm')) }
@@ -787,7 +796,7 @@ function Show-Table {
         $lines += '{0,-11} {1,-8} {2}' -f $name, $state, $Titles[$name]
     }
     if ($script:Stopped) { $lines += @('', "STOPPED EARLY: $($script:Stopped)") }
-    Write-Text 'table.txt' $lines
+    try { Write-Text 'table.txt' $lines } catch { Write-Host "table.txt is not written: $($_.Exception.Message)" }
     foreach ($line in $lines) {
         $color = 'Gray'
         if ($line -match '^\S+ +OK ') { $color = 'Green' } elseif ($line -match '^\S+ +NOT OK ' -or $line -match '^STOPPED') { $color = 'Red' }
@@ -796,12 +805,22 @@ function Show-Table {
 }
 
 function Enough-Space($Sums) {
-    # Whether C:\m0's disk has room for the files not there yet and 1.5 GB more; if not, the run stops
+    # Whether C:\m0's disk has room for the files not there yet, the copies of the step accents, and 1.5 GB more; if not,
+    # the run stops
     $needed = 1.5GB
     foreach ($line in $Sums) {
         $rel = $line.Substring(66) -replace '/', '\'
         $src, $dst = (Get-Item (Join-Path $Share $rel) -ErrorAction SilentlyContinue), (Get-Item (Join-Path $M0 $rel) -ErrorAction SilentlyContinue)
         if ($src -and (-not $dst -or $dst.Length -ne $src.Length)) { $needed += $src.Length }
+    }
+    if (Selected 'accents') {
+        foreach ($d in $AccentFolders) {
+            foreach ($m in $AccentModels) {
+                if (Test-Path (Join-Path $d $m)) { continue }
+                $model = Get-Item (Join-Path $Share "models\$m"), (Join-Path $M0 "models\$m") -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($model) { $needed += $model.Length }
+            }
+        }
     }
     $disk = [IO.Path]::GetPathRoot($M0)
     $free = (New-Object IO.DriveInfo $disk).AvailableFreeSpace
@@ -858,6 +877,9 @@ function Setup-Bundle {
     $fault = Bring-Bundle
     if ($fault) { Give-Up 'setup' $fault; return }
     $folder = Join-Path $M0 'bundle'
+    Stop-Core $Root   # a run whose window was closed may have left one, which holds the files to delete
+    Stop-Engines
+    Start-Sleep 1
     Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue   # no file of an earlier one left
     $t = Get-Date
     $failed = @(Unpack-Bundle (Join-Path $M0 $Bundle) $folder)
@@ -924,7 +946,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $RunStart = Get-Date
 Write-Text 'summary.txt' @("run of $($RunStart.ToString('yyyy-MM-dd HH:mm')); steps: $(if ($Only.Count) { $Only -join ', ' } else { 'all' })$(if ($Skip.Count) { '; skipped: ' + ($Skip -join ', ') })$(if ($Bundle) { "; bundle: $Bundle" })")
 if ($Bundle) {
-    try { Keep-Awake } catch { Write-Host "Windows may put the computer to sleep during the run: $($_.Exception.Message)" }
+    try { Run-Unattended } catch { Write-Host "Windows may go to sleep during the run, or wait at an error box: $($_.Exception.Message)" }
     $global:ProgressPreference = 'SilentlyContinue'   # the bar slows Expand-Archive, which reads this one alone
 }
 
@@ -1206,10 +1228,10 @@ Step 'accents' {
     Write-Text 'core_acp.txt' $acp
     $i = 0
     $results = @()
-    foreach ($d in (Join-Path $M0 "mod${EGRAVE}les"), (Join-Path $M0 "mod${EGRAVE}les-$OMEGA")) {
+    foreach ($d in $AccentFolders) {
         $i++
         New-Item -ItemType Directory -Force $d | Out-Null
-        foreach ($m in 'ggml-large-v3-turbo-q8_0.bin', 'ggml-silero-v6.2.0.bin', 'Nemotron-3-Diarization.q8_0.gguf', 'voxceleb_resnet34_LM.onnx') {
+        foreach ($m in $AccentModels) {
             if (-not (Test-Path (Join-Path $d $m))) { Copy-Item (Join-Path $M0 "models\$m") $d }
         }
         $o = Join-Path $Out "core_accents$i"
@@ -1667,27 +1689,31 @@ Step 'w18' {
 }
 
 Step 'byhand' {
-    # What section 8.12 needs: the zip, marked as a browser leaves it; files to drop; and links, which take no space, to
-    # the models where a program started by hand looks for them, so that it downloads nothing
+    # What section 8.12 needs: the zip, marked as a browser leaves it, and the list of sha256 to check it with; files to
+    # drop; and links, which take no space, to the models where a program started by hand looks for them, so that it
+    # downloads nothing. That folder may be the user's own: a file in it says when it is not
     $folder = Join-Path $M0 'byhand'
     Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $folder | Out-Null
     $zip = Join-Path $folder $Bundle
     Copy-Item (Join-Path $M0 $Bundle) $zip
     Set-Content $zip -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+    Copy-Item (Join-Path $M0 'SHA256SUMS.txt') (Join-Path $folder 'SHA256SUMS') -ErrorAction SilentlyContinue   # named as in a release
     Copy-Item $TwoVoices (Join-Path $folder "r${E}union & caf${E}.mp3")
     Copy-Item $Jfk (Join-Path $folder 'second.mp3')
     Copy-Item $Sample (Join-Path $folder 'long.wav')
     $data = Join-Path $env:LOCALAPPDATA 'local-transcribe'
+    $mark = Join-Path $data 'made_by_the_tests.txt'
     $there = Test-Path $data
     $to = Join-Path $data 'models'
     New-Item -ItemType Directory -Force $to | Out-Null
+    if (-not $there) { [IO.File]::WriteAllText($mark, "run_windows_tests.ps1 made this folder: WINDOWS_TEST.md, section 8.12, says how to clean up.`r`n", $Utf8) }
     $links = 0
     foreach ($model in Get-ChildItem (Join-Path $M0 'models') -File) {
         $link = Join-Path $to $model.Name
         if (-not (Test-Path $link)) { New-Item -ItemType HardLink -Path $link -Target $model.FullName | Out-Null; $links++ }
     }
-    Note 'byhand' 'OK' "$folder is ready; $links links made in $to; $data was there before this run: $there"
+    Note 'byhand' 'OK' "$folder is ready; $links links made in $to; $data was made by these tests: $(Test-Path $mark)"
 }
 
 Step 'copy' {
