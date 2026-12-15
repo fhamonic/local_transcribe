@@ -63,6 +63,43 @@ file for every video.
 
 [PLAN.md](PLAN.md) section 5.5 describes the project folder, the decisions in `edits.json` and the voice library.
 
+### Names spelt right, and profiles
+
+**Names spelt right.** `local-transcribe transcribe talk.mp4 --prompt "Quibbix, Trellum, Zorblat"` gives Whisper the
+names and terms of the video. On a 12-minute French sample, six terms went from 2 right of 10 to 10 of 10. The cost:
+every prompt tried made Whisper skip some speech, from 1 to 20% of the words. The run warns when it finds much speech
+without words, but misses smaller losses. Leave it out when every word matters.
+
+**Profiles.** Settings for a kind of video. `local-transcribe settings --profile podcast` writes a commented file and
+prints its path: uncomment the lines you want. Then `local-transcribe transcribe talk.mp4 --profile podcast`. The
+project keeps the values it took: changing the profile later changes nothing in it until you give `--profile` again.
+`local-transcribe profiles` lists the profiles. None comes with the program; here are three to copy, each a file of its
+own:
+
+```toml
+# podcast.toml: a show, with its names
+[transcribe]
+prompt = "Quibbix, Trellum, Zorblat"
+```
+
+```toml
+# narrow.toml: short lines for a narrow picture, without the speakers' names
+[transcribe]
+speakers = false
+[subtitles]
+max_line = 33
+```
+
+```toml
+# english.toml: videos in English on a French channel
+[transcribe]
+language = "en"
+[speakers]
+name = "Intervenant {letter}"
+```
+
+Prompts and profiles have run on Linux only so far.
+
 ## Variables
 
 | Variable | What it sets |
