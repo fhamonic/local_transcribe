@@ -77,6 +77,16 @@ def test_the_decisions_naming_takes():
     assert not edits.fixed(None)
 
 
+def test_a_key_under_speakers_that_edits_does_not_know_is_read_and_never_written_back(tmp_path):
+    written = {"format": 1, "speakers": {"turns_sha256": OLD, "labels": {
+        "speaker_1": {"name": "Trellum", "turns": TURNS}}, "unknown": [1, "a"]}}
+    write(tmp_path, written)
+    d = edits.read(tmp_path)
+    assert d == written and edits.decisions(d) == {"speaker_1": Decision(name="Trellum")} and edits.has_decisions(d)
+    assert "unknown" not in edits.decided(d, OLD, "speaker_2", TURNS, unnamed=True)["speakers"]
+    assert "unknown" not in carry(d)[0]["speakers"]
+
+
 def test_name_sets_a_decision_keeping_refusals_but_its_person():
     d = edits.decided(None, NEW, "speaker_1", TURNS, person=ZORBLAT, name="Zorblat")
     assert d == data({"speaker_1": {"person": ZORBLAT, "name": "Zorblat", "turns": TURNS}}, sha=NEW)
