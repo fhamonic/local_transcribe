@@ -390,20 +390,20 @@ _HEADER = """\
 # Each setting below is commented out, at this version's default, under what it does and why. To
 # change one, remove the "# " before its line and edit its value; the other lines can stay as they
 # are. The program reads its defaults, then the data folder's settings.toml (every video), then the
-# project folder's (that video), then the options of `transcribe`: a value set later wins. The next
-# run of a video writes its subtitles and text again with the new values; only a change under
-# [transcribe] transcribes it or finds its speakers again. A subtitles or text file you edited is
-# kept as it is. `local-transcribe settings VIDEO` shows the values in effect for a video, and
-# `local-transcribe settings` for every video.
+# video's profile, then the project folder's settings.toml (that video), then the options of
+# `transcribe`: a value set later wins. The next run of a video writes its subtitles and text again
+# with the new values; only a change under [transcribe] transcribes it or finds its speakers again.
+# A subtitles or text file you edited is kept as it is. `local-transcribe settings VIDEO` shows the
+# values in effect for a video, and `local-transcribe settings` for every video.
 #
 # Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
 
 """
 _SCOPES = {
     False: ("every video: the data folder's settings.toml",
-            "A value set here applies to every video, unless a video's project folder sets it too."),
+            "A value set here applies to every video, unless its profile or its project folder sets it too."),
     True: ("one video: the settings.toml of its project folder",
-           "A value set here applies to this video only, over the data folder's settings.toml."),
+           "A value set here applies to this video only, over its profile and the data folder's settings.toml."),
 }
 
 

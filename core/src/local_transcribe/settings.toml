@@ -5,13 +5,15 @@
 # it has its value, and when a video may want another. Do not edit it: each version replaces it.
 # To change a value, write it in a settings.toml of your own, under the same [section]:
 #   - the settings.toml in the data folder applies to every video;
+#   - a profile, such as podcast.toml in the data folder's profiles, applies to the videos
+#     transcribed with --profile podcast;
 #   - the settings.toml in a video's project folder (the folder of its subtitles) applies to that
 #     video only.
-# The program reads this file, then the data folder's, then the project folder's, then the options
-# of `transcribe`: a value set later wins. A file of yours holds only the values it changes. A
-# misspelt setting or a value out of range stops the run with a message, before anything is written.
-# `local-transcribe settings` writes the data folder's file, and `local-transcribe settings VIDEO`
-# that video's, with every setting ready to uncomment, and shows the values in effect.
+# A value set in a later one of these wins, and an option of `transcribe` wins over them all. A file
+# of yours holds only the values it changes. A misspelt setting or a value out of range stops the
+# run with a message, before anything is written. `local-transcribe settings` writes the data
+# folder's file, and `local-transcribe settings VIDEO` that video's, with every setting ready to
+# uncomment, and shows the values in effect.
 #
 # Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
 
@@ -45,7 +47,9 @@ model = "auto"
 # without a sign in the text: the run warns when 10 s of speech or more have no words near them,
 # which misses smaller losses. Use a prompt when spelling matters more than completeness. A name put
 # first may be ignored: put the most important one later. At most 223 of Whisper's tokens, about 580
-# characters of names.
+# characters of names. A prompt replaces the one of an earlier file or profile, it is not added to
+# it. Names that grow with each episode go in a profile, not in the data folder's file: there, each
+# name added transcribes every video again at its next run.
 prompt = ""
 
 # Whether nemo-speech finds who speaks when: true or false. With one person speaking, the subtitles

@@ -361,8 +361,8 @@ def test_the_template_changes_nothing_until_a_line_is_uncommented_and_then_only_
 def test_the_template_keeps_every_explanation_under_a_header_that_says_which_file_it_is():
     shipped = SHIPPED.read_text(encoding="utf-8")
     body = shipped[shipped.index("\n[") + 1:]
-    every = "A value set here applies to every video, unless a video's project folder sets it too."
-    one = "A value set here applies to this video only, over the data folder's settings.toml."
+    every = "A value set here applies to every video, unless its profile or its project folder sets it too."
+    one = "A value set here applies to this video only, over its profile and the data folder's settings.toml."
     for video, which, scope, not_scope in ((False, "every video: the data folder's settings.toml", every, one),
                                            (True, "one video: the settings.toml of its project folder", one, every)):
         template = settings.template(video)
@@ -372,7 +372,8 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
         assert shipped.splitlines()[0] not in template.splitlines()
         header = template[:template.index("\n[") + 1]
         assert "this version's default" in header and 'remove the "# " before its line and edit its value' in header
-        assert "then the data folder's settings.toml (every video), then the\n# project folder's" in header
+        assert ("then the data folder's settings.toml (every video), then the\n# video's profile, then the project "
+                "folder's settings.toml (that video), then the options of\n# `transcribe`") in header
         assert re.sub(r"(?m)^# (\w+ = )", r"\1", template[len(header):]) == body
         assert max(len(line) for line in template.splitlines()) <= 100
 

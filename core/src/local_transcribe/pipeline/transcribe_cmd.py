@@ -11,27 +11,31 @@ from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, sp
                                        voiceprints_step)
 
 
-def video_settings(source: Path, out_dir: Path | None = None, report=print,
+def video_settings(source: Path, out_dir: Path | None = None, report=print, profile: str | None = None,
                    options: dict | None = None) -> tuple[Path, settings.Chosen]:
     """The project folder of the video `source` (`out_dir`, or project_folder()'s default, which may refuse it), and the
-    settings a `transcribe` of it with `options` takes (profiles.in_effect()). Leaves nothing on the disk."""
+    settings a `transcribe` of it with `profile` and `options` takes (profiles.in_effect()). Leaves nothing on the
+    disk."""
     source = Path(os.path.abspath(source))
     if not source.is_file():
         raise FileNotFoundError(f"{source}: no such file")
     folder = layout.project_folder(source, out_dir, report)
     project = fileio.read_json(folder / "project.json")
     # Another video's project, in a folder given with -o, keeps the profile of that video
-    return folder, profiles.in_effect(folder, project if layout.is_project_of(project, source) else {}, options=options)
+    return folder, profiles.in_effect(folder, project if layout.is_project_of(project, source) else {}, profile,
+                                      options)
 
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str | None = None,
                      language: str | None = None, device: str = "auto", report=print, progress=None,
                      redo: bool = False, nemo_bin: Path | None = None, speakers: bool | None = None,
-                     prompt: str | None = None) -> Path:
+                     prompt: str | None = None, profile: str | None = None) -> Path:
     """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default), and unless the settings
     say not to, finds who speaks when with nemo-speech `nemo_bin` (None: not installed); returns the path of the
     subtitles. `model`, `language`, `speakers` and `prompt` are the settings of [transcribe] given for this run alone:
-    None is "not given", which leaves the choice to the settings files, while "auto", False or "" given wins over them.
+    None is "not given", which leaves the choice to the settings files and the profile, while "auto", False or "" given
+    wins over them. `profile` is the name of the profile to take, which the project then keeps for its later runs, or
+    profiles.NONE for none; None is "not given", and takes the one the project keeps.
     `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
     transcription. Everything that can be refused is checked before anything is written (edits.json, read again before
     its decisions are carried, is refused then too when it became unusable meanwhile). The audio, the transcription
@@ -44,7 +48,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     # Read before anything is written: a settings file, an option or an edits.json that cannot be used ends the run here
-    folder, chosen = video_settings(source, out_dir, report, options={
+    folder, chosen = video_settings(source, out_dir, report, profile, {
         "language": language, "model": model, "prompt": prompt, "speakers": speakers})
     stat = source.stat()
     for line in profiles.told(chosen):
@@ -73,9 +77,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     if not layout.is_project_of(before, source):
         before = {}
     project = {"app": f"local-transcribe-core {__version__}", "id": layout.project_id(before),
-               "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}, "media": asdict(info)}
-    # Until this run has a result, project.json goes on describing the one the folder holds, with this run's source
-    earlier = {k: v for k, v in before.items() if k not in project}
+               "source": {"path": str(source), "bytes": stat.st_size, "mtime": stat.st_mtime}, "media": asdict(info),
+               **({"profile": chosen.profile.kept()} if chosen.profile is not None else {})}
+    # Until this run has a result, project.json goes on describing the one the folder holds, with this run's source and
+    # its choice of a profile, or of none
+    earlier = {k: v for k, v in before.items() if k not in project and k != "profile"}
     earlier_steps = earlier["steps"] if isinstance(earlier.get("steps"), dict) else {}
     # Claims the folder, even for a run that does not finish
     fileio.write_json(project_path, {**project, **earlier})

@@ -2,13 +2,17 @@
 says of it, and the copy a project keeps of the one it was given."""
 import ast
 import json
+import re
 import unicodedata
 from pathlib import Path
 
 import pytest
 
-from local_transcribe import profiles, settings
+from local_transcribe import cli, pipeline, profiles, settings
+from local_transcribe.pipeline import transcription_step
+from local_transcribe.proc import EngineError
 from test_layers import imported, sources
+from test_pipeline import project, run  # noqa: F401
 
 PODCAST = '[transcribe]\nlanguage = "en"\nprompt = "Zorblat, Quibbix"\n[subtitles]\nmax_line = 34\n'
 VALUES = {"transcribe": {"language": "en", "prompt": "Zorblat, Quibbix"}, "subtitles": {"max_line": 34}}
@@ -201,3 +205,126 @@ def test_only_profiles_reads_a_project_folders_settings():
         found += [module for call in ast.walk(tree) if isinstance(call, ast.Call) and ast.unparse(call.func) in loads
                   and (len(call.args) > 1 or "project" in {keyword.arg for keyword in call.keywords})]
     assert found == ["profiles"]
+
+
+# With the engines' stand-ins. The profile sets speakers = false: a run without them is shorter
+QUICK = '[transcribe]\nprompt = "Zorblat, Quibbix"\nspeakers = false\n[subtitles]\nmax_line = 34\n'
+KEPT = {"name": "podcast", "settings": {"transcribe": {"prompt": "Zorblat, Quibbix", "speakers": False},
+                                        "subtitles": {"max_line": 34}}}
+
+
+@pytest.fixture
+def podcast(run) -> Path:
+    return write(run.tmp / "data/profiles/podcast.toml", QUICK)
+
+
+def prompts(run) -> list[str | None]:
+    """The prompt of each transcription asked so far."""
+    return [r["fields"].get("prompt") for r in run.records("request") if r["request"] == "transcribe"]
+
+
+def test_a_project_keeps_its_profile_whatever_becomes_of_it(run, podcast):
+    folder = run(profile="Podcast")
+    assert run.messages[:4] == [f"profile podcast, from {podcast}",
+                                f'setting transcribe.prompt = "Zorblat, Quibbix", from {podcast}',
+                                f"setting transcribe.speakers = false, from {podcast}",
+                                f"setting subtitles.max_line = 34, from {podcast}"]
+    p = project(folder)
+    assert p["profile"] == KEPT and list(p)[list(p).index("media") + 1] == "profile"
+    assert p["settings"] == settings.recorded(settings.load(podcast).settings) and prompts(run) == [" Zorblat, Quibbix"]
+    made = ("whisper.json", "transcript.json", "talk.srt", "talk.txt")
+    files, before, work = [(folder / name).read_bytes() for name in made], (folder / "project.json").read_bytes(), None
+    kept = "profile podcast, kept by this project"
+    for what in ("nothing", "edited", "deleted"):
+        if what == "edited":
+            write(podcast, QUICK.replace("Quibbix", "Trellum").replace("34", "60"))
+        elif what == "deleted":
+            podcast.unlink()
+        work, line = run.work(), kept + (f"; {podcast} has changed since: give --profile again to take it as it is now"
+                                         if what == "edited" else "")
+        run.messages.clear()
+        pipeline.name_project(folder, report=run.messages.append)
+        assert (folder / "project.json").read_bytes() == before
+        assert run.messages[:2] == [line, "setting subtitles.max_line = 34, from the kept profile podcast"]
+        run.messages.clear()
+        run()
+        assert run.messages[0] == line and run.work() == work
+        assert [(folder / name).read_bytes() for name in made] == files and project(folder)["profile"] == KEPT
+        before = (folder / "project.json").read_bytes()
+
+
+def test_the_same_profile_given_again_takes_its_new_values(run, podcast):
+    folder = run(profile="podcast", prompt="Vexilo")
+    # The option counts for that run alone: the project keeps the profile's prompt, which waits
+    assert prompts(run) == [" Vexilo"] and project(folder)["profile"] == KEPT
+    run.messages.clear()
+    pipeline.name_project(folder, report=run.messages.append)
+    assert run.messages[2] == (
+        'setting transcribe.prompt = "Zorblat, Quibbix", from the kept profile podcast, waits for the next transcribe: '
+        'the words were made with "Vexilo"')
+    write(podcast, QUICK.replace("Quibbix", "Trellum"))
+    run.messages.clear()
+    run(profile="podcast")
+    assert ('transcribing again with prompt = "Zorblat, Trellum" (it was "Vexilo"); Ctrl+C keeps the transcription '
+            "there is") in run.messages
+    assert prompts(run)[1:] == [" Zorblat, Trellum"]
+    assert project(folder)["profile"]["settings"]["transcribe"]["prompt"] == "Zorblat, Trellum"
+
+
+def test_a_run_that_fails_keeps_its_choice_of_a_profile_or_of_none(run, podcast, monkeypatch):
+    folder = run.source.parent / "talk.mp3.transcript"
+    for name, kept in (("podcast", KEPT), (profiles.NONE, None)):
+        with pytest.raises(EngineError):
+            run("cpu=crash", device="cpu", profile=name)
+        assert project(folder).get("profile") == kept
+        _, chosen = pipeline.video_settings(run.source)  # what the next `transcribe` takes
+        assert profiles.line(chosen) == (kept and "profile podcast, kept by this project")
+
+    def stop(*args):
+        raise KeyboardInterrupt
+    # Stopped at its first step, after the folder is claimed
+    monkeypatch.setattr(transcription_step, "audio_step", stop)
+    with pytest.raises(KeyboardInterrupt):
+        run(device="cpu", profile="podcast")
+    assert project(folder)["profile"] == KEPT
+
+
+def test_another_video_in_the_folder_does_not_take_its_profile(run, podcast):
+    folder = run(profile="podcast", out=run.tmp / "out")
+    run.messages.clear()
+    run(source=run.video("videos/other.mp3"), out=folder, speakers=False)
+    assert "profile" not in project(folder) and prompts(run) == [" Zorblat, Quibbix", None]
+    assert run.messages[0] == "extracting the audio (0.2 min)"
+
+
+def test_the_videos_own_file_wins_over_a_profile_given_now_and_the_run_says_so(run, podcast):
+    own = write(run.source.parent / "talk.mp3.transcript/settings.toml",
+                '[transcribe]\nprompt = ""\n[subtitles]\nmax_line = 42\n')
+    p = project(run(profile="podcast"))
+    assert run.messages[:4] == [
+        f"profile podcast, from {podcast}",
+        f'profile podcast\'s transcribe.prompt = "Zorblat, Quibbix" gives way to "", from {own}',
+        f"setting transcribe.speakers = false, from {podcast}",
+        f"profile podcast's subtitles.max_line = 34 gives way to 42, from {own}"]
+    assert prompts(run) == [None] and p["settings"] == settings.recorded(settings.DEFAULTS)
+    assert p["profile"] == KEPT  # whole: the project's file may change
+
+
+def test_what_settings_shows_for_a_video_is_what_transcribe_uses(run, podcast, capsys):
+    folder = run(profile="podcast")
+    write(folder / "settings.toml", "[subtitles]\nmin_cue_ms = 700\n")
+    write(podcast, QUICK.replace("34", "60"))
+    assert cli.main(["settings", str(run.source)]) == 0
+    file, line, *rows = capsys.readouterr().out.splitlines()
+    assert file == f"{folder / 'settings.toml'}: there already, left as it is" and len(rows) == 22
+    run.messages.clear()
+    run()
+    assert run.messages[0] == line == (f"profile podcast, kept by this project; {podcast} has changed since: give "
+                                       "--profile again to take it as it is now")
+    said = [re.fullmatch(r"setting (.+), from (.+)", m) for m in run.messages]
+    changed = [row for row in rows if not row.endswith("  (default)")]
+    assert [f"{m[1]}  (from {m[2]})" for m in said if m] == changed == [
+        'transcribe.prompt = "Zorblat, Quibbix"  (from the kept profile podcast)',
+        "transcribe.speakers = false  (from the kept profile podcast)",
+        "subtitles.max_line = 34  (from the kept profile podcast)",
+        f"subtitles.min_cue_ms = 700  (from {folder / 'settings.toml'})"]

@@ -374,7 +374,8 @@ def test_bad_options_are_refused_before_anything_is_written(run):
     for options, error in (({"device": "gpu:7"}, "no GPU number 7"), ({"device": "gpu0"}, "unknown device"),
                            ({"model": "silero-v6.2.0"}, 'this run\'s options: transcribe.model = "silero-v6.2.0": '),
                            ({"language": "de"}, 'this run\'s options: transcribe.language = "de": '),
-                           ({"prompt": "Zorblat\0"}, "no control character may be in it")):
+                           ({"prompt": "Zorblat\0"}, "no control character may be in it"),
+                           ({"profile": "podcast"}, "no profile podcast in .*: there is none yet")):
         with pytest.raises((ValueError, RuntimeError), match=error):
             run(**options)
     with pytest.raises(FileNotFoundError):

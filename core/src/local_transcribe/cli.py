@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from local_transcribe import device_info, diarize, library, paths, pipeline, settings, startup, whisper
+from local_transcribe import device_info, diarize, library, paths, pipeline, profiles, settings, startup, whisper
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings", "name", "voices")
@@ -36,6 +36,13 @@ class Console:
 def device(text: str) -> str:
     if not re.fullmatch(r"auto|cpu|gpu:\d+", text):
         raise argparse.ArgumentTypeError(f"{text!r}: use auto, cpu or gpu:N")
+    return text
+
+
+def profile(text: str) -> str:
+    # Empty, as a script's unset variable leaves it, it would be taken for profiles.NONE
+    if not text.strip():
+        raise argparse.ArgumentTypeError("a profile's name is wanted")
     return text
 
 
@@ -71,10 +78,14 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("transcribe", help="a video or audio file in, a project folder with subtitles out",
                        epilog="--prompt, --language, --model and --speakers count for this run alone: to keep a "
-                              "choice, write it in a settings file.")
+                              "choice, write it in a settings file or a profile.")
     t.add_argument("source", type=Path)
     t.add_argument("-o", "--out", type=Path, help="project folder (default: <file name>.transcript next to the "
                                                   "source, or in the app's data folder if the source's is read-only)")
+    which = t.add_mutually_exclusive_group()
+    which.add_argument("--profile", metavar="NAME", type=profile, help="take the settings of this profile, which the "
+                                                                       "project then keeps for its later runs")
+    which.add_argument("--no-profile", action="store_true", help="take no profile, and keep none")
     # Without a default, for what a settings file can say too: None then tells that the option is not given
     t.add_argument("--language", choices=["auto", *whisper.LANGUAGES],
                    help="the language spoken (default: the settings', auto unless they change it)")
@@ -239,9 +250,9 @@ def voiceprints_line() -> str:
 
 def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
     """`settings`: writes the template of the data folder's settings.toml, or with `source` that of its project folder
-    (pipeline.video_settings(), which may refuse it), unless the file is there; then prints the settings in effect for
-    every video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError,
-    before anything is written."""
+    (pipeline.video_settings(), which may refuse it), unless the file is there; then prints the profile the video's
+    project keeps, and the settings in effect for every video, or for that one, and where each comes from. A settings
+    file that cannot be used raises SettingsError, before anything is written."""
     startup.stdout_escapes()
     # Read first: the template written below changes none of them
     if source is not None:
@@ -257,6 +268,8 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
               "before its line and edit its value")
     else:
         print(f"{path}: there already, left as it is")
+    if source is not None and (said := profiles.line(chosen)) is not None:
+        print(said)
     for row in settings.view(chosen):
         origin = "default" if row.origin is None else f"from {row.origin}"
         print(f"{row.name} = {settings.shown(row.value)}  ({origin})")
@@ -325,5 +338,6 @@ def run(args, console: Console) -> int:
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
                               args.language, args.device, report=console.report, progress=console.progress,
-                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers, prompt=args.prompt)
+                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers, prompt=args.prompt,
+                              profile=profiles.NONE if args.no_profile else args.profile)
     return 0

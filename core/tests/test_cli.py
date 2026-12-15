@@ -15,7 +15,7 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import cli, diarize, nemo, pipeline, proc, settings, startup, supervisor, voiceprint
+from local_transcribe import cli, diarize, nemo, pipeline, proc, profiles, settings, startup, supervisor, voiceprint
 from test_pipeline import (M1_SENTENCES, M1_SRT, M1_TEXT, SPEAKERS_SRT, SPEAKERS_TEXT, run,  # noqa: F401
                            stand_in_embedder)  # run: the fixture
 
@@ -34,9 +34,10 @@ def stub(monkeypatch, tmp_path):
     s = SimpleNamespace(calls=[], body=lambda progress: None)
 
     def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, redo,
-                         nemo_bin, speakers, prompt):
+                         nemo_bin, speakers, prompt, profile):
         s.calls.append(SimpleNamespace(source=source, out=out, model=model, language=language, device=device,
-                                       redo=redo, nemo_bin=nemo_bin, speakers=speakers, prompt=prompt))
+                                       redo=redo, nemo_bin=nemo_bin, speakers=speakers, prompt=prompt,
+                                       profile=profile))
         s.body(progress)
         return Path("x.srt")
     monkeypatch.setattr(pipeline, "transcribe_video", transcribe_video)
@@ -48,6 +49,8 @@ def stub(monkeypatch, tmp_path):
     (["--device", "gpu:x"], "argument --device: 'gpu:x'"),
     (["--model", "large-v3-turb"], "argument --model: invalid choice: 'large-v3-turb'"),
     (["--model", "silero-v6.2.0"], "argument --model: invalid choice: 'silero-v6.2.0'"),
+    (["--profile", "podcast", "--no-profile"], "argument --no-profile: not allowed with argument --profile"),
+    (["--profile="], "argument --profile: a profile's name is wanted"),
 ])
 def test_bad_options_are_usage_errors(stub, capsys, option, message):
     with pytest.raises(SystemExit) as e:
@@ -82,10 +85,13 @@ def test_redo_is_off_unless_asked_and_its_help_says_what_it_replaces_on_the_cpu(
 def test_an_option_a_settings_file_can_replace_is_none_when_it_is_not_given(stub, capsys, monkeypatch):
     def given(*options) -> tuple:
         assert cli.main(["transcribe", "talk.mp3", *options]) == 0
-        return tuple(getattr(stub.calls[-1], key) for key in ("language", "model", "prompt", "speakers"))
-    assert given() == (None, None, None, None)
-    assert given("--language", "auto", "--model", "auto", "--prompt=", "--speakers") == ("auto", "auto", "", True)
-    assert given("--prompt", "Zorblat, l'\u00e9t\u00e9") == (None, None, "Zorblat, l'\u00e9t\u00e9", None)
+        return tuple(getattr(stub.calls[-1], key) for key in ("language", "model", "prompt", "speakers", "profile"))
+    assert given() == (None, None, None, None, None)
+    assert given("--language", "auto", "--model", "auto", "--prompt=", "--speakers") == ("auto", "auto", "", True, None)
+    assert given("--prompt", "Zorblat, l'\u00e9t\u00e9") == (None, None, "Zorblat, l'\u00e9t\u00e9", None, None)
+    # A profile not given is the one the project keeps: to take none is asked too
+    assert given("--profile", "podcast") == (None, None, None, None, "podcast")
+    assert given("--no-profile") == (None, None, None, None, profiles.NONE)
     monkeypatch.setenv("COLUMNS", "1000")
     with pytest.raises(SystemExit):
         cli.main(["transcribe", "--help"])

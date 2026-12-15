@@ -767,6 +767,17 @@ def test_voices_add_from_a_project_leaves_its_files_and_says_how_to_name_it_ther
                                                                          ("Zorblat", 1)]
 
 
+def test_the_voiceprints_added_from_a_project_are_made_under_its_profile(made, capsys):
+    p = project(made)
+    for profile, code, said in (
+            ({"name": "long", "settings": {"voices": {"min_speech_ms": 5500}}}, 1,  # B has 5 s
+             "error: B has no voiceprint to add: too little speech of its own"),
+            (None, 0, f'to name it there: local-transcribe name "{made}" B "Trellum"')):
+        fileio.write_json(made / "project.json", {**p, **({"profile": profile} if profile else {})})
+        found, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
+        assert (found, err[-1]) == (code, said)
+
+
 def test_voices_add_from_a_project_takes_a_speaker_the_user_named_a_person_as_that_persons_voice_only(made, capsys,
                                                                                                        tmp_path):
     # Both close to B's voice: only the user's decision tells them apart
