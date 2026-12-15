@@ -17,7 +17,8 @@ except ModuleNotFoundError:  # Python 3.10
 
 from local_transcribe import models, whisper, whisper_prompt
 
-FILE = "settings.toml"  # the name of each of the three files
+FILE = "settings.toml"  # the name of the package's file, the data folder's and a project folder's
+EVERY, PROFILE, VIDEO = "every", "profile", "video"  # what a file of the user's is for: every video, a kind, or one
 THIS_RUN = "this run's options"  # where a value given by an option of `transcribe` comes from
 KEPT = "the kept profile"  # where a value of the profile a project keeps comes from, with the profile's name
 LETTER = "{letter}"  # where a speaker's letter goes in speakers.name
@@ -125,6 +126,7 @@ class Profile:
     name: str
     values: dict[str, dict]  # {section: {key: value}} of those it sets alone
     path: Path | None = None  # its file; None: a project's copy
+    error: str | None = None  # why the file cannot be used, in profiles.listing() alone; it sets nothing then
 
     @property
     def origin(self) -> Path | str:
@@ -400,26 +402,42 @@ _HEADER = """\
 
 """
 _SCOPES = {
-    False: ("every video: the data folder's settings.toml",
+    EVERY: ("every video: the data folder's settings.toml",
             "A value set here applies to every video, unless its profile or its project folder sets it too."),
-    True: ("one video: the settings.toml of its project folder",
-           "A value set here applies to this video only, over its profile and the data folder's settings.toml."),
+    PROFILE: ("a kind of video: a profile, whose name is this file's", """\
+`local-transcribe transcribe VIDEO --profile NAME` takes the values set here, and the video's
+# project keeps them as they are then: after a change here, give --profile again to a video that is
+# to take it. Set what you know of these videos, and what you want of them:
+#
+#   You know                                     Set
+#     the language                               language
+#     names and terms Whisper spells wrong       prompt, once you have read what it costs
+#     who speaks                                 nothing here: `name PROJECT B NAME --register`
+#                                                once, and the next videos name that voice
+#     how many speak, how it was recorded        nothing: the engines are given no such hint
+#   You want                                     Set
+#     subtitles for a narrow picture             max_line, and speakers = false to leave names out
+#     to find a quote by the text's times        paragraph_max_ms, such as 15000
+#     no guess at who said a word                join_gap_ms = 0
+#     a quick first pass                         model = "large-v3-turbo-q8_0\""""),
+    VIDEO: ("one video: the settings.toml of its project folder",
+            "A value set here applies to this video only, over its profile and the data folder's settings.toml."),
 }
 
 
-def template(video: bool) -> str:
+def template(which: str) -> str:
     """The package's settings.toml for a user to edit, with every `key = value` line commented out, so that it changes
-    nothing until a line is uncommented; under a header that says which file it is: the data folder's, for every video,
-    or with `video` a project folder's."""
+    nothing until a line is uncommented; under a header that says which file it is: the data folder's (EVERY), a
+    profile (PROFILE) or a project folder's (VIDEO)."""
     shipped = _SHIPPED.read_text(encoding="utf-8")
     body = shipped[shipped.index("\n[") + 1:]  # from the first section: the package's header speaks of itself
-    which, scope = _SCOPES[video]
-    return _HEADER.format(which=which, scope=scope) + "".join(
+    subject, scope = _SCOPES[which]
+    return _HEADER.format(which=subject, scope=scope) + "".join(
         "# " + line if _KEY.match(line) else line for line in body.splitlines(keepends=True))
 
 
-def create(path: Path, video: bool) -> bool:
-    """Writes template(video) to `path`, and the folders above it, unless a file is there already; whether it was
+def create(path: Path, which: str) -> bool:
+    """Writes template(which) to `path`, and the folders above it, unless a file is there already; whether it was
     written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -428,7 +446,7 @@ def create(path: Path, video: bool) -> bool:
         return False
     try:
         with f:
-            f.write(template(video))
+            f.write(template(which))
     except BaseException:
         path.unlink(missing_ok=True)
         raise

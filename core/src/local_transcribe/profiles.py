@@ -40,8 +40,50 @@ def find(name: str) -> settings.Profile:
     if library.key(name) not in files:
         names = [unicodedata.normalize("NFC", same[0].stem) for same in files.values()]
         there = f"there {'is' if len(names) == 1 else 'are'} {settings.listed(names)}" if names else "there is none yet"
-        raise ValueError(f"no profile {name} in {folder()}: {there}")
+        raise ValueError(f"no profile {name} in {folder()}: {there}; local-transcribe settings --profile NAME writes "
+                         "one")
     return settings.read_profile(_only(files[library.key(name)]))
+
+
+def listing() -> list[settings.Profile]:
+    """Every profile, by name; `error` says why one cannot be used."""
+    found = []
+    for files in _files().values():
+        for path in files:
+            try:
+                _only(files)
+                found.append(settings.read_profile(path))
+            except (OSError, ValueError) as e:
+                found.append(settings.Profile(unicodedata.normalize("NFC", path.stem), {}, path, str(e)))
+    return found
+
+
+# Windows opens a device under these names, with any extension. Refused everywhere: a data folder may be copied there
+_DEVICES = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10))}
+MAX_NAME = 60  # characters
+
+
+def _name_error(name: str) -> str | None:
+    """What is wrong with the name of a new profile, in NFC, or None: it is a file's on every system, and one word in a
+    shell."""
+    if not name[:1].isalnum() or any(unicodedata.category(ch)[0] not in "LM" and unicodedata.category(ch) != "Nd"
+                                     and ch not in "-_" for ch in name):
+        return "use letters, digits, - and _, with a letter or a digit first"
+    if len(name) > MAX_NAME:
+        return f"{MAX_NAME} characters at most"
+    return "Windows keeps this name for a device" if name.casefold() in _DEVICES else None
+
+
+def to_edit(name: str) -> Path:
+    """The file of the profile `name`, there or to be written. Raises ValueError when more than one file has that name,
+    and for one that no new file may have."""
+    if files := _files().get(library.key(name)):
+        return _only(files)
+    name = unicodedata.normalize("NFC", name)
+    error = _name_error(name)
+    if error is not None:
+        raise ValueError(f"{settings.brief(name)} cannot name a profile: {error}")
+    return folder() / f"{name}.toml"
 
 
 def in_effect(project_folder: Path, project: dict, name: str | None = None,

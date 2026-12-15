@@ -11,6 +11,7 @@ import pytest
 from local_transcribe import cli, pipeline, profiles, settings
 from local_transcribe.pipeline import transcription_step
 from local_transcribe.proc import EngineError
+from test_cli import WRITTEN, shown
 from test_layers import imported, sources
 from test_pipeline import project, run  # noqa: F401
 
@@ -93,9 +94,10 @@ def test_a_profile_is_found_in_any_case_and_accents_form(data):
 
 def test_two_files_with_one_name_are_refused_together(data):
     files = [write(data / "profiles" / f"{unicodedata.normalize(form, 'été')}.toml", "") for form in ("NFC", "NFD")]
-    with pytest.raises(ValueError) as e:
-        profiles.find("Été")
-    assert str(e.value) == (f"{files[1]} and {files[0]} are one name in two spellings: rename one of them")
+    for read in (profiles.find, profiles.to_edit):
+        with pytest.raises(ValueError) as e:
+            read("Été")
+        assert str(e.value) == f"{files[1]} and {files[0]} are one name in two spellings: rename one of them"
 
 
 def test_an_unknown_profile_is_refused_with_those_there_are(data):
@@ -103,8 +105,8 @@ def test_an_unknown_profile_is_refused_with_those_there_are(data):
         with pytest.raises(ValueError) as e:
             profiles.find(name)
         return str(e.value)
-    folder = data / "profiles"
-    assert refusal("podcats") == f"no profile podcats in {folder}: there is none yet"
+    folder, writes = data / "profiles", "; local-transcribe settings --profile NAME writes one"
+    assert refusal("podcats") == f"no profile podcats in {folder}: there is none yet{writes}"
     write(folder / "podcast.toml", "")
     # None of these is one
     write(folder / "._podcast.toml", "")
@@ -112,9 +114,74 @@ def test_an_unknown_profile_is_refused_with_those_there_are(data):
     write(folder / "old.toml/wide.toml", "")
     write(data / "settings.toml", "")
     for typed in ("podcats", "../settings", "podcast.toml", "old"):
-        assert refusal(typed) == f"no profile {typed} in {folder}: there is podcast"
+        assert refusal(typed) == f"no profile {typed} in {folder}: there is podcast{writes}"
     write(folder / "Phone.toml", "[")
-    assert refusal("podcats") == f"no profile podcats in {folder}: there are Phone and podcast"
+    assert refusal("podcats") == f"no profile podcats in {folder}: there are Phone and podcast{writes}"
+
+
+FORM = "use letters, digits, - and _, with a letter or a digit first"
+DEVICE = "Windows keeps this name for a device"
+
+
+def test_a_new_profiles_name_is_a_file_name_everywhere(data):
+    for name in ("podcast", "Émission-2_fr", "字幕", "हिन्दी", "2026", "x" * 60, "com10"):
+        assert profiles.to_edit(unicodedata.normalize("NFD", name)) == data / "profiles" / f"{name}.toml"
+    for name, error in (("", FORM), ("a b", FORM), ("a.toml", FORM), ("../x", FORM), ("-x", FORM), ("_", FORM),
+                        ("com\u00b9", FORM), ("a\u200db", FORM), ("\ud800", FORM), ("x" * 61, "60 characters at most"),
+                        ("CON", DEVICE), ("nul", DEVICE), ("lpt9", DEVICE)):
+        with pytest.raises(ValueError) as e:
+            profiles.to_edit(name)
+        assert str(e.value) == f"{settings.brief(name)} cannot name a profile: {error}", ascii(name)
+    assert not data.exists()
+
+
+def test_settings_writes_a_profile_once_and_shows_it(data, capsys):
+    write(data / "settings.toml", "[subtitles]\nmax_line = 36\nmax_cue_ms = 6000\n")
+    origins = {"subtitles.max_line": ("36", data / "settings.toml"), "subtitles.max_cue_ms": ("6000",
+                                                                                              data / "settings.toml")}
+    path = data / "profiles/Été.toml"
+    assert cli.main(["settings", "--profile", "Été"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown(origins)]
+    assert path.read_bytes() == settings.template(settings.PROFILE).encode("utf-8")
+    names = "Zorblat, " * 9 + "Quibbix"  # a prompt is shown whole
+    write(path, path.read_text(encoding="utf-8").replace("# max_line = 42", "max_line = 34").replace(
+        '# prompt = ""', f'prompt = "{names}"'))
+    edited = path.read_bytes()
+    origins.update({"subtitles.max_line": ("34", path), "transcribe.prompt": (f'"{names}"', path)})
+    assert cli.main(["settings", "--profile", "ÉTÉ"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{path}: there already, left as it is", *shown(origins)]
+    assert path.read_bytes() == edited
+    # Refused before anything is written or printed
+    write(path, "[subtitles]\nmin_cue_ms = 6500\n")
+    for name, error in (("a b", f'"a b" cannot name a profile: {FORM}'),
+                        ("Été", f"{path} and {data / 'settings.toml'}: subtitles.min_cue_ms = 6500 is more than "
+                                "subtitles.max_cue_ms = 6000: it may be 6000 at most")):
+        assert cli.main(["settings", "--profile", name]) == 1
+        assert capsys.readouterr() == ("", f"error: {error}\n")
+    for args in (["--profile="], ["talk.mp3", "--profile", "new"], ["-o", "folder", "--profile", "new"]):
+        with pytest.raises(SystemExit) as e:
+            cli.main(["settings", *args])
+        assert e.value.code == 2 and "--profile" in capsys.readouterr().err.splitlines()[-1]
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_profiles_are_listed_with_what_they_set_and_why_they_cannot_be_used(data, capsys):
+    def listed() -> list[str]:
+        assert cli.main(["profiles"]) == 0
+        return capsys.readouterr().out.splitlines()
+    folder = data / "profiles"
+    assert listed() == [f"{folder}: no profile yet; local-transcribe settings --profile NAME writes one"]
+    assert not data.exists()
+    write(folder / "podcast.toml", PODCAST.replace("Quibbix", "Quibbix, " * 8 + "Trellum"))
+    podcast = ('podcast: transcribe.language = "en", transcribe.prompt = "Zorblat, ' + "Quibbix, " * 8 + 'Trellum", '
+               "subtitles.max_line = 34")
+    assert listed() == [f"{folder}: 1 profile", podcast]
+    write(folder / "Draft.toml", settings.template(settings.PROFILE))
+    wide = write(folder / "wide.toml", "[subtitles]\nmax_line = 100\n")
+    two = [write(folder / f"{unicodedata.normalize(form, 'été')}.toml", "") for form in ("NFD", "NFC")]
+    same = f"été: {two[0]} and {two[1]} are one name in two spellings: rename one of them"
+    assert listed() == [f"{folder}: 5 profiles", "Draft: sets nothing yet", podcast,
+                        f"wide: {wide}: subtitles.max_line = 100: a whole number from 33 to 80 is wanted", same, same]
 
 
 def test_what_is_said_of_a_kept_profile(data, tmp_path, monkeypatch):
@@ -148,7 +215,7 @@ def test_what_is_said_of_a_kept_profile(data, tmp_path, monkeypatch):
     monkeypatch.setenv("LT_DATA_DIR", str(data))
     chosen = profiles.in_effect(tmp_path / "project", project, "show")
     assert profiles.line(chosen) == f"profile show, from {data / 'profiles/show.toml'}"
-    path = write(data / "profiles/empty.toml", settings.template(False))
+    path = write(data / "profiles/empty.toml", settings.template(settings.PROFILE))
     assert profiles.told(profiles.in_effect(tmp_path / "project", project, "Empty")) == [
         f"profile empty, from {path}: it sets nothing, every line of it is commented out"]
 

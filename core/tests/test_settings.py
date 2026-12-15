@@ -339,9 +339,9 @@ OTHER = {"language": '"fr"', "model": '"large-v3"', "prompt": '"Zorblat"', "spea
          "same_person_min_score": "0.7", "twin_min_score": "0.7", "twin_max_overlap_share": "0.2"}
 
 
-@pytest.mark.parametrize("video", [False, True])
-def test_the_template_changes_nothing_until_a_line_is_uncommented_and_then_only_that_setting(tmp_path, video):
-    template = settings.template(video)
+@pytest.mark.parametrize("which", [settings.EVERY, settings.PROFILE, settings.VIDEO])
+def test_the_template_changes_nothing_until_a_line_is_uncommented_and_then_only_that_setting(tmp_path, which):
+    template = settings.template(which)
     chosen = load(tmp_path, project=template)
     assert (chosen.settings, chosen.origins) == (settings.DEFAULTS, {})
     path = tmp_path / "project/settings.toml"
@@ -363,11 +363,15 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
     body = shipped[shipped.index("\n[") + 1:]
     every = "A value set here applies to every video, unless its profile or its project folder sets it too."
     one = "A value set here applies to this video only, over its profile and the data folder's settings.toml."
-    for video, which, scope, not_scope in ((False, "every video: the data folder's settings.toml", every, one),
-                                           (True, "one video: the settings.toml of its project folder", one, every)):
-        template = settings.template(video)
-        assert template.startswith(f"# local-transcribe settings for {which}.\n# {scope}\n#\n")
-        assert not_scope not in template
+    kind = ("`local-transcribe transcribe VIDEO --profile NAME` takes the values set here, and the video's\n# project "
+            "keeps them as they are then: after a change here, give --profile again to a video that is\n# to take it. "
+            "Set what you know of these videos, and what you want of them:")
+    for which, subject, scope in ((settings.EVERY, "every video: the data folder's settings.toml", every),
+                                  (settings.PROFILE, "a kind of video: a profile, whose name is this file's", kind),
+                                  (settings.VIDEO, "one video: the settings.toml of its project folder", one)):
+        template = settings.template(which)
+        assert template.startswith(f"# local-transcribe settings for {subject}.\n# {scope}\n#\n")
+        assert [other for other in (every, kind, one) if other in template] == [scope]
         # The package's own header, which says not to edit its file, is left out
         assert shipped.splitlines()[0] not in template.splitlines()
         header = template[:template.index("\n[") + 1]
@@ -380,19 +384,19 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
 
 def test_create_writes_the_template_once_with_its_folders(tmp_path):
     path = tmp_path / "a/b/settings.toml"
-    assert settings.create(path, video=True) is True
-    assert path.read_bytes() == settings.template(True).encode("utf-8")
+    assert settings.create(path, settings.VIDEO) is True
+    assert path.read_bytes() == settings.template(settings.VIDEO).encode("utf-8")
     path.write_text("[speakers]\n", encoding="utf-8")
-    assert settings.create(path, video=False) is False and path.read_text(encoding="utf-8") == "[speakers]\n"
+    assert settings.create(path, settings.EVERY) is False and path.read_text(encoding="utf-8") == "[speakers]\n"
 
 
 def test_create_leaves_no_half_written_file(tmp_path, monkeypatch):
-    def full_disk(video):
+    def full_disk(which):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(settings, "template", full_disk)
     path = tmp_path / "settings.toml"
     with pytest.raises(OSError):
-        settings.create(path, video=False)
+        settings.create(path, settings.EVERY)
     assert not path.exists()  # the next `settings` writes it, instead of keeping an empty file as the user's
 
 

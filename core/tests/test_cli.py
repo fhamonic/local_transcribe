@@ -403,8 +403,8 @@ def test_settings_writes_the_data_folders_file_once_and_shows_where_each_value_c
     assert cli.main(["settings"]) == 0
     path = data / "settings.toml"
     assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown()]
-    assert path.read_bytes() == settings.template(False).encode("utf-8")
-    path.write_text(settings.template(False).replace("# max_line = 42", "max_line = 36"), encoding="utf-8")
+    assert path.read_bytes() == settings.template(settings.EVERY).encode("utf-8")
+    path.write_text(settings.template(settings.EVERY).replace("# max_line = 42", "max_line = 36"), encoding="utf-8")
     edited = path.read_bytes()
     assert cli.main(["settings"]) == 0
     assert capsys.readouterr().out.splitlines() == [f"{path}: there already, left as it is",
@@ -423,7 +423,7 @@ def test_settings_of_a_video_writes_its_project_folders_file_and_shows_both_file
     origins = {"speakers.nearest_ms": ("300", data / "settings.toml"), "speakers.join_gap_ms": ("1000",
                                                                                                data / "settings.toml")}
     assert capsys.readouterr().out.splitlines() == [f"{path}{WRITTEN}", *shown(origins)]
-    assert path.read_bytes() == settings.template(True).encode("utf-8")
+    assert path.read_bytes() == settings.template(settings.VIDEO).encode("utf-8")
     path.write_text("[speakers]\njoin_gap_ms = 3000\n", encoding="utf-8")
     assert cli.main(["settings", str(video)]) == 0
     origins["speakers.join_gap_ms"] = ("3000", path)
@@ -462,9 +462,10 @@ def test_settings_refuses_a_file_that_cannot_be_used_and_what_transcribe_refuses
 
 def test_a_lone_settings_argument_is_the_command_not_a_video(data, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    Path("settings").write_bytes(b"a video of that name")
-    assert cli.main(["settings"]) == 0 and (data / "settings.toml").is_file()
-    assert not (tmp_path / "settings.transcript").exists()
+    for name in ("settings", "profiles"):
+        Path(name).write_bytes(b"a video of that name")
+        assert cli.main([name]) == 0 and not (tmp_path / f"{name}.transcript").exists()
+    assert (data / "settings.toml").is_file()
 
 
 def test_a_settings_file_that_cannot_be_used_ends_a_transcription_before_anything_is_written(data, tmp_path,

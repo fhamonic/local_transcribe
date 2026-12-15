@@ -1,6 +1,6 @@
 """Command line: `local-transcribe transcribe VIDEO`, `local-transcribe devices`, `local-transcribe settings [VIDEO]`,
-`local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`, and `local-transcribe VIDEO`, which
-is what a video dropped on the executable gives."""
+`local-transcribe profiles`, `local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`,
+and `local-transcribe VIDEO`, which is what a video dropped on the executable gives."""
 import argparse
 import re
 import sys
@@ -9,7 +9,7 @@ from pathlib import Path
 from local_transcribe import device_info, diarize, library, paths, pipeline, profiles, settings, startup, whisper
 from local_transcribe.proc import EngineError
 
-COMMANDS = ("transcribe", "devices", "settings", "name", "voices")
+COMMANDS = ("transcribe", "devices", "settings", "profiles", "name", "voices")
 
 
 class Console:
@@ -84,7 +84,8 @@ def parser() -> argparse.ArgumentParser:
                                                   "source, or in the app's data folder if the source's is read-only)")
     which = t.add_mutually_exclusive_group()
     which.add_argument("--profile", metavar="NAME", type=profile, help="take the settings of this profile, which the "
-                                                                       "project then keeps for its later runs")
+                                                                       "project then keeps for its later runs "
+                                                                       "(local-transcribe profiles lists them)")
     which.add_argument("--no-profile", action="store_true", help="take no profile, and keep none")
     # Without a default, for what a settings file can say too: None then tells that the option is not given
     t.add_argument("--language", choices=["auto", *whisper.LANGUAGES],
@@ -111,11 +112,15 @@ def parser() -> argparse.ArgumentParser:
                                        "where speakers are found for each, and whether voiceprints can be made")
     d.add_argument("--whisper-server", help="path of the whisper-server binary")
     d.add_argument("--nemo-speech", help="path of the nemo-speech binary")
-    s = sub.add_parser("settings", help="write a settings file to edit, for every video or for one, unless there is "
-                                        "one already, and show the settings in effect and where each comes from")
+    s = sub.add_parser("settings", help="write a settings file to edit, for every video, for one, or for a kind of "
+                                        "video (a profile), unless there is one already, and show the settings in "
+                                        "effect and where each comes from")
     s.add_argument("source", nargs="?", type=Path, help="the video whose own settings file to write (default: the data "
                                                         "folder's, for every video)")
     s.add_argument("-o", "--out", type=Path, help="the video's project folder, as transcribe -o gives it")
+    s.add_argument("--profile", metavar="NAME", type=profile, help="the profile to write, for the videos transcribed "
+                                                                   "with transcribe --profile NAME")
+    sub.add_parser("profiles", help="the profiles, settings for a kind of video, and what each one sets")
     n = sub.add_parser("name", help="name a project's speakers again with the voice library and your decisions, after "
                                     "the one given, and write its subtitles and text again")
     n.add_argument("project", type=Path, help="the project folder")
@@ -174,6 +179,9 @@ def check(p: argparse.ArgumentParser, args) -> None:
             p.error("name: --register goes with a NAME, or with no speaker for every speaker named")
         if args.same_person and not args.register:
             p.error("name: --same-person goes with --register")
+    elif args.command == "settings":
+        if args.profile is not None and (args.source is not None or args.out is not None):
+            p.error("settings: --profile NAME goes alone: a video, or -o, is for that video's own file")
     elif args.command == "voices" and args.action == "add":
         if (args.project is None) == (args.file is None):
             p.error("voices add: give --project DIR with --speaker B, or --file VIDEO with --range START-END")
@@ -248,22 +256,26 @@ def voiceprints_line() -> str:
     return f"voiceprints: on the CPU, with onnxruntime {found.versions['onnxruntime']}"
 
 
-def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
+def show_settings(source: Path | None, out: Path | None, profile: str | None, console: Console) -> int:
     """`settings`: writes the template of the data folder's settings.toml, or with `source` that of its project folder
-    (pipeline.video_settings(), which may refuse it), unless the file is there; then prints the profile the video's
-    project keeps, and the settings in effect for every video, or for that one, and where each comes from. A settings
-    file that cannot be used raises SettingsError, before anything is written."""
+    (pipeline.video_settings(), which may refuse it), or that of the profile named, unless the file is there; then
+    prints the profile the video's project keeps, and the settings in effect for every video, for that one, or with
+    that profile, and where each comes from. A settings file that cannot be used raises SettingsError, before anything
+    is written."""
     startup.stdout_escapes()
     # Read first: the template written below changes none of them
     if source is not None:
         folder, chosen = pipeline.video_settings(source, out, console.report)
-        path = folder / settings.FILE
+        path, which = folder / settings.FILE, settings.VIDEO
     elif out is not None:
         raise ValueError("-o is a video's project folder: give the video too")
+    elif profile is not None:
+        path, which = profiles.to_edit(profile), settings.PROFILE
+        chosen = settings.load(paths.data_dir() / settings.FILE, profile=settings.read_profile(path))
     else:
-        path = paths.data_dir() / settings.FILE
+        path, which = paths.data_dir() / settings.FILE, settings.EVERY
         chosen = settings.load(path)
-    if settings.create(path, video=source is not None):
+    if settings.create(path, which):
         print(f"{path}: written, every setting in it commented out at its default; to change one, remove the \"# \" "
               "before its line and edit its value")
     else:
@@ -273,6 +285,21 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
     for row in settings.view(chosen):
         origin = "default" if row.origin is None else f"from {row.origin}"
         print(f"{row.name} = {settings.shown(row.value)}  ({origin})")
+    return 0
+
+
+def show_profiles() -> int:
+    """`profiles`: each profile with the values it sets, or why its file cannot be used."""
+    startup.stdout_escapes()
+    found = profiles.listing()
+    if found:
+        print(f"{profiles.folder()}: {len(found)} profile{'s' if len(found) > 1 else ''}")
+    else:
+        print(f"{profiles.folder()}: no profile yet; local-transcribe settings --profile NAME writes one")
+    for p in found:
+        values = ", ".join(f"{section}.{key} = {settings.shown(value)}" for section, table in p.values.items()
+                           for key, value in table.items())
+        print(f"{p.name}: {p.error or values or 'sets nothing yet'}")
     return 0
 
 
@@ -313,7 +340,9 @@ def voices(args, console: Console) -> int:
 
 def run(args, console: Console) -> int:
     if args.command == "settings":  # needs no engine
-        return show_settings(args.source, args.out, console)
+        return show_settings(args.source, args.out, args.profile, console)
+    if args.command == "profiles":
+        return show_profiles()
     if args.command == "name":  # nor these
         change = None if args.speaker is None and not args.register else pipeline.Change(
             args.speaker, args.person, args.register, args.same_person, args.refuse, args.unnamed, args.auto)

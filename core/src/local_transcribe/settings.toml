@@ -12,8 +12,8 @@
 # A value set in a later one of these wins, and an option of `transcribe` wins over them all. A file
 # of yours holds only the values it changes. A misspelt setting or a value out of range stops the
 # run with a message, before anything is written. `local-transcribe settings` writes the data
-# folder's file, and `local-transcribe settings VIDEO` that video's, with every setting ready to
-# uncomment, and shows the values in effect.
+# folder's file, `local-transcribe settings --profile NAME` a profile, and `local-transcribe
+# settings VIDEO` that video's, every setting ready to uncomment, and shows the values in effect.
 #
 # Text goes in double quotes, numbers without them. Times are in milliseconds: 1000 is one second.
 
