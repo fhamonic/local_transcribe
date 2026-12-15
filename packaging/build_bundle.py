@@ -146,23 +146,28 @@ class Downloads:
             raise Problem(f"{title(i)} has {path.stat().st_size} bytes, the lock file says {i['bytes']}")
         return path
 
+    def check_name(self, i: dict, name: str) -> None:
+        """Stops when a file of the input's name is there with another content: damaged, or of another version."""
+        found = next((p for p in sorted(self.files.values()) if p.name == name), None)
+        if found:
+            raise Problem(f"{title(i)}: {found} has the sha256 {sha256(found)}, the lock file says {i['sha256']}")
+
     def fetch(self, i: dict) -> None:
         """Downloads an input that is not there yet. One with another sha256 or size than the lock's stops the build."""
         if i["sha256"] in self.files:
             self.path(i)
             return
         if "made_by" in i:
+            self.check_name(i, i["file"])
             raise Problem(f"{title(i)} for {i['target']} is built here, not downloaded. Build it with:\n"
                           f"  python3 {i['made_by']} --downloads {self.folder}")
         if "file" in i:
+            self.check_name(i, i["file"])
             raise Problem(f"{title(i)} for {i['target']} is published nowhere: put {i['file']}, with the sha256 "
                           f"{i['sha256']}, in {self.folder} (README.md)")
         url = address(i)
         path = self.folder / urllib.parse.unquote(url.rsplit("/", 1)[-1])
-        same_name = next((p for p in self.files.values() if p.name == path.name), None)
-        if same_name:
-            raise Problem(f"{title(i)}: {same_name} has the sha256 {sha256(same_name)}, the lock file says "
-                          f"{i['sha256']}")
+        self.check_name(i, path.name)
         print(f"downloading {title(i)}: {url}", flush=True)
         partial = path.with_name(path.name + ".part")
         with opened(i, url) as r, open(partial, "wb") as f:

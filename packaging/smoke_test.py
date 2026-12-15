@@ -6,9 +6,10 @@ It checks the archive against its bundle.json, unpacks it in a folder with a dif
 commands, the unit tests with the bundle's own Python, a transcription on the CPU, twice, and a voiceprint. On Windows,
 it says which copies of Microsoft's Visual C++ runtime the bundle's programs loaded, which must be the bundle's. Last,
 it checks that no file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come
-from the repository this script is in, which must be at the bundle's commit. Python 3.10 or newer, standard library
-only; pytest is downloaded, unless --pytest gives a folder that holds it. The system must have what README.txt asks for,
-on Linux a Vulkan driver too, if only mesa-vulkan-drivers without a graphics card.
+from the repository this script is in, which must be at the bundle's commit. It needs git, and Python 3.10.12, 3.11.4 or
+newer, with pip and the standard library only; pytest is downloaded, unless --pytest gives a folder that holds it. The
+system must have what README.txt asks for, on Linux a Vulkan driver too, if only mesa-vulkan-drivers without a graphics
+card.
 
 With --without-vc-runtime, on Windows and as an administrator, all of it runs as on a computer where nobody installed
 Microsoft's runtime: it renames the runtime's DLLs in System32, and puts them back at the end. Only for a machine made
@@ -31,6 +32,9 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+
+if not hasattr(tarfile, "data_filter"):
+    sys.exit(f"error: smoke_test.py needs Python 3.10.12, 3.11.4 or newer, not {sys.version.split()[0]}")
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 WINDOWS = sys.platform == "win32"
@@ -381,6 +385,7 @@ def main() -> int:
         top, description = read_archive(args.archive)
         here = "windows-x64" if WINDOWS else "linux-x64"
         check(description["target"] == here, f"it is for this system, {here}", f"it is for {description['target']}")
+        check(shutil.which("git"), "git is here, to read which commit the tests are of")
         head = subprocess.run(["git", "-C", str(REPOSITORY), "rev-parse", "HEAD"], capture_output=True, text=True)
         check(head.stdout.strip() == description["commit"], "the tests here are of the bundle's commit",
               f"it is of {description['commit']}, the repository is at {head.stdout.strip()}")
