@@ -68,7 +68,9 @@ file for every video.
 **Names spelt right.** `local-transcribe transcribe talk.mp4 --prompt "Quibbix, Trellum, Zorblat"` gives Whisper the
 names and terms of the video. On a 12-minute French sample, six terms went from 2 right of 10 to 10 of 10. The cost:
 every prompt tried made Whisper skip some speech, from 1 to 20% of the words. The run warns when it finds much speech
-without words, but misses smaller losses. Leave it out when every word matters.
+without words, but misses smaller losses. Whisper can also write the prompt's own words where something else was said,
+and nothing warns of that: give names, not sentences, and read the subtitles before you publish them. Leave the prompt
+out when every word matters.
 
 **Profiles.** Settings for a kind of video. `local-transcribe settings --profile podcast` writes a commented file and
 prints its path: uncomment the lines you want. Then `local-transcribe transcribe talk.mp4 --profile podcast`. The

@@ -45,11 +45,14 @@ model = "auto"
 # their style: keep the capitals. On a 12-minute French sample, six terms went from 2 right of 10
 # to 10 of 10. But every prompt tried also made Whisper skip speech, from 1 to 20% of the words,
 # without a sign in the text: the run warns when 10 s of speech or more have no words near them,
-# which misses smaller losses. Use a prompt when spelling matters more than completeness. A name put
-# first may be ignored: put the most important one later. At most 223 of Whisper's tokens, about 580
-# characters of names. A prompt replaces the one of an earlier file or profile, it is not added to
-# it. Names that grow with each episode go in a profile, not in the data folder's file: there, each
-# name added transcribes every video again at its next run.
+# which misses smaller losses. Whisper can also write the prompt's own words where something else
+# was said: of a prompt written as a sentence, it put 12 words in a row in that sample's text, and
+# no warning says it. So give names, not sentences, use a prompt when spelling matters more than
+# completeness, and read the text before you publish it. A name put first may be ignored: put the
+# most important one later. At most 223 of Whisper's tokens, about 580 characters of names. A prompt
+# replaces the one of an earlier file or profile, it is not added to it. Names that grow with each
+# episode go in a profile, not in the data folder's file: there, each name added transcribes every
+# video again at its next run.
 prompt = ""
 
 # Whether nemo-speech finds who speaks when: true or false. With one person speaking, the subtitles
