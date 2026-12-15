@@ -53,8 +53,8 @@ What the commands share:
   edits.
 - **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, and how a recorded source
   path and the names taken from it are read.
-- **wording.py**: what a run says in words: `told`, `shell_word`, `unlabelled_warning` and the counts and scores of
-  the messages.
+- **wording.py**: what a run says in words: `told`, `unlabelled_warning`, the counts and scores of the messages, and
+  for the commands it prints, `shell_word` and `this_program`, which in a bundle gives the launcher's path.
 - **logfiles.py**: the engines' attempt folders under `logs/`: `clear_logs`, `remove_log` and `result_logs`.
 
 ### The flat modules
@@ -71,7 +71,8 @@ What the commands share:
   break may not split, which speakers.py takes too.
 - **What is stored:** fileio.py (the writes that leave a file whole, of a project's JSON files and exports and of
   the voice library, and the JSON reads), library.py (the voice library), models.py (the model files), paths.py
-  (where the app keeps its files), steps.py (the step records and their keys).
+  (the bundle the core runs from, where the engines are, and where the app keeps its files), steps.py (the step records
+  and their keys).
 - **The engines and the system:** supervisor.py, whisper.py and vulkan.py (whisper-server and its GPUs),
   whisper_prompt.py (the prompt given to Whisper: its form, its length in tokens, what is refused), nemo.py and
   diarize.py (nemo-speech and the speakers' turns), voiceprint.py (the voiceprints, with the voices extra), media.py
