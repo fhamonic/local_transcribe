@@ -654,6 +654,10 @@ def main() -> int:
             raise Problem(f"{args.out} is not empty")
         lock = read_lock()
         targets = [args.target] if args.target else [LINUX, WINDOWS]
+        for i in inputs(lock, *targets):
+            if "own_tests_only" in i and not args.for_own_tests:
+                raise Problem(f"{title(i)} cannot be handed out: {i['own_tests_only']}. Only --for-own-tests builds a "
+                              "bundle that holds it")
         if args.inside:
             build_all(args, lock, source, targets, args.inside)
             return 0

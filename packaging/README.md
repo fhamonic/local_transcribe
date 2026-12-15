@@ -67,6 +67,14 @@ the rest too where its samples differ.
 ffmpeg's builds are kept by their publisher for two years when they are the last of a month, and for two weeks
 otherwise: take one of the first kind.
 
+## What ffmpeg's DLLs lack before a Windows bundle is handed out
+
+They hold, linked in, what some ninety repositories give (dav1d, libvpx, opus, FreeType, OpenSSL...), and the Rust crates
+of rav1e and librsvg, at least 87. Many of their licences ask for their notice beside a binary. The bundle has ffmpeg's
+own licences and the addresses of those sources, and no such notice. Either collect them, crates included, or take an
+ffmpeg built with the few libraries the core needs: soxr and zlib. Until then the build stops without `--for-own-tests`
+(`own_tests_only` in the lock file); Linux's bundle has no ffmpeg, and `--target linux-x64` builds it.
+
 ## What Windows bundles may hold of Microsoft's
 
 The terms of Visual Studio let only its licensed users hand out the Visual C++ runtime's DLLs. The bundle holds those

@@ -14,6 +14,7 @@
 #   copy              files packed a second time: from, in this input; to, in the bundle
 #   attach            true: handed out beside the bundles in the release, as the source of something in them
 #   licence           its SPDX name; its texts are listed under [[licences]], at the end
+#   own_tests_only    why a bundle that holds it may not be handed out yet: without --for-own-tests, the build stops
 
 format = 1
 
@@ -133,6 +134,7 @@ to = "engines/ffmpeg"
 strip = 2
 keep = ["ffmpeg.exe", "ffprobe.exe", "*.dll"]
 licence = "LGPL-3.0-or-later"
+own_tests_only = "its DLLs hold some ninety other libraries, whose licence notices the bundle lacks (README.md)"
 
 # The sources that go with that ffmpeg. GitHub makes these archives when asked: if its bytes ever change, take the copy
 # attached to the last release.
