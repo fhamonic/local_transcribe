@@ -1,6 +1,6 @@
 # Testing on Windows: whisper-server with Vulkan, and NeMo diarization
 
-The Windows cells of Milestone 0 ([PLAN.md](../../PLAN.md), sections 9 and 10): Windows + AMD on the RX 7900 GRE machine's Windows partition, and Windows + NVIDIA on a card of 8 GB or more. On a smaller card, use large-v3-turbo q8_0 (`-Model ggml-large-v3-turbo-q8_0.bin -Dtw large.v3.turbo`, about 1.4 GiB on the AMD card) instead of large-v3 (about 4.7 GiB). Section 6, NeMo diarization, needs no build and can run first. Section 7, optional, runs the app's own core after the others, and section 8 its speakers step. Sections 2 to 4 use the same server flags as [bench_whisper.sh](../../docs/spikes/2026-12-08_m0_whisper/bench_whisper.sh) and the same request as [post_whisper.sh](../../docs/spikes/2026-12-08_backend_probe/post_whisper.sh), so the results compare with the Linux runs. The pass criteria are those of section 9: the run completes, every word has a DTW time, the speed is at least 5× real time (at most 147 s for the 736 s sample), and the word difference against the HIP reference is at most 15%.
+The Windows cells of Milestone 0 ([PLAN.md](../../PLAN.md), sections 9 and 10): Windows + AMD on the RX 7900 GRE machine's Windows partition, and Windows + NVIDIA on a card of 8 GB or more. On a smaller card, use large-v3-turbo q8_0 (`-Model ggml-large-v3-turbo-q8_0.bin -Dtw large.v3.turbo`, about 1.4 GiB on the AMD card) instead of large-v3 (about 4.7 GiB). Section 6, NeMo diarization, needs no build and can run first. Section 7, optional, runs the app's own core after the others, and section 8 its speakers step. To try the Windows bundle, what a user downloads, go straight to section 8.11: it needs none of the others. Sections 2 to 4 use the same server flags as [bench_whisper.sh](../../docs/spikes/2026-12-08_m0_whisper/bench_whisper.sh) and the same request as [post_whisper.sh](../../docs/spikes/2026-12-08_backend_probe/post_whisper.sh), so the results compare with the Linux runs. The pass criteria are those of section 9: the run completes, every word has a DTW time, the speed is at least 5× real time (at most 147 s for the 736 s sample), and the word difference against the HIP reference is at most 15%.
 
 Everything below runs in Windows PowerShell (5.1 or 7). Use `curl.exe`, never `curl`: in Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
 
@@ -23,8 +23,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\
   - Killing: it stops the engine's parent process, the core.
   - Ctrl+C: the core runs in a console window, and a helper process sends Ctrl+C to that console.
   - Only Notepad's look at the settings file (8.6) is left out; the file's bytes are checked instead.
-- `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `w9`, `w10`, `copy`. `files` and `setup` are needed once for a new core. For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
-- `-Core` names the zip of the core to test (section 1). By default it is `core.zip`, the core of the same commit as this sheet and the script, whose tests' last lines the script expects (section 7, steps 4 and 5). Another core needs its own: `-Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected' -ExpectEngine '14 passed'` for branch `m2`.
+- `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `w9`, `w10`, `copy`. `files` and `setup` are needed once for a new core. With `-Bundle` there are more (section 8.11). For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
+- `-Core` names the zip of the core to test (section 1). By default it is `core.zip`, the core of the same commit as this sheet and the script, whose tests' last lines the script expects (section 7, steps 4 and 5). Another core needs its own, as the `core-m2.zip` of section 1 does: `-Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected' -ExpectEngine '14 passed'`.
+- `-Bundle` tries the Windows bundle in place of a core installed from its source: section 8.11.
 - Without `-Only`, an earlier `C:\m0\out` is first renamed `out-<its date and time>`. The results go to the shared folder's `results\run-<date>-<time>\`: `out\` and the folders of W1 (its projects, without the models folders of links), W7 and W8.
 
 The sections below say what each check does and what to expect.
@@ -44,8 +45,9 @@ The files come first from the folder `local_transcribe_windows` on the disk both
 | `audio\sample12.wav` (the 12-minute sample, 16 kHz mono, 736 s) | none: only on the shared disk | `SHA256SUMS.txt` |
 | `nemo-speech-0.3.1-windows-x86_64-vulkan.zip` (section 6) | section 6 | section 6 |
 | `core.zip`: the `core\` folder of the same commit as this sheet, made with `git archive --format=zip <commit> core`, which ends the zip with the commit id (sections 7 and 8) | section 7 | `SHA256SUMS.txt` |
-| `core-m1.zip`: the `core\` folder of branch `m1` (section 7) | section 7 | `SHA256SUMS.txt` |
-| `core-m2.zip`: the `core\` folder of branch `m2` (sections 7 and 8) | section 7 | `SHA256SUMS.txt` |
+| `core-m1.zip` and `core-m2.zip`, only to compare with an earlier core: made in the same way, from the commits `4486d7e` and `3bfdab5` | section 7 | `SHA256SUMS.txt` |
+
+Two branches that no longer exist, `m1` and `m2`, gave these two names; their commits are in the history of `main`. Below, an *m1 core* is one of 2026-12-08, before the speakers (the last is `4486d7e`), and an *m2 core* one that finds them, up to `3bfdab5` of 2026-12-11. What is said of an m2 core holds for every later one too, unless the sheet says otherwise.
 
 `SHA256SUMS.txt` in the shared folder holds the sha256 of each file above, in `sha256sum` format. `results\` there receives `C:\m0\out` at the end.
 
@@ -230,7 +232,7 @@ Record `nemo_doctor.json` (device names and drivers), `nemo_times.txt`, the JSON
 
 ## 7. The app's core on Windows (optional)
 
-After sections 2 to 6. This runs the Python core in `core/` on Windows, from the zip step 2 unpacks (`$CORE`: `core.zip`, the core of the same commit as this sheet; `core-m2.zip` for branch `m2`; `core-m1.zip` for branch `m1`, which has no speakers for section 8): the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names. It first ran on 2026-12-08, at commit 8fb608f (PLAN.md section 9, M1). Since then the core tries AMD's cooperative-matrix shaders on first on Windows, and the checks that showed their result only in the console save it to a file. To keep an earlier session's results apart, start a new session, before section 1's copy, with `Rename-Item C:\m0\out out-<its date>` (for the session of 2026-12-09, `out-2026-12-09`); then section 1 copies the zips, and step 2 below replaces `C:\m0\core` with `$CORE` (`core_commit.txt` names the commit).
+After sections 2 to 6. This runs the Python core in `core/` on Windows, from the zip step 2 unpacks (`$CORE`: `core.zip`, the core of the same commit as this sheet; or `core-m2.zip` or `core-m1.zip`, section 1's earlier ones, of which the second has no speakers for section 8): the job object that ends `whisper-server` with the core, the error mode that keeps DLL and crash dialogs away, the `msvcrt` file locks, the `.exe` lookup, and the server started in the models folder with bare file names. It first ran on 2026-12-08, at commit 8fb608f (PLAN.md section 9, M1). Since then the core tries AMD's cooperative-matrix shaders on first on Windows, and the checks that showed their result only in the console save it to a file. To keep an earlier session's results apart, start a new session, before section 1's copy, with `Rename-Item C:\m0\out out-<its date>` (for the session of 2026-12-09, `out-2026-12-09`); then section 1 copies the zips, and step 2 below replaces `C:\m0\core` with `$CORE` (`core_commit.txt` names the commit).
 
 Open a new PowerShell window for this section, so that nothing set in sections 2 to 6 (`GGML_VK_DISABLE_COOPMAT`, `VK_LOADER_*`) carries over. Do not click inside a window while the core runs: in the classic console a click starts a selection, which pauses the program until Esc.
 
@@ -249,7 +251,7 @@ $M0 = 'C:\m0'
 Set-Location $M0   # not inside C:\m0\core, which the next lines replace
 py -3.12 --version
 py -3.12 -m venv "$M0\venv"
-$CORE = "$M0\core.zip"   # the core to test: core-m2.zip for m2, core-m1.zip for m1
+$CORE = "$M0\core.zip"   # the core to test, or an earlier one: core-m2.zip, core-m1.zip
 if (Test-Path $CORE) {
     Remove-Item "$M0\core" -Recurse -Force -ErrorAction SilentlyContinue   # a core unpacked earlier must not leave files behind
     Expand-Archive $CORE -DestinationPath $M0   # gives C:\m0\core with src\, tests\ and pyproject.toml
@@ -272,7 +274,7 @@ if ((Get-FileHash "$M0\ffmpeg-lgpl.zip").Hash -eq $want) {
 } else { 'MISMATCH: download both files again' }
 ```
 
-Expected: `Python 3.12.10`, the core's 40-character commit id, three `Successfully installed` lines from pip, `voices: 1.23.2 1.23.3 2.<x>` and no `MISMATCH` line. onnxruntime and kaldi-native-fbank import the VC++ runtime's `msvcp140.dll` (onnxruntime also `msvcp140_1.dll`), which neither wheel carries: an `ImportError` with `DLL load failed` instead of the `voices:` line means this Windows lacks it. Do not install it: record the error with `core_voices_runtime.txt`; the core then makes no voiceprints, with a warning, and steps 4, 5 and 7 say what changes. A mismatch can come from a daily rebuild landing between the two downloads. If `py` is not found, use `& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"` in its place: winget's per-user install puts Python there. Without the shared `core-m1.zip`: on this repository's GitHub page, pick branch `m1`, then Code > Download ZIP; unpack it, move its `core` folder to `C:\m0\core`, and read the commit id from the downloaded zip with the two `$z` lines.
+Expected: `Python 3.12.10`, the core's 40-character commit id, three `Successfully installed` lines from pip, `voices: 1.23.2 1.23.3 2.<x>` and no `MISMATCH` line. onnxruntime and kaldi-native-fbank import the VC++ runtime's `msvcp140.dll` (onnxruntime also `msvcp140_1.dll`), which neither wheel carries: an `ImportError` with `DLL load failed` instead of the `voices:` line means this Windows lacks it. Do not install it: record the error with `core_voices_runtime.txt`; the core then makes no voiceprints, with a warning, and steps 4, 5 and 7 say what changes. A mismatch can come from a daily rebuild landing between the two downloads. If `py` is not found, use `& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"` in its place: winget's per-user install puts Python there. Without the shared `core.zip`: on this repository's GitHub page, open the commit to test, then Browse files, and Code > Download ZIP; unpack it, move its `core` folder to `C:\m0\core`, and read the commit id from the downloaded zip with the two `$z` lines.
 
 **3. The variables.** Paste this block in every new window of this section.
 
@@ -300,7 +302,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection by [core/tests/tools/wincount.py](../../core/tests/tools/wincount.py): with the core of the same commit as this sheet (`core.zip`), `911 passed, 278 skipped, 15 deselected` (on Linux all 1190 pass); with that of branch `m2`, `834 passed, 264 skipped, 14 deselected` (on Linux all 1099 pass); with that of branch `m1`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection by [core/tests/tools/wincount.py](../../core/tests/tools/wincount.py): with the core of the same commit as this sheet (`core.zip`), `911 passed, 278 skipped, 15 deselected` (on Linux all 1190 pass); with `core-m2.zip`, `834 passed, 264 skipped, 14 deselected` (on Linux all 1099 pass); with `core-m1.zip`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin`, `ggml-silero-v6.2.0.bin` and, with an m2 core, `Nemotron-3-Diarization.q8_0.gguf` from `LT_MODELS_DIR`, and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -311,7 +313,7 @@ $env:LT_REQUIRE_ENGINE = '1'   # a missing server, model or ffmpeg fails instead
 Remove-Item Env:LT_REQUIRE_ENGINE
 ```
 
-Expected: with the core of the same commit as this sheet, `15 passed` and the other tests deselected, as on Linux: whisper's 8; NeMo's 4 in `test_engine_nemo.py`, which need step 3's `LT_NEMO_SPEECH`; and the voices' 3 in `test_engine_voices.py`, which need step 2's packages and `voxceleb_resnet34_LM.onnx` in `LT_MODELS_DIR` (section 1). With the core of branch `m2`, `14 passed`: whisper's are 7. With an m1 core, `7 passed`. `LT_REQUIRE_ENGINE = 'whisper,nemo'` instead of `'1'` leaves the voiceprints' tests to skip, should step 2's packages not load, and `'whisper'` requires whisper's only, should nemo-speech be missing too. `test_engine_voices.py` makes the two voices' voiceprints with WeSpeaker on onnxruntime's CPU (both `cached`, at a cosine of 0.45 or less from each other, each at 0.6 or more from 4 s of its own voice), and loads the model from a folder named `modèles é 日本`: a failure there is about onnxruntime on Windows, and its folder in `core_engine_tmp` is a result. Its third test registers the first voice from one project, adds a second sample from stretches of the file, and must have a second project, which makes that voice's voiceprint again, and a copy of the first, which takes it from the library, name that voice by voice and leave the other unnamed. NeMo's tests are part of section 8:
+Expected: with the core of the same commit as this sheet, `15 passed` and the other tests deselected, as on Linux: whisper's 8; NeMo's 4 in `test_engine_nemo.py`, which need step 3's `LT_NEMO_SPEECH`; and the voices' 3 in `test_engine_voices.py`, which need step 2's packages and `voxceleb_resnet34_LM.onnx` in `LT_MODELS_DIR` (section 1). With `core-m2.zip`, `14 passed`: whisper's are 7. With an m1 core, `7 passed`. `LT_REQUIRE_ENGINE = 'whisper,nemo'` instead of `'1'` leaves the voiceprints' tests to skip, should step 2's packages not load, and `'whisper'` requires whisper's only, should nemo-speech be missing too. `test_engine_voices.py` makes the two voices' voiceprints with WeSpeaker on onnxruntime's CPU (both `cached`, at a cosine of 0.45 or less from each other, each at 0.6 or more from 4 s of its own voice), and loads the model from a folder named `modèles é 日本`: a failure there is about onnxruntime on Windows, and its folder in `core_engine_tmp` is a result. Its third test registers the first voice from one project, adds a second sample from stretches of the file, and must have a second project, which makes that voice's voiceprint again, and a copy of the first, which takes it from the library, name that voice by voice and leave the other unnamed. NeMo's tests are part of section 8:
 - `test_two_voices_on_each_attempt_of_the_ladder` diarizes `tests\fixtures\two_voices.mp3` on every attempt of the default ladder: on the RX 7900 GRE with AMD's driver, the cooperative-matrix shaders on, then off, then the CPU. Each must find the two voices where they change (check W4).
 - `test_a_models_folder_and_a_project_folder_named_with_accents_and_kanji` runs the Windows branch for a model in a folder named `modèles é 日本`: its settings file, `logs\diarize\attempt0\diarize.nemo.yaml` in that test's folder of `core_engine_tmp`, names the model's short path, or a link `logs/diarize/attempt0/nemotron.<pid>.gguf` that is removed after the run (check W1).
 - `test_a_device_index_past_the_end_fails_that_attempt_and_the_ladder_goes_on` expects nemo-speech's own error text for device 99, as on Linux: different text there is a finding, not a broken core.
@@ -371,7 +373,7 @@ With an m1 core, the three speakers lines are absent, and the last line ends at 
 - Progress: on 2026-12-08 the `progress =` lines reached the server's log during the run, and `transcribing:` climbed in the windows check 8.1 opened, but not in the main window. The line is rewritten in place with a carriage return, which some programs show only at a line end. Note which program runs this window (the blue Windows PowerShell console, Windows Terminal, PowerShell ISE or VS Code's terminal) and whether `transcribing:` climbs in it. If the first device failed, the log that ran is in `attempt1`.
 - After the run, save the console lines: select them with the mouse, press Enter (classic console) or Ctrl+C (Windows Terminal), then run `Get-Clipboard | Set-Content C:\m0\out\core_sample12_console.txt`.
 
-Then run it a second time (a core of branch `m2` or later; that of `m1` transcribes again):
+Then run it a second time (an m1 core transcribes again):
 
 ```powershell
 Copy-Item "$M0\out\core_sample12\project.json" "$M0\out\core_sample12_project_first.json"
@@ -499,9 +501,9 @@ Get-ChildItem "$SHARE\results\out" -Name
 
 Expected: `results\out` holds the outputs of sections 4, 6 and 7.
 
-## 8. Speakers in the core on Windows (branch `m2`)
+## 8. The core's speakers, and the Windows bundle
 
-After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8); a profile named with accents (W9); and a prompt given on PowerShell's command line: the longest one, and none (W10). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. W9 and W10 need the core of the same commit as this sheet: branch `m2`'s has no profiles and no prompt. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
+8.1 to 8.10 come after section 7, with a core that finds speakers; 8.11 and 8.12 try the Windows bundle, and need no section before them. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8); a profile named with accents (W9); and a prompt given on PowerShell's command line: the longest one, and none (W10). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. W9 and W10 need the core of the same commit as this sheet: `core-m2.zip`'s has no profiles and no prompt. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
 
 **8.1. Devices (W4).** nemo-speech's own device lines, then the core's listing for both engines.
 
@@ -825,7 +827,7 @@ Expected, where the accents may show as other characters, from the console's cod
 - `20 tokens, cut in 0 logs:`, then the prompt as `profiles` shows it. A log that says `initial prompt is too long` means that `whisper-server` counts more tokens on Windows than the core: a finding, as step 5's test of the count would show too.
 - The last run starts with `profile Été, kept by this project; C:\m0\out\w9\data\profiles\Été.toml has changed since: give --profile again to take it as it is now`, then the two `setting` lines, `from the kept profile Été`, and `reusing whisper.json`.
 
-By hand, and only with a packaged executable, which this branch does not build: a shortcut to it, with `transcribe --profile podcast` added at the end of its target and a profile `podcast` written, then a video dropped on the shortcut. Expected: the run's first line is `profile podcast, from ...`. This has not been tried: no page for users may promise it before.
+By hand, and only with the bundle's `local-transcribe.exe`: the last check of 8.12.
 
 **8.10. The prompt on the command line (W10).** PowerShell must pass on a long text with accents whole, and `--prompt=`, which the core's messages give for no prompt. First a prompt one token too long, refused before anything is written; then the longest allowed, 223 tokens with accents and a word of 98 letters; then `--prompt=`; then `--prompt ""`, whose empty argument Windows PowerShell 5.1 is said to leave out. Each run is typed in PowerShell itself, not given to `cmd`, since what PowerShell passes on is what is checked. The longest word allowed, of 100 characters and up to 300 bytes, is in step 5's test of the count.
 
@@ -851,7 +853,96 @@ Expected:
 - The third prints `transcribing again with prompt = "" (it was "L'été, la crème, ZorblatZorblatZorblatZorblatZorblatZorbl..."); Ctrl+C keeps the transcription there is`, then `--prompt=: exit code 0;  tokens, whole: False, cut in 0 logs`.
 - The fourth is recorded only. `exit code 0` with `reusing whisper.json` means that the empty argument got through (PowerShell 7.3 and later); `exit code 2` with `--prompt: expected one argument`, that PowerShell left it out, which is why the messages say `--prompt=`.
 
-**8.11. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\`, `w8_library.txt`, `w9_profiles.txt`, `w9\`, `w10_prompt.txt` and `w10\`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
+**8.11. The Windows bundle, by script (W11 to W18).** The bundle is the zip that a user downloads: the program with its own Python, its own engines, its own ffmpeg, and the DLLs of Microsoft's that they need. The script runs everything through it: the tests, the checks of sections 7 and 8, and those below. What an earlier session installed in `C:\m0` (the venv, the core, the engines, ffmpeg) is neither used nor changed. Only W17 uses it, to compare.
+
+**Before.** In the shared folder, each with its line in `SHA256SUMS.txt`:
+- the bundle's zip, such as `local-transcribe-0.2.0-windows-x64.zip`;
+- `core.zip`, of the bundle's own commit: here it only gives the tests;
+- `pytest.zip`, if there is one: the program that runs the tests. Without it, the script downloads pytest with the installed Python 3.12 (section 7, step 1);
+- the models and `audio\sample12.wav`, as in section 1. Those already in `C:\m0` are not copied again.
+
+The script itself, `run_windows_tests.ps1`, is of the same commit, and needs no line. Leave `C:\m0\out` and `C:\m0\ffmpeg` of an earlier session where they are: W17 compares with them. About 2 GB must be free on `C:`.
+
+**The command.** Close the other programs, above all those that use the graphics card. Open "Windows PowerShell" from the Start menu, not as administrator. Paste this line, with the shared folder's drive letter and the zip's name:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip
+```
+
+It takes about 40 minutes: 25 for the checks that earlier sessions ran, and an estimate for the new ones. Do not touch the computer meanwhile: windows open and close by themselves. The script asks Windows not to go to sleep. It goes on after a check that fails. It stops early only when nothing else could work: the zip is absent, damaged or cannot be unpacked, or the disk is full. It then says so in one sentence.
+
+At the end it shows a table, one line for each step: `OK`, `NOT OK` or `not run`. `C:\m0\out\summary.txt` says what each one saw, and what was expected. The results go to the shared folder, in `results\run-<date>-<time>\`: `out\`, and the folders of W1, W7, W8, W12 and W15. Until the end, its folder `early\` holds the text files of the steps already done.
+
+**What each step expects.** The most telling come first, right after `files` and `setup`:
+
+| | What it does | Expected |
+|---|---|---|
+| W11 | Compares every file with the list in `bundle.json`. Runs `--version`. Then looks at which copies of Microsoft's DLLs each program loads during a run with speakers, and during a voiceprint. | No difference. `--version` names every part, and Microsoft's runtime in `runtime\python`. No copy from `System32` in place of one of the bundle's. Python, whisper-server and nemo-speech were each seen at work. |
+| W12 | Starts the program as Explorer does for a dropped file: names with `é`, `日本`, `&`, `%` and `!`, then no file at all. | Each time the window waits for Enter. Exit codes 0, 0, 0, then 2. The subtitles are written. |
+| W13 | Starts it without a window, as another program would, and reads what it says. | It ends by itself, twice. |
+| W15 | Copies the bundle to a folder named `essai é 日本 & 100%`, and runs it there. Then takes one DLL away from nemo-speech. | Exit codes 0, the graphics card, 2 speakers. Then `devices` says that `ggml-base.dll` is missing. |
+| `unit` to `w10` | The tests, and the checks of sections 7 and 8, with the bundle's programs. | What those sections say. The tests' counts are those of section 7, steps 4 and 5. |
+| W14 | Stops the program's launcher during a transcription, as Task Manager does; then sends Ctrl+Break. | Nothing left running. Exit code 149 for Ctrl+Break: this one was never seen on Windows, so another code is a result to write down. |
+| W16 | Takes the command that `voices add` prints for the user, and pastes it in PowerShell. Its path holds `é`, spaces, `&` and `%`. | Exit code 0, and the speaker has the name. |
+| W17 | Runs again on an earlier session's project, made with another ffmpeg. | The sound is the same, sample for sample, so the transcription and the speakers are reused. For an `.m4a` file it only records: a few samples may differ by 1. |
+| W18 | Looks at which engines made the 12-minute sample, and compares every file again. | The bundle's. No difference: nothing was written in its folder. |
+| `byhand` | Prepares `C:\m0\byhand` for section 8.12. It also links the models to `%LOCALAPPDATA%\local-transcribe\models`, where the program looks for them when started by hand, so that it does not download 3.2 GB. | `OK`. Its line says whether `%LOCALAPPDATA%\local-transcribe` was there before: note it for the cleaning. |
+
+W11 also prints the version of each of Microsoft's DLLs, in `System32` and in the bundle. This matters on a computer that has them in `System32`: if the bundle lost its own, everything would still work there, and only W11 would tell.
+
+**When W11 is not OK,** send `out\w11_bundle.txt` first: what the other steps say may come from the same fault.
+- `missing` or `changed` files: an antivirus may have taken them. Look in Windows Security, Virus & threat protection, Protection history, and note the name it gives. Do not turn it off.
+- `1 of them in place of its own`, or more: Windows took Microsoft's DLLs elsewhere. The file names the program and the DLL.
+- `never seen at work`: the program ended between two looks, and nothing is known of it. Run the step alone.
+
+To run some steps alone, add `-Only` and their names, as in section 0. The bundle stays unpacked in `C:\m0\bundle`, so `files` and `setup` are not needed again: `-Bundle local-transcribe-0.2.0-windows-x64.zip -Only w11,copy`.
+
+**8.12. The Windows bundle, by hand (W12 again, W19 to W22).** After the script, in this order: the first is worth the most. It takes about 30 minutes. Write what you see in `byhand.txt`, in the shared folder's `results`. What to use is in `C:\m0\byhand`: the zip, marked as a browser marks a download, and three sound files to drop, which do as well as videos.
+
+**W19. A user's first minutes.** In Explorer, in `C:\m0\byhand`:
+
+| Do | Expected, and what to write down |
+|---|---|
+| Right-click the zip, Extract All, and take the folder it proposes. | How long it takes; any error about a path. |
+| In the new folder, drop the file whose name starts with `réunion` on `local-transcribe.exe`. | Windows may say "Windows protected your PC": copy its words, then More info, Run anyway. Write down whether the file is then transcribed, or only the help shows, and whether a second dialog comes. At the end the window says `Press Enter to close this window.` |
+| Drop it again. | No dialog. Three lines start with `reusing`. |
+| Select two of the files, and drop them together. | `error: one video at a time`, and the window stays. |
+| Open the zip itself with a double-click, go into its folder, double-click `local-transcribe.exe` there, and choose Run if Windows asks. | `local-transcribe.exe runs only from its whole folder`, and the window stays. |
+| In the extracted folder, rename `runtime\python\python312.dll`; double-click `local-transcribe.exe`; then give the file its name back. | What Windows shows, and whether it tells you what to do: `Extract the zip again` is expected. |
+| Right-click the extracted folder, Scan with Microsoft Defender. Then look at the Protection history. | No threat, or the name and the file. |
+
+**W12 again, in the other terminal.** Windows shows a program's window in "Windows Console Host" or in "Windows Terminal", and the launcher must wait for Enter in both. `out\w12_drop.txt` says which one the script had. Choose the other in Settings, System, For developers (in later versions, Advanced), Terminal. Then run the step again, and drop the `réunion` file once more by hand:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
+```
+
+**W20. The window closed.** Drop `long.wav`, after deleting the folder `long.wav.transcript` if it is there: the program would reuse it. Once the window says `transcribing`, close it with its X. Open Task Manager, Details: after 5 seconds, there is no `whisper-server.exe` and no `python.exe` of the bundle's. Drop the file again: it ends without an error. Do it in this terminal, then in the first one, which you choose again in Settings.
+
+**W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste:
+
+```
+C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe voices add Zorblat --project C:\m0\out\w11 --speaker A
+```
+
+Its last line starts with `to name it there:`. Paste what follows these words. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
+
+**W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing`, sign out of Windows, then in again. Expected: no `whisper-server.exe` in Task Manager, and the next drop works.
+
+**A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
+
+**Cleaning up.** Give the terminal its first setting back. Then, in PowerShell:
+
+```powershell
+Remove-Item C:\m0\bundle, C:\m0\bundle-tests, C:\m0\pytest, C:\m0\w12, C:\m0\w15, C:\m0\byhand -Recurse -Force
+Remove-Item "$env:LOCALAPPDATA\local-transcribe" -Recurse -Force   # only if the step byhand said that it was not there before
+```
+
+The second line takes away the links to the models, not the models of `C:\m0\models`. Do not run it if that folder was yours before: it would take your voice library and your settings.
+
+What no check here can tell, since this computer has Microsoft's DLLs and a graphics driver: how the bundle does on a computer without them; on Windows 10; with an NVIDIA or Intel card; where Smart App Control is on; with another antivirus; and with another code page than Western Europe's.
+
+**8.13. What to record.** After the bundle's script (8.11), nothing needs copying: the results are in the shared folder, and 8.12's notes in `results\byhand.txt` beside them. After 8.1 to 8.10 done by hand, `C:\m0\out` also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\`, `w8_library.txt`, `w9_profiles.txt`, `w9\`, `w10_prompt.txt` and `w10\`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
 
 ```powershell
 Copy-Item "$M0\w1" "$SHARE\results" -Recurse -Force
