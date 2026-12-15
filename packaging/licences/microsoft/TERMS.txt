@@ -1,0 +1,57 @@
+Terms for Microsoft's files in this package
+===========================================
+
+local-transcribe's own code is under the Apache License 2.0. This package also holds files of Microsoft's Visual C++
+runtime, which are not under that licence. By using this package, or by passing it on, you accept the terms below for
+those files. If you do not accept them, do not use this package.
+
+1. THE FILES
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+- engines\whisper: msvcp140.dll, vcomp140.dll, vcruntime140.dll, vcruntime140_1.dll (version 14.52.37029.0)
+- runtime\python: msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll (14.52.37029.0; the last two are
+  here in place of the older ones that Python's own package has)
+- runtime\python\Lib\site-packages\numpy.libs: msvcp140-<letters and digits>.dll (14.40.33810.0, as numpy ships it:
+  renamed, its contents unchanged)
+- engines\nemo\bin: concrt140.dll, msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, msvcp140_atomic_wait.dll,
+  msvcp140_codecvt_ids.dll, vcomp140.dll, vcruntime140.dll, vcruntime140_1.dll (14.44.35211.0, as NVIDIA ships them)
+
+2. WHERE THEY COME FROM
+
+They are "Distributable Code" of Microsoft Visual Studio, handed out here unmodified, as part of local-transcribe.
+Microsoft's terms for Visual Studio: https://aka.ms/VisualStudioLicenses
+Microsoft's list of the files that may be handed out: https://aka.ms/vs/18/redistribution
+
+3. WHAT YOU AGREE TO
+
+For these files, you will:
+
+- use them only as part of local-transcribe;
+- pass them on only unmodified, as part of local-transcribe and with this text, for use on Windows, and require the
+  people you give them to to accept it;
+- not share, publish, rent or lease them on their own;
+- not alter or remove any copyright, trademark or patent notice in them;
+- not work around their technical limitations, and not reverse engineer, decompile or disassemble them, except where
+  the law gives you that right despite this limit;
+- not use Microsoft's trademarks in your programs' names, or in a way that suggests that your programs come from
+  Microsoft or are endorsed by it;
+- not modify or distribute their source code so that any part of it comes under a licence that requires it to be
+  disclosed or distributed in source code form, or that gives others the right to modify it;
+- not use them in malicious, deceptive or unlawful programs, or against export and sanctions laws.
+
+4. NO WARRANTY
+
+They come as they are. As far as the law allows, Microsoft and its suppliers give no warranty for them and are not
+liable for any damage. Microsoft does not support local-transcribe.
+
+5. NOTHING ELSE IS LIMITED
+
+These terms are only for the files in section 1. They take nothing from the rights that the other licences in this
+package give you: the Apache License 2.0 for local-transcribe, and the LGPL for ffmpeg, which you may modify, and
+reverse engineer to debug your changes. onnxruntime, in runtime\python\Lib\site-packages, is Microsoft's too, but it is
+free software, under the MIT licence (licences\onnxruntime).
+
+6. YOUR OWN PROGRAMS
+
+To put these files in a program of your own, you need a licence of Visual Studio of your own.

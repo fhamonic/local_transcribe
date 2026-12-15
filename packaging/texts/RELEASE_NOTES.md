@@ -4,8 +4,11 @@ computer. It is an early version, for people who do not mind a terminal.
 **Windows 10 (22H2) and 11, on x64**
 1. Download `local-transcribe-{version}-windows-x64.zip`.
 2. Right-click it, Properties, tick **Unblock**, OK. Then right-click it, **Extract All**.
-3. Drop a video on `local-transcribe.exe`. If it says that Microsoft's Visual C++ runtime is missing, install it from
-   https://aka.ms/vc14/vc_redist.x64.exe
+3. Drop a video on `local-transcribe.exe`.
+
+local-transcribe's own code is under the Apache License 2.0. The Windows zip also holds files of Microsoft's Visual C++
+runtime, which are not under that licence. By using that zip, or by passing it on, you accept the terms for those files
+in its `licences\microsoft\TERMS.txt`. If you do not accept them, do not use it.
 
 The program is not signed. Windows may say "Windows protected your PC": **More info**, then **Run anyway**. Where Smart
 App Control is on, it cannot run.

@@ -5,13 +5,17 @@
 # An input:
 #   name, version     what bundle.json calls it
 #   target            "linux-x64", "windows-x64" or "any"
-#   url               its address; or, for a file that a release of this repository holds, asset = "<tag>/<file name>"
+#   url               its address; or, for a file that a release of this repository holds, asset = "<tag>/<file name>";
+#                     or, for one that is published nowhere and must be in the --downloads folder, file = its name
 #   sha256, bytes
-#   to                its folder in the bundle; without it, the file is used to build and not packed
+#   to                its folder in the bundle; with neither it nor cabinet_files, the file is used to build and not
+#                     packed
 #   strip             how many leading folders of its paths are dropped
 #   keep              the paths packed, after strip, and no other: shell patterns, each matched against whole path parts
 #   drop              the paths not packed, the same way. A pattern of keep or drop that matches nothing stops the build
 #   copy              files packed a second time: from, in this input; to, in the bundle
+#   cabinet_files     for an installer of Microsoft's, which is unpacked and never run: name, in whichever of its
+#                     cabinets; sha256; to, the paths in the bundle
 #   attach            true: handed out beside the bundles in the release, as the source of something in them
 #   licence           its SPDX name; its texts are listed under [[licences]], at the end
 #   own_tests_only    why a bundle that holds it may not be handed out yet: without --for-own-tests, the build stops
@@ -55,8 +59,9 @@ bytes = 22405108
 to = "runtime/python"
 strip = 1
 licence = "Python-2.0.1"
-# vcruntime140.dll and vcruntime140_1.dll stay: they are part of Python's Windows build, and LICENSE.txt covers them
 drop = [
+    # Older than what some wheels were built for: visual-cpp-runtime, below, puts newer ones in their place
+    "vcruntime140.dll", "vcruntime140_1.dll",
     "tcl", "DLLs/tcl*", "DLLs/tk*", "DLLs/_tkinter.pyd", "DLLs/_test*", "DLLs/_ctypes_test.pyd", "DLLs/_msi.pyd",
     "Lib/msilib", "Lib/tkinter", "Lib/idlelib", "Lib/turtledemo", "Lib/turtle.py", "Lib/ensurepip", "Lib/lib2to3",
     "Lib/site-packages/*", "include", "libs", "Scripts",
@@ -85,12 +90,14 @@ to = "engines/whisper"
 strip = 1
 licence = "MIT"
 
-# The run's zip without Microsoft's four runtime DLLs and VC_RUNTIME.txt; the 17 other files have the run's bytes
+# The run's zip without Microsoft's four runtime DLLs and VC_RUNTIME.txt; the 17 other files have the run's bytes. It is
+# published nowhere: for Windows, whisper-server goes out only in the bundle, with the DLLs. Keep a copy: a new run
+# makes another engine (README.md).
 [[input]]
 name = "whisper-server"
 version = "140136e"
 target = "windows-x64"
-asset = "engines-140136e/whisper-vulkan-win-x64-140136e-no-vc-runtime.zip"
+file = "whisper-vulkan-win-x64-140136e-no-vc-runtime.zip"
 sha256 = "7f8bdb4711e90df648043a729976ddeda2ce3fa274ce7f07ee0b2bdf9571ce4d"
 bytes = 16989489
 to = "engines/whisper"
@@ -120,6 +127,44 @@ bytes = 22426828
 to = "engines/nemo"
 strip = 1
 licence = "Apache-2.0"
+
+# Microsoft's Visual C++ runtime, from its public package. Who hands out a bundle that holds these files needs a licence
+# of Visual Studio of their own (README.md). This address keeps its file, unlike https://aka.ms/vc14/vc_redist.x64.exe,
+# which moves from version to version. The version must be at least that of the newest toolset that linked a file which
+# loads them: whisper-server's and charset-normalizer's is 14.52. nemo-speech has its own copies.
+[[input]]
+name = "visual-cpp-runtime"
+version = "14.52.37029"
+target = "windows-x64"
+url = "https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4/9C02C9ED120F671B900E6B9471D890E3B2414117A7E53F4AE2E855466FA2B7C9/VC_redist.x64.exe"
+sha256 = "9c02c9ed120f671b900e6b9471d890e3b2414117a7e53f4ae2e855466fa2b7c9"
+bytes = 18863624
+licence = "LicenseRef-Microsoft-Visual-Studio-Distributable-Code"
+
+[[input.cabinet_files]]
+name = "msvcp140.dll_amd64"
+sha256 = "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685"
+to = ["engines/whisper/msvcp140.dll", "runtime/python/msvcp140.dll"]
+
+[[input.cabinet_files]]
+name = "msvcp140_1.dll_amd64"
+sha256 = "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9"
+to = ["runtime/python/msvcp140_1.dll"]
+
+[[input.cabinet_files]]
+name = "vcruntime140.dll_amd64"
+sha256 = "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
+to = ["engines/whisper/vcruntime140.dll", "runtime/python/vcruntime140.dll"]
+
+[[input.cabinet_files]]
+name = "vcruntime140_1.dll_amd64"
+sha256 = "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
+to = ["engines/whisper/vcruntime140_1.dll", "runtime/python/vcruntime140_1.dll"]
+
+[[input.cabinet_files]]
+name = "vcomp140.dll_amd64"
+sha256 = "294397f642d824a97de354aa625f993a97f34d729eca1bde56d5a897ae574888"
+to = ["engines/whisper/vcomp140.dll"]
 
 # The last build of November 2026, kept by its publisher until about the end of November 2028; the release of the
 # bundle holds its sources (licences/ffmpeg/SOURCES.txt)
@@ -185,16 +230,19 @@ system = [
     "rpcrt4.dll", "secur32.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll",
     "usp10.dll", "version.dll", "winmm.dll", "ws2_32.dll",
 ]
-# The DLLs that the user installs: vulkan-1.dll with the graphics driver, the others with Microsoft's Visual C++
-# Redistributable. The core says which is missing.
-from_the_user = [
-    "vulkan-1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll",
-]
-# Every file in the bundle whose maker is Microsoft, each as the publisher of its package ships it. No other may enter:
-# the terms of Visual Studio keep its runtime's DLLs from being handed out. Those here are in
-# licences/microsoft/NOTICE.txt; onnxruntime's two files are no part of that runtime, and are under the MIT licence.
+# The DLL that comes with the user's graphics driver. The core says when it is missing.
+from_the_user = ["vulkan-1.dll"]
+# The copies of Microsoft's runtime that may be older than the toolset that linked a file which loads them: numpy's
+# wheel holds its own msvcp140.dll, renamed, of 14.40, for files linked by 14.44. Any other such pair stops the build.
+older_runtime = ["runtime/python/Lib/site-packages/numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll"]
+# Every file in the bundle whose maker is Microsoft. No other may enter. Those of its Visual C++ runtime are here under
+# the terms in licences/microsoft/TERMS.txt, which lists them too: change both. onnxruntime's two files are no part of
+# that runtime, and are under the MIT licence.
 microsoft = [
-    "runtime/python/vcruntime140.dll", "runtime/python/vcruntime140_1.dll",
+    "engines/whisper/msvcp140.dll", "engines/whisper/vcomp140.dll", "engines/whisper/vcruntime140.dll",
+    "engines/whisper/vcruntime140_1.dll",
+    "runtime/python/msvcp140.dll", "runtime/python/msvcp140_1.dll", "runtime/python/vcruntime140.dll",
+    "runtime/python/vcruntime140_1.dll",
     "runtime/python/Lib/site-packages/numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
     "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
     "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime_providers_shared.dll",
@@ -305,8 +353,9 @@ texts = [
 
 [[licences]]
 folder = "microsoft"
+of = "visual-cpp-runtime"
 target = "windows-x64"
-texts = ["packaging:microsoft/NOTICE.txt"]
+texts = ["packaging:microsoft/TERMS.txt"]
 
 [[licences]]
 folder = "models"

@@ -4,13 +4,18 @@ A video or audio file in; subtitles and a text with the speakers' names out. It 
 are not sent anywhere.
 
 
+TERMS
+
+local-transcribe's own code is under the Apache License 2.0. This package also holds files of Microsoft's Visual C++
+runtime, which are not under that licence. By using this package, or by passing it on, you accept the terms for those
+files in licences\microsoft\TERMS.txt. If you do not accept them, do not use this package.
+
+
 WHAT YOU NEED
 
 - A graphics card, with a current driver from its maker. Without one it runs on the processor, more slowly;
   without any graphics driver, it cannot tell who speaks.
   Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
-- Microsoft's Visual C++ Redistributable. Many computers have it. If it is missing, local-transcribe says so:
-  install it from https://aka.ms/vc14/vc_redist.x64.exe
 - Disk space: 0.5 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
 
 

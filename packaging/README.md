@@ -1,8 +1,7 @@
 # The bundles of the command line
 
 One archive for Linux and one for Windows, each holding its own Python, the core, whisper-server and nemo-speech (and
-ffmpeg on Windows), so that a person has nothing to install but a graphics driver, and on Windows Microsoft's Visual C++
-runtime.
+ffmpeg and Microsoft's Visual C++ runtime on Windows), so that a person has nothing to install but a graphics driver.
 
 | File | What it is |
 |---|---|
@@ -17,17 +16,21 @@ runtime.
 
 ## Building
 
-On x86-64 Linux, with Python 3.11 or newer, git, and the mingw-w64 of Ubuntu 22.04 for the Windows launcher
-(another version gives a program with another sha256, which the build refuses):
+On x86-64 Linux, with Python 3.11 or newer, git, and for the Windows bundle cabextract, which unpacks Microsoft's
+package without running it, and the mingw-w64 of Ubuntu 22.04 for the launcher (another version gives a program with
+another sha256, which the build refuses):
 
 ```sh
-sudo apt install git gcc-mingw-w64-x86-64
+sudo apt install git cabextract gcc-mingw-w64-x86-64
 python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
 ```
 
-- `--downloads` is the folder that keeps the inputs, about 300 MB. A file already there is used when it has an input's
-  sha256, whatever its name. The two whisper-server archives are assets of this repository's release `engines-140136e`:
-  set `GITHUB_REPOSITORY` to `OWNER/NAME` to download them, or put them in the folder.
+- `--downloads` is the folder that keeps the inputs, about 320 MB. A file already there is used when it has an input's
+  sha256, whatever its name. Linux's whisper-server is an asset of this repository's release `engines-140136e`: set
+  `GITHUB_REPOSITORY` to `OWNER/NAME` to download it, or put it in the folder. Windows' is published nowhere: put it in
+  the folder (see [below](#whisper-servers-builds)).
+- **To hand out a Windows bundle that you build, you need a Visual Studio licence of your own** (see
+  [below](#microsofts-files-in-the-windows-bundle)).
 - It builds the commit checked out, and refuses uncommitted changes. Two builds of a commit give the same `SHA256SUMS`.
 - Without a LICENSE file in the repository, nobody else may use a bundle, so it refuses to build one.
   `--for-own-tests` builds it all the same, and says in its `README.txt` and `bundle.json` that it is not to be passed
@@ -41,10 +44,13 @@ python3 packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --model
 
 It takes the archive, unpacks it in a folder with a difficult name, and runs the commands, the unit tests and a
 transcription on the CPU with what is in the bundle. The system must have what the bundle's `README.txt` asks for. The
-first run downloads 1 GB of models into `--models`.
+first run downloads 1 GB of models into `--models`. On Windows it also looks at which copies of Microsoft's runtime the
+bundle's programs load.
 
 The workflow [package-cli.yml](../.github/workflows/package-cli.yml), started by hand, does both on clean machines, on
-Linux and Windows.
+Linux and Windows; on Windows, first with Microsoft's runtime taken out of System32, where most computers have it. Its
+build stops at Windows' whisper-server as long as it has nowhere to take it from: that file is published nowhere (see
+[below](#whisper-servers-builds)).
 
 ## A new version
 
@@ -56,37 +62,41 @@ that changes has a new one.
 
 1. Change its version, address, sha256 and size in the lock file, or its line in the two requirements files.
 2. Build. It stops when a path to leave out is gone, when a licence text is missing, or when the Windows bundle needs a
-   DLL, or holds a file of Microsoft's, that the lock file does not list. Read what changed before you change the list.
+   DLL, or holds a file of Microsoft's, that the lock file does not list, or when a file in it was linked by a newer
+   toolset than the copy of Microsoft's runtime it loads. Read what changed before you change a list.
 3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
    named in [licences/](licences/) for whisper.cpp, nemo-speech, the GCC runtime and kaldi-native-fbank. Python's
    archive leaves out the licences of the libraries linked into it: take `python/licenses/` of the same release's
    `pgo+lto-full` archive again, for [licences/python/](licences/python/).
 
 Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more
-or less beside it, makes every project transcribed or diarized again; a new ffmpeg makes the audio extracted again, and
-the rest too where its samples differ.
+or less beside it, makes every project transcribed or diarized again (beside whisper-server, only the files named
+`whisper*` and `ggml*` count, so Microsoft's DLLs do not); a new ffmpeg makes the audio extracted again, and the rest
+too where its samples differ.
 
 ### whisper-server's builds
 
-[whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes them, but a run's artifacts expire after 90 days:
-the lock file takes them from a release of this repository. Every copy of whisper-server needs the notices of the code
-it holds, so they go with it. From a folder that holds the two archives, checked against the lock file, and the two
-texts of [licences/whisper.cpp/](licences/whisper.cpp/):
+[whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes them, but a run's artifacts expire after 90 days,
+and a new run is no replacement on Windows: the .exe and .dll files hold the time they were linked, so every project
+made there would be transcribed again.
+
+**Linux's** comes from a release of this repository. Every copy of whisper-server needs the notices of the code it
+holds, so they go with it. From a folder that holds the archive, checked against the lock file, and the two texts of
+[licences/whisper.cpp/](licences/whisper.cpp/):
 
 ```sh
-gh release create engines-140136e whisper-vulkan-linux-x64-140136e.tar.gz \
-  whisper-vulkan-win-x64-140136e-no-vc-runtime.zip THIRD_PARTY_NOTICES.txt Apache-2.0.txt \
-  --repo OWNER/NAME --target main --prerelease --title "whisper-server 140136e with Vulkan" --notes "Built from \
-whisper.cpp 140136e by run 48129257156 of whisper-vulkan.yml. THIRD_PARTY_NOTICES.txt and Apache-2.0.txt belong to both \
-archives. On Windows it needs Microsoft's Visual C++ Redistributable: https://aka.ms/vc14/vc_redist.x64.exe"
+gh release create engines-140136e whisper-vulkan-linux-x64-140136e.tar.gz THIRD_PARTY_NOTICES.txt Apache-2.0.txt \
+  --repo OWNER/NAME --target main --prerelease --title "whisper-server 140136e with Vulkan, for Linux" --notes "Built \
+from whisper.cpp 140136e by run 48129257156 of whisper-vulkan.yml. THIRD_PARTY_NOTICES.txt and Apache-2.0.txt belong \
+to the archive."
 ```
 
 Published, not a draft: build_bundle.py downloads without signing in.
 
-The Windows zip of 140136e is that of run 48129257156 less `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`,
-`vcomp140.dll` and `VC_RUNTIME.txt`, taken out afterwards; its 17 other files kept their bytes. The workflow has left these
-out since, but a new run is no replacement: the .exe and .dll files hold the time they were linked, so every project
-made on Windows would be transcribed again.
+**Windows'** is published nowhere on its own: what goes out for Windows is the whole bundle, with Microsoft's DLLs. The
+lock file takes the zip of run 48129257156 less `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`,
+`vcomp140.dll` and `VC_RUNTIME.txt`, taken out afterwards; its 17 other files kept their bytes. Keep a copy of it. The
+bundle has the four DLLs again, the same bytes, from Microsoft's package.
 
 ### ffmpeg's builds
 
@@ -101,8 +111,25 @@ own licences and the addresses of those sources, and no such notice. Either coll
 ffmpeg built with the few libraries the core needs: soxr and zlib. Until then the build stops without `--for-own-tests`
 (`own_tests_only` in the lock file); Linux's bundle has no ffmpeg, and `--target linux-x64` builds it.
 
-## What Windows bundles may hold of Microsoft's
+## Microsoft's files in the Windows bundle
 
-The terms of Visual Studio let only its licensed users hand out the Visual C++ runtime's DLLs. The bundle holds those
-that Python, numpy and NVIDIA ship in their own packages, as they ship them, and adds none: whisper-server's build
-leaves them out, and the user installs Microsoft's own package. `[windows]` of the lock file lists them all.
+The bundle holds the DLLs of Microsoft's Visual C++ runtime that its programs load, so that nobody has to install
+them:
+
+- beside whisper-server and beside Python, those of the lock file's `visual-cpp-runtime`, from Microsoft's public
+  package. Python's own two are older than what some wheels were built for, so these take their place;
+- NVIDIA's nine, beside nemo-speech, as NVIDIA ships them: one more or less there, and every project is diarized again;
+- numpy's one, renamed, in its wheel.
+
+**Who may hand them out.** Microsoft lets licensed users of Visual Studio hand out these DLLs as part of a program of
+theirs. So whoever builds a Windows bundle and hands it out needs a Visual Studio licence of their own (Community is
+free for an individual), its terms accepted, the indemnity to Microsoft among them. Having this repository gives no
+such right, nor does downloading Microsoft's package. Somebody who passes on, whole, a bundle that was handed out to
+them needs none.
+
+**What users accept.** Microsoft's terms ask that users accept terms for these files:
+[licences/microsoft/TERMS.txt](licences/microsoft/TERMS.txt). Its first paragraph is also in the bundle's `README.txt`
+and in the release's text: keep the three in step, and the list of files in TERMS.txt with `microsoft` in the lock file.
+
+**Keeping them current.** Windows Update does not touch these copies. Before each release, see whether Microsoft has a
+newer package: winget's public manifests of `Microsoft.VCRedist.2015+.x64` give its address and its sha256.

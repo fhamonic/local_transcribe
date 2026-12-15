@@ -3,10 +3,10 @@ and the engines.
 
     python3 packaging/build_bundle.py --downloads DIR --out DIR
 
-It builds both on x86-64 Linux, with Python 3.11 or newer, git and Ubuntu 22.04's mingw-w64 (README.md). The core
-is the one of the commit checked out; everything else is named in bundle.lock.toml and the two requirements files, with
-its sha256. Two builds of a commit give the same bytes: what follows the downloads runs in the lock file's own Python,
-and no date, folder or name of this machine enters an archive."""
+It builds both on x86-64 Linux, with Python 3.11 or newer, git, cabextract and Ubuntu 22.04's mingw-w64 (README.md).
+The core is the one of the commit checked out; everything else is named in bundle.lock.toml and the two requirements
+files, with its sha256. Two builds of a commit give the same bytes: what follows the downloads runs in the lock file's
+own Python, and no date, folder or name of this machine enters an archive."""
 import argparse
 import fnmatch
 import gzip
@@ -102,6 +102,9 @@ def address(i: dict) -> str:
             raise Problem(f"{title(i)} is the asset {i['asset']} of this repository's releases: put that file in the "
                           "--downloads folder, or set GITHUB_REPOSITORY to the repository's OWNER/NAME")
         return f"https://github.com/{repository}/releases/download/{i['asset']}"
+    if "file" in i:
+        raise Problem(f"{title(i)} for {i['target']} is published nowhere: put {i['file']} in the --downloads folder "
+                      "(README.md)")
     with opened(i, f"https://pypi.org/pypi/{i['name']}/{i['version']}/json") as r:
         for file in json.load(r)["urls"]:
             if file["digests"]["sha256"] == i["sha256"]:
@@ -186,10 +189,15 @@ def entries(archive: Path, strip: int = 0, wanted=lambda path: True):
                         bool(m.mode & 0o100))
 
 
+MINGW = "x86_64-w64-mingw32-gcc"
+
+
 def tool(name: str) -> str:
     found = shutil.which(name)
     if not found:
-        raise Problem(f"{name} is not installed: README.md lists what the build needs")
+        package = {MINGW: "gcc-mingw-w64-x86-64"}.get(name, name)
+        raise Problem(f"{name} is not installed, and the build needs it. On Ubuntu and Debian: sudo apt install "
+                      f"{package}")
     return found
 
 
@@ -234,6 +242,36 @@ def unpack(root: Path, i: dict, archive: Path) -> None:
     for c in i.get("copy", []):
         source = root / i["to"] / c["from"]
         put(root, Entry(c["to"], source.read_bytes(), None, os.access(source, os.X_OK)))
+
+
+def extract_cabinets(file: Path, folder: Path) -> None:
+    done = subprocess.run([tool("cabextract"), "-q", "-d", str(folder), str(file)], capture_output=True, text=True,
+                          errors="replace")
+    if done.returncode != 0:
+        raise Problem(f"cabextract cannot unpack {file.name}: {(done.stderr or done.stdout).strip()}")
+
+
+def unpack_installer(root: Path, i: dict, installer: Path, work: Path) -> None:
+    """Puts an input's cabinet_files in the bundle: those files out of the cabinets that an installer of Microsoft's
+    holds. The installer is not run, and they are looked for in all of its cabinets: which one holds a file changes from
+    one version to the next."""
+    folder = work / "cabinets"
+    extract_cabinets(installer, folder / "all")
+    for n, path in enumerate(sorted((folder / "all").iterdir())):
+        with open(path, "rb") as f:
+            cabinet = f.read(4) == b"MSCF"  # the installer holds .msi files too, which cabextract refuses
+        if cabinet:
+            extract_cabinets(path, folder / str(n))
+    found = {}
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        found.setdefault(path.name, {})[sha256(path)] = path
+    for file in i["cabinet_files"]:
+        copies = found.get(file["name"], {})
+        if file["sha256"] not in copies:
+            raise Problem(f"{title(i)}: the lock file gives {file['name']} the sha256 {file['sha256']}, and its "
+                          f"cabinets hold {', '.join(copies) or 'no file of that name'}")
+        for to in file["to"]:
+            put(root, Entry(to, copies[file["sha256"]].read_bytes(), None, False))
 
 
 # --- What goes in ----------------------------------------------------------------------------------------------------
@@ -362,7 +400,7 @@ def compile_all(root: Path, target: str) -> None:
 def launcher(target: str, version: str, lock: dict, work: Path) -> Entry:
     if target == LINUX:
         return Entry(NAME, (HERE / "launcher/local-transcribe.sh").read_bytes(), None, True)
-    tool("x86_64-w64-mingw32-gcc")
+    tool(MINGW)
     program = work / "launcher.exe"
     if subprocess.run(["bash", str(HERE / "launcher/build.sh"), version, str(program)]).returncode != 0:
         raise Problem("launcher/build.sh failed")
@@ -449,43 +487,62 @@ def filled(name: str, version: str, own_tests: bool) -> str:
 
 # --- What a Windows bundle is held to ---------------------------------------------------------------------------------
 
+def number(program: bytes, at: int, form: str = "<I") -> int:
+    return struct.unpack_from(form, program, at)[0]
+
+
 def imported(program: bytes) -> list[str]:
     """The DLLs that a Windows program or library asks for when it is loaded or, delay-loaded, at their first use: the
     names in its PE import tables."""
-    def number(at: int, form: str = "<I") -> int:
-        return struct.unpack_from(form, program, at)[0]
-
-    header = number(0x3C)
-    sections, optional = number(header + 6, "<H"), header + 24
-    table = optional + number(header + 20, "<H")
-    directories = optional + (112 if number(optional, "<H") == 0x20B else 96)  # PE32+, else PE32
+    header = number(program, 0x3C)
+    sections, optional = number(program, header + 6, "<H"), header + 24
+    table = optional + number(program, header + 20, "<H")
+    directories = optional + (112 if number(program, optional, "<H") == 0x20B else 96)  # PE32+, else PE32
 
     def offset(address: int) -> int:
         for at in range(table, table + 40 * sections, 40):
-            start, size, position = number(at + 12), number(at + 16), number(at + 20)
+            start, size, position = (number(program, at + n) for n in (12, 16, 20))
             if start <= address < start + size:
                 return address - start + position
         raise Problem("a PE file with an address outside its sections")
 
     names = []
     for directory, length, name_at in ((1, 20, 12), (13, 32, 4)):
-        if number(directories + 8 * directory) == 0:
+        if number(program, directories + 8 * directory) == 0:
             continue
-        at = offset(number(directories + 8 * directory))
-        while number(at + name_at):
-            start = offset(number(at + name_at))
+        at = offset(number(program, directories + 8 * directory))
+        while number(program, at + name_at):
+            start = offset(number(program, at + name_at))
             names.append(program[start:program.index(b"\0", start)].decode("ascii").lower())
             at += length
     return names
 
 
+def toolset(program: bytes) -> tuple[int, int]:
+    """The version of the linker that made a Windows program or library. For Microsoft's, it is the toolset's: 14.52."""
+    linker = number(program, 0x3C) + 26
+    return program[linker], program[linker + 1]
+
+
+def file_version(program: bytes) -> tuple[int, int]:
+    """The first two numbers of the version in a file's version resource."""
+    at = program.find(struct.pack("<II", 0xFEEF04BD, 0x10000))  # how VS_FIXEDFILEINFO begins
+    if at < 0:
+        raise Problem("a DLL of Microsoft's runtime without a version")
+    version = number(program, at + 8)
+    return version >> 16, version & 0xFFFF
+
+
 # The company name in a file's version resource
 MICROSOFT = re.compile(re.escape("CompanyName\0".encode("utf-16-le")) + b"(?:\0\0)*"
                        + re.escape("Microsoft".encode("utf-16-le")))
+# The DLLs of Microsoft's Visual C++ runtime, under their names or, as numpy does, with something added to them
+RUNTIME = re.compile(r"(msvcp|vcruntime|vcomp|concrt|vccorlib)\d")
 
 
 def check_windows(root: Path, top: str, allowed: dict) -> None:
-    """Every DLL that a file of the bundle asks for is where that file finds it, or in Windows, or the user's to install;
+    """Every DLL that a file of the bundle asks for is where that file finds it, or in Windows, or comes with the
+    graphics driver; a copy of Microsoft's runtime is as new as the toolset of what loads it, which Microsoft asks for;
     Microsoft's own files are those the lock file lists; no path is too long for Extract All."""
     problems, microsoft = [], set()
     paths = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
@@ -493,18 +550,29 @@ def check_windows(root: Path, top: str, allowed: dict) -> None:
         content = (root / path).read_bytes()
         if MICROSOFT.search(content):
             microsoft.add(path)
-        # Beside the file; for what Python loads, beside python.exe too, and in the folder that numpy adds
+        # In the order Windows looks: beside the file; for what Python loads, beside python.exe, and in the folder that
+        # numpy adds
         folders = [posixpath.dirname(path)]
         if path.startswith("runtime/python/"):
             folders.append("runtime/python")
         if "/site-packages/numpy/" in path:
             folders.append(f"{LIB[WINDOWS]}/site-packages/numpy.libs")
-        carried = {p.name.lower() for folder in folders for p in (root / folder).iterdir()}
+        carried = {}
+        for p in (p for folder in folders for p in (root / folder).iterdir()):
+            carried.setdefault(p.name.lower(), p)
         for dll in imported(content):
-            if not (dll in carried or dll in allowed["system"] or dll in allowed["from_the_user"]
-                    or dll.startswith("api-ms-win-")):
-                problems.append(f"{path} needs {dll}, which is not in the bundle, not in Windows and not among the "
-                                "DLLs the user installs")
+            copy = carried.get(dll)
+            if copy is None:
+                if not (dll in allowed["system"] or dll in allowed["from_the_user"] or dll.startswith("api-ms-win-")):
+                    problems.append(f"{path} needs {dll}, which is neither in the bundle nor in Windows nor the graphics "
+                                    "driver's")
+                continue
+            name = copy.relative_to(root).as_posix()
+            if RUNTIME.match(dll) and name not in allowed["older_runtime"]:
+                made, has = toolset(content), file_version(copy.read_bytes())
+                if made > has:
+                    problems.append(f"{path} was linked by toolset {made[0]}.{made[1]}, and the {dll} it loads is "
+                                    f"older: {name}, {has[0]}.{has[1]}")
     listed = set(allowed["microsoft"])
     problems += [f"{p} is Microsoft's, and not in the lock file's list" for p in sorted(microsoft - listed)]
     problems += [f"{p}, a file of Microsoft's in the lock file's list, is missing" for p in sorted(listed - microsoft)]
@@ -569,9 +637,13 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, wheel: 
     root.mkdir()
     components = []
     for i in lock["input"]:
-        if i["target"] == target and "to" in i:
+        if i["target"] != target or not ("to" in i or "cabinet_files" in i):
+            continue
+        if "to" in i:
             unpack(root, i, downloads.path(i))
-            components.append(component(i, i["licence"]))
+        else:
+            unpack_installer(root, i, downloads.path(i), work)
+        components.append(component(i, i["licence"]))
     components += install_wheels(root, target, lock, downloads)
     for e in entries(wheel):
         put(root, Entry(f"{LIB[target]}/site-packages/{e.path}", e.content, e.link, e.executable))
@@ -658,6 +730,9 @@ def main() -> int:
             if "own_tests_only" in i and not args.for_own_tests:
                 raise Problem(f"{title(i)} cannot be handed out: {i['own_tests_only']}. Only --for-own-tests builds a "
                               "bundle that holds it")
+        if WINDOWS in targets:  # before the downloads
+            tool("cabextract")
+            tool(MINGW)
         if args.inside:
             build_all(args, lock, source, targets, args.inside)
             return 0
