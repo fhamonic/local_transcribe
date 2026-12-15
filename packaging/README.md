@@ -50,10 +50,27 @@ transcription on the CPU with what is in the bundle. The system must have what t
 first run downloads 1 GB of models into `--models`. On Windows it also looks at which copies of Microsoft's runtime the
 bundle's programs load.
 
-The workflow [package-cli.yml](../.github/workflows/package-cli.yml), started by hand, does both on clean machines, on
-Linux and Windows; on Windows, first with Microsoft's runtime taken out of System32, where most computers have it. Its
-build stops at Windows' whisper-server as long as it has nowhere to take it from: that file is published nowhere (see
-[below](#whisper-servers-builds)).
+## Handing them out
+
+GitHub cannot build the Windows bundle: that takes a whisper-server which is published nowhere, and a licence of Visual
+Studio. So the bundles built on your computer go into a draft release, which only people who can write to the repository
+see; GitHub's machines try those very files; and you publish them. For version 0.1.0:
+
+1. Build both, without `--for-own-tests`, from a commit that is on GitHub. Then, from the repository's folder:
+
+   ```sh
+   cd dist
+   gh release create v0.1.0 SHA256SUMS $(cut -c67- SHA256SUMS) --repo OWNER/NAME --target "$(git rev-parse HEAD)" \
+     --draft --prerelease --title "local-transcribe 0.1.0" --notes-file RELEASE_NOTES.md
+   ```
+
+2. On GitHub: Actions, [package-cli](../.github/workflows/package-cli.yml), Run workflow, with the tag `v0.1.0`. It
+   checks the draft's files against `SHA256SUMS`, runs smoke_test.py on several versions of Linux and Windows, on
+   Windows first with Microsoft's runtime taken out of System32, where most computers have it, and builds Linux's bundle
+   again from public inputs, which must give the same sha256. It publishes nothing, and needs the release
+   `engines-140136e` (see [below](#whisper-servers-builds)).
+3. Once it has passed, publish the draft on its page. The files that are not bundles are the source of the Windows
+   bundle's ffmpeg: its licence asks that they stay there for as long as the bundle does.
 
 ## A new version
 
