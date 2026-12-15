@@ -59,9 +59,9 @@ REPORTING A PROBLEM
 Send, in this order: what `.\local-transcribe.exe --version` prints; what `.\local-transcribe.exe devices` prints; the
 last lines on the screen; and, from the video's .transcript folder, logs\attempt0\whisper-server.log.
 
-These hold the names of your folders and files, your Windows user name among them: replace them first. Never send the
-.transcript folder itself, the subtitles, the text or audio.wav: they are what was said. Never send the voice library
-(the voices folder): voices identify people.
+These show your Windows user name, the names of your folders and files, and sometimes those of the people who speak or
+of your prompt: replace them first. Never send the .transcript folder itself, the subtitles, the text or audio.wav: they
+are what was said. Never send the voice library (the voices folder): voices identify people.
 
 
 REMOVING IT
