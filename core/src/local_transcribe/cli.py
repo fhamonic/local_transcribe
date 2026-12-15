@@ -280,19 +280,18 @@ def voices(args, console: Console) -> int:
     elif args.action == "rename":
         pipeline.rename_person(args.old, args.new, console.report)
     else:
-        person = library.read().find(args.person)
-        if person is None:
+        name = library.find(args.person)
+        if name is None:
             raise ValueError(f"{args.person} is not in the voice library")
         if not args.yes:
             if sys.stdin is None or not sys.stdin.isatty():
-                raise ValueError(f"removing {person.name} cannot be undone: run it in a terminal to be asked, or add "
-                                 "--yes")
+                raise ValueError(f"removing {name} cannot be undone: run it in a terminal to be asked, or add --yes")
             console.end_line()
-            print(f"remove {person.name} and every sample of their voice from the voice library? [y/N] ", end="",
+            print(f"remove {name} and every sample of their voice from the voice library? [y/N] ", end="",
                   file=console.stream, flush=True)
             if sys.stdin.readline().strip().lower() not in ("y", "yes"):
-                raise ValueError(f"{person.name} is not removed")
-        pipeline.remove_person(person.name, console.report)
+                raise ValueError(f"{name} is not removed")
+        pipeline.remove_person(name, console.report)
     return 0
 
 

@@ -208,6 +208,13 @@ def read(folder: Path | None = None) -> Library:
                    unreadable, reasons, misnamed)
 
 
+def find(name: str, folder: Path | None = None) -> str | None:
+    """The name of the person named `name`, case ignored (after NFC), as the library in `folder` (voices_dir() by
+    default) holds it; None when there is no such person. The name alone: never a sample."""
+    person = read(folder).find(name)
+    return None if person is None else person.name
+
+
 def _private(folder: Path) -> None:
     """Makes `folder` and those above it; on POSIX, whatever the umask, `folder` is the user's alone (0700)."""
     folder.parent.mkdir(parents=True, exist_ok=True)
