@@ -7,23 +7,27 @@ are not sent anywhere.
 WHAT YOU NEED
 
 - glibc 2.34 and the C++ library of GCC 12, or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later. It was tried on
-  Ubuntu 22.04 only. RHEL 9 and its relatives are too old.
+  Ubuntu 22.04 and, without a graphics card, on 24.04 and 26.04. RHEL 9 and its relatives are too old.
 - ffmpeg, the Vulkan loader and a Vulkan driver for your graphics card. On Ubuntu and Debian, for AMD and Intel cards:
 
     sudo apt install ffmpeg libvulkan1 mesa-vulkan-drivers
 
   NVIDIA's own driver brings its Vulkan driver. Without a graphics card it runs on the processor, more slowly, and
   still needs ffmpeg and libvulkan1.
-- Video memory: about 4.7 GB. With less, add --model large-v3-turbo-q8_0, which takes 1.4 GB.
+- Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as STARTING IT shows.
 - Disk space: 0.3 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
 
 
 STARTING IT
 
-  ./local-transcribe talk.mp4
+In a terminal, from this folder; talk.mp4 stands for the path of your video:
 
-The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript. The same command
-again reuses what is done.
+  ./local-transcribe talk.mp4
+  ./local-transcribe talk.mp4 --model large-v3-turbo-q8_0       with less than 4.7 GB of video memory
+
+The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript. Where nothing can be
+written next to the video, that folder is in ~/.local/share/local-transcribe/projects. The same command again reuses
+what is done.
 
 To have it as a command everywhere, from this folder, if ~/.local/bin is on your PATH:
 
@@ -32,12 +36,18 @@ To have it as a command everywhere, from this folder, if ~/.local/bin is on your
 
 COMMANDS
 
-  local-transcribe transcribe VIDEO       the same as local-transcribe VIDEO, with options
+VIDEO is the path of a video, PROJECT that of its .transcript folder. From this folder, write ./local-transcribe.
+
+  local-transcribe transcribe VIDEO       the same as local-transcribe VIDEO
   local-transcribe devices                the graphics cards it can use
   local-transcribe settings               writes a file of settings to edit
   local-transcribe name PROJECT B NAME    gives speaker B their name
   local-transcribe voices list            the people it knows by voice
   local-transcribe COMMAND --help         every option of a command
+
+To write Alice in the subtitles and the text for the speaker they call B:
+
+  ./local-transcribe name talk.mp4.transcript B Alice
 
 
 REPORTING A PROBLEM
@@ -52,8 +62,11 @@ These hold the names of your folders and files, your user name among them: repla
 
 REMOVING IT
 
-Delete this folder, then ~/.local/share/local-transcribe, which holds the models, the voice library and the settings.
-The .transcript folders stay next to your videos.
+First take out of ~/.local/share/local-transcribe/projects the transcripts you keep, if that folder is there: those of
+the videos that nothing could be written next to. The other .transcript folders stay next to your videos.
+
+Then delete this folder, the link in ~/.local/bin if you made it, and ~/.local/share/local-transcribe, which holds the
+models, the voice library and the settings.
 
 
 LICENCES

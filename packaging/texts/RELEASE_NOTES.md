@@ -1,7 +1,7 @@
 Local transcription with word times and speakers: a video or audio file in, subtitles and a text out, on your own
 computer. It is an early version, for people who do not mind a terminal.
 
-**Windows 10 (22H2) and 11**
+**Windows 10 (22H2) and 11, on x64**
 1. Download `local-transcribe-{version}-windows-x64.zip`.
 2. Right-click it, Properties, tick **Unblock**, OK. Then right-click it, **Extract All**.
 3. Drop a video on `local-transcribe.exe`. If it says that Microsoft's Visual C++ runtime is missing, install it from
@@ -12,7 +12,8 @@ App Control is on, it cannot run.
 
 **Linux, x86-64** (Ubuntu 22.04, Debian 12, Fedora 36 or later)
 ```sh
-sudo apt install ffmpeg libvulkan1 mesa-vulkan-drivers
+sha256sum -c --ignore-missing SHA256SUMS                    # once SHA256SUMS is beside the archive
+sudo apt install ffmpeg libvulkan1 mesa-vulkan-drivers      # on Ubuntu and Debian; Fedora's packages have other names
 tar -xzf local-transcribe-{version}-linux-x64.tar.gz
 ./local-transcribe-{version}-linux-x64/local-transcribe talk.mp4
 ```

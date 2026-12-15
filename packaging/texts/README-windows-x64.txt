@@ -1,4 +1,4 @@
-local-transcribe {version}, for Windows 10 (22H2) and 11, 64-bit
+local-transcribe {version}, for Windows 10 (22H2) and 11 on x64 (an Intel or AMD processor)
 
 A video or audio file in; subtitles and a text with the speakers' names out. It runs on your own computer: your files
 are not sent anywhere.
@@ -6,8 +6,9 @@ are not sent anywhere.
 
 WHAT YOU NEED
 
-- A graphics card, with a current driver from its maker. Without one it runs on the processor, more slowly.
-  Video memory: about 4.7 GB. With less, add --model large-v3-turbo-q8_0, which takes 1.4 GB.
+- A graphics card, with a current driver from its maker. Without one it runs on the processor, more slowly;
+  without any graphics driver, it cannot tell who speaks.
+  Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
 - Microsoft's Visual C++ Redistributable. Many computers have it. If it is missing, local-transcribe says so:
   install it from https://aka.ms/vc14/vc_redist.x64.exe
 - Disk space: 0.5 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
@@ -16,8 +17,9 @@ WHAT YOU NEED
 STARTING IT
 
 1. Extract the whole zip first (right-click it, Extract All). It does not run from inside the zip.
-2. Drop a video on local-transcribe.exe. A window shows the progress and waits for Enter at the end.
-3. The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript.
+2. Drop a video on local-transcribe.exe, one at a time. A window shows the progress and waits for Enter at the end.
+3. The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript. Where nothing can
+   be written next to the video, that folder is in %LOCALAPPDATA%\local-transcribe\projects.
 
 Dropping the same video again reuses what is done.
 
@@ -30,14 +32,19 @@ you can compare the zip with the SHA256SUMS file of the page you took it from, i
 
 COMMANDS
 
-In a terminal (PowerShell), from this folder:
+In a terminal (PowerShell), from this folder. VIDEO is the path of a video, PROJECT that of its .transcript folder:
 
-  .\local-transcribe.exe transcribe VIDEO       the same as dropping it, with options
+  .\local-transcribe.exe transcribe VIDEO       the same as dropping it
   .\local-transcribe.exe devices                the graphics cards it can use
   .\local-transcribe.exe settings               writes a file of settings to edit
   .\local-transcribe.exe name PROJECT B NAME    gives speaker B their name
   .\local-transcribe.exe voices list            the people it knows by voice
   .\local-transcribe.exe COMMAND --help         every option of a command
+
+With less than 4.7 GB of video memory; then, to write Alice for the speaker that the subtitles call B:
+
+  .\local-transcribe.exe transcribe C:\Videos\talk.mp4 --model large-v3-turbo-q8_0
+  .\local-transcribe.exe name C:\Videos\talk.mp4.transcript B Alice
 
 
 REPORTING A PROBLEM
@@ -52,8 +59,11 @@ These hold the names of your folders and files, your Windows user name among the
 
 REMOVING IT
 
-Delete this folder, then %LOCALAPPDATA%\local-transcribe, which holds the models, the voice library and the settings.
-Nothing is written in the registry. The .transcript folders stay next to your videos.
+First take out of %LOCALAPPDATA%\local-transcribe\projects the transcripts you keep, if that folder is there: those of
+the videos that nothing could be written next to. The other .transcript folders stay next to your videos.
+
+Then delete this folder, and %LOCALAPPDATA%\local-transcribe, which holds the models, the voice library and the
+settings. Nothing is written in the registry.
 
 
 LICENCES
