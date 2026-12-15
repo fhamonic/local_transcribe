@@ -322,7 +322,7 @@ jobs:
       # Flags: [L-REL] lines 300-311 (CMAKE_INSTALL_RPATH='$ORIGIN', CMAKE_BUILD_WITH_INSTALL_RPATH=ON,
       # GGML_BACKEND_DL=ON, GGML_NATIVE=OFF, GGML_CPU_ALL_VARIANTS=ON, GGML_VULKAN=ON) and [W-REL] lines 114-124
       # (ubuntu-cpu: CMAKE_BUILD_TYPE=Release), plus BUILD_SHARED_LIBS=ON and WHISPER_BUILD_TESTS=OFF as on Windows.
-      # CMAKE_PREFIX_PATH and GGML_CCACHE=OFF as in spikes/2026-12-08_m0_whisper/build_linux.sh, the local build of the same
+      # CMAKE_PREFIX_PATH and GGML_CCACHE=OFF as in docs/spikes/2026-12-08_m0_whisper/build_linux.sh, the local build of the same
       # recipe (which builds v1.9.5 + a46fadb in an ubuntu:22.04 container; this job builds the pinned master commit,
       # which contains a46fadb). WHISPER_BUILD_IS_DEV stays at its default (ON): this is a master commit, not a tag.
       # setup-env.sh as in [L-VK] line 145; environment does not carry over between steps, so it is sourced here.

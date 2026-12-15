@@ -13,7 +13,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
 WORK=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["work"])' "$ROOT/local/config.json")
 
 TAG=v1.9.5

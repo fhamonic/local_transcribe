@@ -24,7 +24,7 @@ WESPEAKER = os.path.join(MODELS, "wespeaker", "voxceleb_resnet34_LM.onnx")
 
 SR = 16000
 FRAME = SR // 100  # one speech_mask() frame = 10 ms
-# As the PyTorch server of spikes/2026-12-08_sentence_voice_id. threshold is explicit because wtpsplit derives its default
+# As the PyTorch server of docs/spikes/2026-12-08_sentence_voice_id. threshold is explicit because wtpsplit derives its default
 # (0.25 for names containing "sm") from the model string, which is a local path here.
 SAT_PARAMS = dict(threshold=0.25, stride=32, block_size=512, weighting="hat",
                   split_on_input_newlines=False, strip_whitespace=False)

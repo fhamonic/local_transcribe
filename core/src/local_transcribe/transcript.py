@@ -2,7 +2,7 @@
 
 Ported from sniff_machine (helpers/whisper_client.py: whisper_words; helpers/transcripts.py: split_on_punctuation,
 build_sentences), without its database layer. The VAD time mapping of whisper_words differs from sniff_machine's:
-see spikes/2026-12-08_m0_whisper/NOTE_vad_word_times.md."""
+see docs/spikes/2026-12-08_m0_whisper/NOTE_vad_word_times.md."""
 import bisect
 import math
 import re

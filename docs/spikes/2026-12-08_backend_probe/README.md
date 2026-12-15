@@ -1,6 +1,6 @@
 # Backend probe, 2026-12-08
 
-The commands behind section 3.1 of [PLAN.md](../../PLAN.md): Whisper through Vulkan against the existing HIP image, and pyannote on CPU against GPU. Run on the RX 7900 GRE machine (ROCm device 0, render node `/dev/dri/renderD128`), with the sniff_machine images `amd_whisper` and `amd_pyannote` already built.
+The commands behind section 3.1 of [PLAN.md](../../../PLAN.md): Whisper through Vulkan against the existing HIP image, and pyannote on CPU against GPU. Run on the RX 7900 GRE machine (ROCm device 0, render node `/dev/dri/renderD128`), with the sniff_machine images `amd_whisper` and `amd_pyannote` already built.
 
 `$P` is a work folder holding `audio/test.wav` (16 kHz mono; the probe used the 12-minute sample, a French video with 4 speakers, kept outside the repository), `models/` and `out/`.
 

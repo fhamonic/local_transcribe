@@ -1,6 +1,6 @@
 # Speakers from sentence embeddings, without diarization (2026-12-08)
 
-The commands behind section 3.4 of [PLAN.md](../../PLAN.md). Everything reads the sniff_machine database read-only and prints speaker ids and recording keys (R01.. of `local/m0_sets.json`), never names or content ids. `common.py` reads the machine paths from `local/config.json` (ignored). The cache folder holds voice embeddings, one file per recording key: keep it outside the repository.
+The commands behind section 3.4 of [PLAN.md](../../../PLAN.md). Everything reads the sniff_machine database read-only and prints speaker ids and recording keys (R01.. of `local/m0_sets.json`), never names or content ids. `common.py` reads the machine paths from `local/config.json` (ignored). The cache folder holds voice embeddings, one file per recording key: keep it outside the repository.
 
 ```bash
 # No GPU, database only

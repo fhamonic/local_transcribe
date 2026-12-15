@@ -16,11 +16,11 @@
 # Run nothing else on the machine meanwhile.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
 WORK=$(python3 -I -c "import json; print(json.load(open('$ROOT/local/config.json'))['work'])")
 export WORK SERVER=$WORK/bin/whisper-vulkan/whisper-server
-DIAR=$ROOT/spikes/2026-12-08_m0_diarization
-B=$ROOT/spikes/2026-12-08_m0_whisper/bench_whisper.sh
+DIAR=$ROOT/docs/spikes/2026-12-08_m0_diarization
+B=$ROOT/docs/spikes/2026-12-08_m0_whisper/bench_whisper.sh
 PY=$WORK/venv-d/bin/python
 R=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json
 A=/etc/vulkan/icd.d/amd_icd64.json
