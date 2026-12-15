@@ -135,6 +135,9 @@ def test_a_prompt_is_kept_in_one_form_and_a_long_text_is_cut_in_the_messages(tmp
     names = "Zorblat, Quibbix, Trellum, Vexilo, Brimvoxel, Vexmorn, Zorblatine"
     assert settings.told_apart(names, names + ", Grumblax, Quibbixette, Trellumine") == (
         '"...Brimvoxel, Vexmorn, Zorblatine"', '"...Brimvoxel, Vexmorn, Zorblatine, Grumblax, Quibbixette,..."')
+    # One shown whole, the other cut before what it has more
+    assert settings.told_apart("Quibbix, " * 6 + "Zorb", "Quibbix, " * 6 + "Zorb, Trellum") == (
+        '"...uibbix, Quibbix, Quibbix, Zorb"', '"...uibbix, Quibbix, Quibbix, Zorb, Trellum"')
     assert settings.told_apart("x" * 57 + "...", "x" * 61) == (f'"...{"x" * 30}..."', f'"...{"x" * 34}"')
     assert settings.told_apart(names, "Quibbix") == (settings.brief(names), '"Quibbix"')
     assert settings.told_apart(42, 10 ** 70) == ("42", settings.shown(10 ** 70))
@@ -378,6 +381,9 @@ def test_the_template_keeps_every_explanation_under_a_header_that_says_which_fil
         assert "this version's default" in header and 'remove the "# " before its line and edit its value' in header
         assert ("then the data folder's settings.toml (every video), then the\n# video's profile, then the project "
                 "folder's settings.toml (that video), then the options of\n# `transcribe`") in header
+        # A plain run takes the project's copy of a profile, not what its file says by now
+        assert ("The next run of a video writes its subtitles" in header) == (which != settings.PROFILE)
+        assert ("The next run with --profile NAME writes a video's" in header) == (which == settings.PROFILE)
         assert re.sub(r"(?m)^# (\w+ = )", r"\1", template[len(header):]) == body
         assert max(len(line) for line in template.splitlines()) <= 100
 

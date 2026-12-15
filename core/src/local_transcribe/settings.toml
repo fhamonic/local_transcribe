@@ -19,10 +19,10 @@
 
 [transcribe]
 
-# What `transcribe` asks of the engines. After a change here, the next `transcribe` of a video makes
-# its transcription again, or finds its speakers again, in place of those it had; `name` never does.
-# Each is also an option of `transcribe`, which wins for that run alone: --language, --model,
-# --prompt, and --speakers or --no-speakers.
+# What `transcribe` asks of the engines. After a change here, the next `transcribe` of a video that
+# takes it makes the transcription again, or finds the speakers again, in place of those there were;
+# `name` never does. Each is also an option of `transcribe`, which wins for that run alone:
+# --language, --model, --prompt, and --speakers or --no-speakers.
 
 # The language spoken. "auto" takes French or English, whichever Whisper hears in the first 30 s of
 # speech, looked for in the first 10 minutes. Set it when you know it: a video that opens in the

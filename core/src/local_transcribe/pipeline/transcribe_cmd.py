@@ -21,9 +21,16 @@ def video_settings(source: Path, out_dir: Path | None = None, report=print, prof
         raise FileNotFoundError(f"{source}: no such file")
     folder = layout.project_folder(source, out_dir, report)
     project = fileio.read_json(folder / "project.json")
-    # Another video's project, in a folder given with -o, keeps the profile of that video
-    return folder, profiles.in_effect(folder, project if layout.is_project_of(project, source) else {}, profile,
-                                      options)
+    if not layout.is_project_of(project, source):
+        # Another video's project, in a folder given with -o, keeps the profile of that video. This one may be that
+        # video renamed since, whose user expects the profile
+        kept = project.get("profile")
+        if profile is None and isinstance(kept, dict) and isinstance(kept.get("name"), str):
+            report(f"the project in {folder} is of another video, or of this one under another name: its profile "
+                   f"{kept['name']} is not taken; transcribe with --profile {wording.shell_word(kept['name'])} to take "
+                   "it")
+        project = {}
+    return folder, profiles.in_effect(folder, project, profile, options)
 
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str | None = None,

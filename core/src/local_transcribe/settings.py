@@ -205,14 +205,15 @@ def brief(value) -> str:
 
 
 def told_apart(one, other) -> tuple[str, str]:
-    """brief() of two values that differ. Two texts it would show alike, such as a list of names and the same with one
-    more at its end, are cut around their first difference instead."""
-    cut = brief(one), brief(other)
-    if cut[0] != cut[1]:
-        return cut
-    start = len(commonprefix([one, other])) - 30
-    return tuple(shown(f"...{text[start:start + 54]}" + ("..." if len(text) > start + 54 else ""))
-                 for text in (one, other))
+    """brief() of two values that differ. Two texts of which it would cut the first difference out, such as a list of
+    names and the same with one more at its end, are cut around that difference instead."""
+    if isinstance(one, str) and isinstance(other, str) and max(len(one), len(other)) > 60:
+        same = len(commonprefix([one, other]))
+        if same >= 57:
+            start = same - 30
+            return tuple(shown(f"...{text[start:start + 54]}" + ("..." if len(text) > start + 54 else ""))
+                         for text in (one, other))
+    return brief(one), brief(other)
 
 
 def _wanted(section: str, key: str) -> str:
@@ -393,8 +394,7 @@ _HEADER = """\
 # change one, remove the "# " before its line and edit its value; the other lines can stay as they
 # are. The program reads its defaults, then the data folder's settings.toml (every video), then the
 # video's profile, then the project folder's settings.toml (that video), then the options of
-# `transcribe`: a value set later wins. The next run of a video writes its subtitles and text again
-# with the new values; only a change under [transcribe] transcribes it or finds its speakers again.
+# `transcribe`: a value set later wins. The next run {next_run}
 # A subtitles or text file you edited is kept as it is. `local-transcribe settings VIDEO` shows the
 # values in effect for a video, and `local-transcribe settings` for every video.
 #
@@ -432,7 +432,12 @@ def template(which: str) -> str:
     shipped = _SHIPPED.read_text(encoding="utf-8")
     body = shipped[shipped.index("\n[") + 1:]  # from the first section: the package's header speaks of itself
     subject, scope = _SCOPES[which]
-    return _HEADER.format(which=subject, scope=scope) + "".join(
+    # A project keeps its copy of a profile: a plain run of its video does not see what the file says by now
+    next_run = ("with --profile NAME writes a video's\n# subtitles and text again with the new values; only a change "
+                "under [transcribe] transcribes it or\n# finds its speakers again." if which == PROFILE else
+                "of a video writes its subtitles and text again\n# with the new values; only a change under "
+                "[transcribe] transcribes it or finds its speakers again.")
+    return _HEADER.format(which=subject, scope=scope, next_run=next_run) + "".join(
         "# " + line if _KEY.match(line) else line for line in body.splitlines(keepends=True))
 
 

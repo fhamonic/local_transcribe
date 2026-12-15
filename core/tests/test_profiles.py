@@ -165,7 +165,14 @@ def test_settings_writes_a_profile_once_and_shows_it(data, capsys):
     assert [p.name for p in path.parent.iterdir()] == [path.name]
 
 
-def test_profiles_are_listed_with_what_they_set_and_why_they_cannot_be_used(data, capsys):
+def unreadable(monkeypatch) -> None:
+    """Has the disk refuse every profile's file, as it does one of another user."""
+    def read_profile(path):
+        raise PermissionError("the disk refuses")
+    monkeypatch.setattr(settings, "read_profile", read_profile)
+
+
+def test_profiles_are_listed_with_what_they_set_and_why_they_cannot_be_used(data, capsys, monkeypatch):
     def listed() -> list[str]:
         assert cli.main(["profiles"]) == 0
         return capsys.readouterr().out.splitlines()
@@ -182,6 +189,10 @@ def test_profiles_are_listed_with_what_they_set_and_why_they_cannot_be_used(data
     same = f"été: {two[0]} and {two[1]} are one name in two spellings: rename one of them"
     assert listed() == [f"{folder}: 5 profiles", "Draft: sets nothing yet", podcast,
                         f"wide: {wide}: subtitles.max_line = 100: a whole number from 33 to 80 is wanted", same, same]
+    for path in (*two, wide, folder / "Draft.toml"):
+        path.unlink()
+    unreadable(monkeypatch)
+    assert listed() == [f"{folder}: 1 profile", "podcast: the disk refuses"]
 
 
 def test_what_is_said_of_a_kept_profile(data, tmp_path, monkeypatch):
@@ -207,6 +218,9 @@ def test_what_is_said_of_a_kept_profile(data, tmp_path, monkeypatch):
     other = write(path.with_name(f"{unicodedata.normalize('NFD', 'été')}.toml"), "")
     assert said() == kept  # which of the two files it was cannot be told
     other.unlink()
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        assert said() == changed
     path.rename(path.with_name("show.toml"))
     assert said() == kept
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "another machine's"))
@@ -224,7 +238,8 @@ def test_the_profiles_are_not_read_for_a_project_that_keeps_none(data, tmp_path,
     def read():
         raise AssertionError("the profiles are read")
     monkeypatch.setattr(profiles, "_files", read)
-    for project, name in (({}, None), ({"profile": {"name": "podcast", "settings": VALUES}}, profiles.NONE)):
+    for project, name in (({}, None), ({"profile": None}, None),
+                          ({"profile": {"name": "podcast", "settings": VALUES}}, profiles.NONE)):
         chosen = profiles.in_effect(tmp_path / "project", project, name)
         assert chosen == settings.Chosen(settings.DEFAULTS, {}, None)
         assert profiles.told(chosen) == [] and profiles.changed_since(chosen) is None
@@ -378,7 +393,14 @@ def test_another_video_in_the_folder_does_not_take_its_profile(run, podcast):
     run.messages.clear()
     run(source=run.video("videos/other.mp3"), out=folder, speakers=False)
     assert "profile" not in project(folder) and prompts(run) == [" Zorblat, Quibbix", None]
-    assert run.messages[0] == "extracting the audio (0.2 min)"
+    assert run.messages[:2] == [
+        f"the project in {folder} is of another video, or of this one under another name: its profile podcast is not "
+        'taken; transcribe with --profile "podcast" to take it', "extracting the audio (0.2 min)"]
+    # Not said of a profile that was chosen, nor once the folder is this video's
+    for options in ({"profile": profiles.NONE}, {}):
+        run.messages.clear()
+        run(source=run.video("videos/other.mp3"), out=folder, speakers=False, **options)
+        assert not [message for message in run.messages if "podcast" in message]
 
 
 def test_the_videos_own_file_wins_over_a_profile_given_now_and_the_run_says_so(run, podcast):

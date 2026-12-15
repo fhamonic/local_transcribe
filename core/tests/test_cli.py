@@ -51,6 +51,7 @@ def stub(monkeypatch, tmp_path):
     (["--model", "silero-v6.2.0"], "argument --model: invalid choice: 'silero-v6.2.0'"),
     (["--profile", "podcast", "--no-profile"], "argument --no-profile: not allowed with argument --profile"),
     (["--profile="], "argument --profile: a profile's name is wanted"),
+    (["--profile", " "], "argument --profile: a profile's name is wanted"),
 ])
 def test_bad_options_are_usage_errors(stub, capsys, option, message):
     with pytest.raises(SystemExit) as e:
