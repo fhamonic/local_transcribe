@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import models, proc, steps
+from local_transcribe import models, proc, steps, whisper
 from local_transcribe.pipeline import logfiles, protected_exports
 
 # As the whisper.cpp builds ship them: whisper-vulkan-win-x64 and the Linux build
@@ -70,6 +70,21 @@ def test_the_nemo_engine_key_on_windows_holds_the_dlls_beside_the_exe(tmp_path):
     assert key["file"] == "nemo-speech.exe"
     assert [entry["file"] for entry in key["libraries"]] == ["ggml.dll", "llama.dll", "msvcp140.dll",
                                                             "nemo_speech_asr.dll"]
+
+
+def test_a_prompt_is_in_the_transcription_key_by_its_text_and_rule():
+    def parameters(*prompt: str) -> dict:
+        key = steps.transcribe("ab" * 32, {"file": "whisper-server"}, "large-v3", "silero-v6.2.0", "auto", *prompt)
+        return key["parameters"]
+    # Written out, as golden/step_keys.json has the one without a prompt: a change here transcribes again every video
+    # that was given a prompt
+    assert parameters("Zorblat, l'été") == {"language": "auto", "request": {
+        "response_format": "verbose_json", "beam_size": "5", "temperature": "0.0", "temperature_inc": "0.4",
+        "entropy_thold": "2.20", "logprob_thold": "-0.8", "no_speech_thold": "0.4", "max_context": "prompt+1",
+        "suppress_nst": "true", "split_on_word": "true", "vad": "true", "vad_threshold": "0.6",
+        "vad_min_silence_duration_ms": "500", "vad_max_speech_duration_s": "20", "vad_speech_pad_ms": "400",
+        "max_len": "1", "prompt": "Zorblat, l'été", "carry_initial_prompt": "true"}}
+    assert parameters("") == parameters() == {"language": "auto", "request": whisper.TRANSCRIBE}
 
 
 def test_the_diarize_key_changes_with_the_audio_engine_model_and_preset_only(tmp_path, monkeypatch):

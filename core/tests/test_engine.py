@@ -1,5 +1,7 @@
 """With a real whisper-server: the three failures Milestone 0 found on an AMD machine (PLAN.md 3.6), and the command
 line end to end. Skipped without LT_WHISPER_SERVER and LT_MODELS_DIR (see conftest.py)."""
+import re
+import runpy
 import socket
 import threading
 from http.server import HTTPServer
@@ -7,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper
+from local_transcribe import cli, http, media, supervisor, transcript, vulkan, whisper, whisper_prompt
 from conftest import ENGINE_MODEL, VAD_MODEL
 from conftest import ffmpeg_or_skip
 from test_supervisor import Impostor, taken_first
@@ -115,6 +117,41 @@ def test_another_program_answering_on_the_port_is_not_taken_for_the_engine(engin
     finally:
         impostor.shutdown()
         impostor.server_close()
+
+
+def test_a_prompt_is_counted_as_whisper_server_counts_it(engine, tmp_path, jfk_wav):
+    """whisper-server drops the beginning of a prompt longer than max_context allows, and ignores it all at 0, with no
+    error either time. Counted right, the prompt is whole in the request, and it changes what is written."""
+    vocabulary = runpy.run_path(str(Path(__file__).parent / "tools/make_vocabulary.py"))["vocabulary"]
+    assert {*vocabulary(engine[1] / ENGINE_MODEL)} - {b""} == whisper_prompt._vocabulary()[0]
+    # The longest words allowed, of 100 letters and of 300 bytes: std::regex, which finds the words, is recursive
+    longest = f"L'été déjà, {('Zorblat' * 15)[:100]} {('日本語' * 34)[:100]}"
+    longest += " x" * (whisper_prompt.MAX_TOKENS - whisper_prompt.tokens(longest))
+    assert whisper_prompt.error(longest) is None and whisper_prompt.tokens(longest) == whisper_prompt.MAX_TOKENS
+    srv = start(engine, supervisor.ladder(engine[0], lister=vulkan.list_devices), tmp_path)
+
+    def asked(request) -> tuple[dict, str]:
+        """The answer, and the lines of the log since the request."""
+        at = whisper.log_size(srv.log_path)
+        return request(), whisper.log_since(srv.log_path, at)
+
+    def heard(prompt: str) -> str:
+        result, log = asked(lambda: whisper.transcribe(srv.url, jfk_wav, "en", srv.log_path, prompt=prompt))
+        assert whisper.vad_speech(log) and not whisper.prompt_cut(log)
+        return transcript.join(w.text for w in transcript.whisper_words(result))
+
+    try:
+        for text in ("Zorblat, Quibbix, Trellum", "L'été déjà, Émission nº 2", "日本 ♪", longest):
+            # With room for one token, the server logs how many there are
+            fields = {**whisper.TRANSCRIBE, **whisper_prompt.fields(text), "max_context": "2", "vad": "false"}
+            _, log = asked(lambda: whisper._post(srv.url, fields, "silence.wav", supervisor.silence_wav(), 600))
+            assert whisper.prompt_cut(log)
+            assert re.findall(r"too long \((\d+) tokens\)", log) == [str(whisper_prompt.tokens(text))], text
+        assert "ask not what your country can do for you" in heard("")
+        assert "ASK NOT WHAT YOUR COUNTRY CAN DO FOR YOU" in heard("AND SO, MY FRIENDS, WE WENT HOME.")
+        assert heard(longest)  # how it is written with so long a prompt differs from one device to another
+    finally:
+        srv.stop()
 
 
 def test_command_line_end_to_end(engine, tmp_path, monkeypatch):

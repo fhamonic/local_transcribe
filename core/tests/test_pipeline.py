@@ -18,7 +18,7 @@ import pytest
 import fake_nemo_speech
 import fake_whisper_server
 from local_transcribe import (fileio, media, models, pipeline, proc, settings, supervisor, text, voiceprint, vulkan,
-                              whisper)
+                              whisper, whisper_prompt)
 from local_transcribe.pipeline import protected_exports, render, transcription_step, wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
@@ -372,7 +372,8 @@ def test_each_attempt_starts_the_server_with_its_command_line_and_environment(ru
 
 def test_bad_options_are_refused_before_anything_is_written(run):
     for options, error in (({"device": "gpu:7"}, "no GPU number 7"), ({"device": "gpu0"}, "unknown device"),
-                           ({"model": "silero-v6.2.0"}, "unknown model"), ({"language": "de"}, "unknown language")):
+                           ({"model": "silero-v6.2.0"}, "unknown model"), ({"language": "de"}, "unknown language"),
+                           ({"prompt": "Zorblat\0"}, "unusable prompt: no control character may be in it")):
         with pytest.raises((ValueError, RuntimeError), match=error):
             run(**options)
     with pytest.raises(FileNotFoundError):
@@ -648,6 +649,22 @@ def test_a_changed_model_language_parameter_or_engine_transcribes_again(run, mon
     p = project(folder)
     assert p["reused"] == ["audio", "diarize"] and p["id"] == first["id"]
     assert whisper_json(folder)["steps"]["transcribe"] == p["steps"]["transcribe"] != first["steps"]["transcribe"]
+
+
+def test_the_prompt_is_sent_whole_and_alone_and_only_to_the_transcription(run):
+    folder = run(prompt=" Zorblat,\n l'été ", speakers=False)
+    warm_up, detection, transcription = (r["fields"] for r in run.records("request"))
+    assert not {"prompt", "carry_initial_prompt"} & {*warm_up, *detection}
+    record = whisper_json(folder)["steps"]["transcribe"]
+    count = record["prompt_tokens"]
+    assert count == whisper_prompt.tokens("Zorblat, l'été")
+    assert transcription == {**whisper.TRANSCRIBE, "language": "en", "prompt": " Zorblat, l'été",
+                             "carry_initial_prompt": "true", "max_context": str(count + 1)}
+    assert record["parameters"]["request"]["prompt"] == "Zorblat, l'été"
+    run(prompt="Zorblat, l'été", speakers=False)  # the same prompt, in its one form
+    assert len(run.records("started")) == 1 and "transcribe" in project(folder)["reused"]
+    run(speakers=False)
+    assert run.records("request")[-1]["fields"] == {**whisper.TRANSCRIBE, "language": "en"}
 
 
 def replace_with_a_tone(path: Path) -> None:

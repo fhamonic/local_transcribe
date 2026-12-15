@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import media, models, proc, steps, supervisor, vulkan, whisper
+from local_transcribe import media, models, proc, steps, supervisor, vulkan, whisper, whisper_prompt
 from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
@@ -52,12 +52,12 @@ class Transcription:
     have failed again, and redone when one works."""
 
     def __init__(self, server_bin: Path, attempts: list[supervisor.Attempt], model: str, fetch, logs: Path, report,
-                 key, stored, keep: list[Path], progress=None):
+                 key, stored, keep: list[Path], progress=None, prompt: str = ""):
         """`key(model)` is the step key a result of `model` gets; `stored(key)` the (whisper.json content, record) that
-        has it, or None; `keep` the log folders logfiles.clear_logs() spares."""
+        has it, or None; `keep` the log folders logfiles.clear_logs() spares; `prompt` is the one `key` has."""
         self.server_bin, self.attempts, self.model, self.fetch = server_bin, attempts, model, fetch
         self.logs, self.report, self.progress = logs, report, progress
-        self.key, self.stored, self.keep = key, stored, keep
+        self.key, self.stored, self.keep, self.prompt = key, stored, keep, prompt
         self.failures: list[str] = []  # what failed on the way, for project.json
         self.detection: whisper.Detection | None = None
         self.unclear: str | None = None  # the warning this run's detection gave
@@ -96,7 +96,8 @@ class Transcription:
                 step = "transcription"
                 on_progress = self.progress and (lambda p: self.progress("transcribing", p))
                 t = time.monotonic()
-                result = whisper.transcribe(server.url, wav, language, server.log_path, on_progress=on_progress)
+                result = whisper.transcribe(server.url, wav, language, server.log_path, on_progress=on_progress,
+                                            prompt=self.prompt)
                 return result, self.record(model, server, language, time.monotonic() - t), True
             except Exception as e:
                 reason = _device_failure(e, server)
@@ -125,6 +126,7 @@ class Transcription:
                                        if detection else {}),
             "language_clear": detection.clear if detection is not None else None,  # None: chosen by the user
             "seconds": round(took, 1),
+            **({"prompt_tokens": whisper_prompt.tokens(self.prompt)} if self.prompt else {}),
         }
 
     @staticmethod

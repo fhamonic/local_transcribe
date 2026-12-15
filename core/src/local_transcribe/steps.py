@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from local_transcribe import media, models, whisper
+from local_transcribe import media, models, whisper, whisper_prompt
 
 KEY = ("input", "engine", "model", "parameters")
 
@@ -63,15 +63,15 @@ def nemo_engine(binary: Path) -> dict:
     return {**_file(binary), "libraries": [_file(p) for p in libraries]}
 
 
-def transcribe(pcm_sha256: str, engine: dict, model: str, vad_model: str, language: str) -> dict:
+def transcribe(pcm_sha256: str, engine: dict, model: str, vad_model: str, language: str, prompt: str = "") -> dict:
     """The transcription's key. `model` is a manifest name, never "auto": with "auto" the device decides it.
-    `language` is the one asked, "auto" included."""
+    `language` is the one asked, "auto" included; `prompt` is as whisper_prompt.normalised() gives it."""
     manifest = models.manifest()
     return {"input": {"pcm_sha256": pcm_sha256},
             "engine": engine,
             "model": {"name": model, "sha256": manifest[model]["sha256"], "dtw": manifest[model]["dtw"],
                       "vad": {"name": vad_model, "sha256": manifest[vad_model]["sha256"]}},
-            "parameters": {"language": language, "request": whisper.TRANSCRIBE}}
+            "parameters": {"language": language, "request": {**whisper.TRANSCRIBE, **whisper_prompt.keyed(prompt)}}}
 
 
 def diarize(pcm_sha256: str, engine: dict, model: str, preset: str) -> dict:

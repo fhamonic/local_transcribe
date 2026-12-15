@@ -200,6 +200,32 @@ def test_detection_without_speech_drops_the_previous_requests_probabilities(stub
     assert detection == stale and detection.clear
 
 
+# As whisper-server at 140136e writes them
+VAD_LOG = """whisper_vad: detected 2 speech segments
+whisper_vad: Including segment 0: 0.00 - 2.74 (duration: 2.74)
+whisper_vad: Including segment 1: 62.90 - 3661.01 (duration: 3598.11)
+whisper_vad: vad_segment_info: orig_start: 0.00, orig_end: 2.64, vad_start: 0.00, vad_end: 2.64
+whisper_vad: vad_segment_info: orig_start: 62.90, orig_end: 3661.01, vad_start: 2.84, vad_end: 3600.95
+"""
+CUT_LOG = "whisper_full_with_state: initial prompt is too long (224 tokens), will use only the last 223 tokens\n"
+
+
+def test_the_speech_vad_found_and_a_cut_prompt_are_read_in_the_log(tmp_path):
+    log = tmp_path / "whisper-server.log"
+    assert whisper.log_size(log) == 0 and whisper.log_since(log, 0) == ""
+    # An earlier request's lines, a language detection's say, are not this one's
+    earlier = VAD_LOG.replace("62.90", "30.00")
+    for line_end in ("\n", "\r\n"):
+        for before, since in ((earlier + CUT_LOG, VAD_LOG), (earlier, VAD_LOG + CUT_LOG)):
+            log.write_bytes(before.replace("\n", line_end).encode())
+            start = whisper.log_size(log)
+            with open(log, "ab") as f:
+                f.write(since.replace("\n", line_end).encode())
+            read = whisper.log_since(log, start)
+            assert whisper.vad_speech(read) == [(0, 2640), (62_900, 3_661_010)]
+            assert whisper.prompt_cut(read) is (CUT_LOG in since)
+
+
 def test_pick_language_does_not_guess():
     assert whisper.pick_language({"fr": 0.3, "en": 0.6, "de": 0.9}) == "en"
     for probabilities in ({}, {"de": 0.97, "es": 0.02}):

@@ -24,8 +24,9 @@
 .PARAMETER Core
     The zip of the core to test, in C:\m0, where the step files copies it from the shared folder if SHA256SUMS.txt
     lists it. By default core.zip: the core\ folder of the commit this script comes from (git archive --format=zip
-    <commit> core), the core that ExpectUnit's default is for. Another core needs its own line, as branch m2's does:
-        -Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected'
+    <commit> core), the core that the defaults of ExpectUnit and ExpectEngine are for. Another core needs its own, as
+    branch m2's does:
+        -Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected' -ExpectEngine '14 passed'
 
 .PARAMETER Only
     The steps to run, by name, in their own order: files, setup, unit, engine, devices, sample, close, kill, ctrlc,
@@ -35,6 +36,9 @@
 .PARAMETER ExpectUnit
     The start of the unit tests' last line, for the step unit: by default the line predicted for the core of this
     script's commit by core\tests\tools\wincount.py (WINDOWS_TEST.md, section 7, step 4).
+
+.PARAMETER ExpectEngine
+    The start of the engine tests' last line, for the step engine (WINDOWS_TEST.md, section 7, step 5).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1
@@ -48,8 +52,8 @@ param(
     [string]$Core = 'core.zip',
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
-    [string]$ExpectUnit = '836 passed, 265 skipped, 14 deselected',
-    [string]$ExpectEngine = '14 passed'
+    [string]$ExpectUnit = '838 passed, 266 skipped, 15 deselected',
+    [string]$ExpectEngine = '15 passed'
 )
 
 $ErrorActionPreference = 'Stop'

@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from local_transcribe import (__version__, edits, fileio, library, media, models, paths, settings, steps,
-                              supervisor, transcript, vulkan, whisper)
+                              supervisor, transcript, vulkan, whisper, whisper_prompt)
 from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
                                        voiceprints_step)
 
@@ -24,7 +24,8 @@ def video_settings(source: Path, out_dir: Path | None = None, report=print) -> t
 
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
                      language: str = "auto", device: str = "auto", report=print, progress=None,
-                     redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True) -> Path:
+                     redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True,
+                     prompt: str = "") -> Path:
     """Transcribes `source` into its project folder (`out_dir`, or project_folder()'s default), and with `speakers`
     finds who speaks when with nemo-speech `nemo_bin` (None: not installed); returns the path of the subtitles.
     `report(message)` gets each step; `progress(what, percent)`, if given, the progress of downloads and of the
@@ -35,13 +36,17 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     the voiceprints naming needs, which are made in memory only (voiceprints_step.for_naming()). The subtitles and the
     text (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to
     this diarization, else by voice from the voice library, which is read and never created here (render.render()).
-    The settings that shape them are video_settings()'s; each value changed from its default is reported."""
+    The settings that shape them are video_settings()'s; each value changed from its default is reported. `prompt`,
+    the names and terms of the video, is given to Whisper to copy (whisper_prompt.py)."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in models.whisper_models():
         raise ValueError(f"unknown model {model!r}: use auto or one of {', '.join(models.whisper_models())}")
     if language != "auto" and language not in whisper.LANGUAGES:
         raise ValueError(f"unknown language {language!r}: use auto or one of {', '.join(whisper.LANGUAGES)}")
+    prompt = whisper_prompt.normalised(prompt)
+    if (wrong := whisper_prompt.error(prompt)) is not None:
+        raise ValueError(f"unusable prompt: {wrong}")
     # Read before anything is written: a settings file or an edits.json that cannot be used ends the run here
     folder, chosen = video_settings(source, out_dir, report)
     stat = source.stat()
@@ -105,13 +110,13 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     earlier_record = steps.stored(earlier_result, "transcribe") or {}
     engine = transcription_step.Transcription(
         server_bin, attempts, model, fetch, logs, report,
-        key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked),
+        key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked, prompt),
         stored=lambda expected: None if redo else transcription_step.stored_transcription(earlier_result, expected),
         # whisper.json's and project.json's: after a run stopped between their writes, they name different results;
         # without a record (Milestone 1, or whisper.json deleted), only project.json names one
         keep=(logfiles.result_logs(earlier_record.get("device"), logs, folder)
               + logfiles.result_logs(earlier.get("engine"), logs, folder)),
-        progress=progress)
+        progress=progress, prompt=prompt)
     result, record, made = engine.run(wav, language, warn)
     if made:
         seconds["transcription"] = record["seconds"]

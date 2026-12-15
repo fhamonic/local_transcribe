@@ -7,7 +7,7 @@ import time
 import wave
 from pathlib import Path
 
-from local_transcribe import http, media
+from local_transcribe import http, media, whisper_prompt
 
 
 def cpu_threads() -> int:
@@ -66,11 +66,11 @@ def detect_language(url: str, wav: Path, log_path: Path | None = None, *, second
                     timeout: float = 600) -> Detection:
     """The language of the speech in the first `seconds` of `wav`. Pass the server's log: when VAD finds no speech the
     server answers with the probabilities of its previous request, and only its log tells them apart."""
-    start = _size(log_path)
+    start = log_size(log_path)
     result = _post(url, {"detect_language": "true", "response_format": "verbose_json", **_VAD}, wav.name,
                    _head(wav, seconds), timeout)
     probabilities = result.get("language_probabilities") or {}
-    if log_path and "auto-detected language" not in _log_since(log_path, start):
+    if log_path and "auto-detected language" not in log_since(log_path, start):
         probabilities = {}
     return Detection(probabilities, max(probabilities.get(lang, 0.0) for lang in LANGUAGES) >= CLEAR)
 
@@ -93,26 +93,27 @@ class Stalled(RuntimeError):
 
 
 def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None, on_progress=None,
-               timeout: float = 24 * 3600, stall_s: float | None = None) -> dict:
+               timeout: float = 24 * 3600, stall_s: float | None = None, prompt: str = "") -> dict:
     """The verbose_json result for `wav` in `language`. on_progress(0) is called once the request is sent. With
     `log_path` (the server's log, written with --print-progress), on_progress(percent) follows the server, and
     Stalled is raised when the percentage has not moved for `stall_s`; the caller then stops the server, which ends the
     request. The server prints every 5% of the audio, so by default `stall_s` is STALL_S, or a 5% step at half real
     time when that is longer (audio over 3 h 20 min). Until the first percentage, the limit is the whole file at half
     real time: that line comes only after VAD, the mel and 5% of the decoding, and a server whose stderr is buffered
-    (a file on Windows may be) prints none before it ends."""
+    (a file on Windows may be) prints none before it ends. `prompt` is as whisper_prompt.normalised() gives it."""
     result, error = {}, []
 
     def post():
         try:
-            result.update(_post(url, {**TRANSCRIBE, "language": language}, wav.name, wav, timeout))
+            fields = {**TRANSCRIBE, "language": language, **whisper_prompt.fields(prompt)}
+            result.update(_post(url, fields, wav.name, wav, timeout))
         except BaseException as e:  # noqa: BLE001  re-raised in the caller's thread
             error.append(e)
 
     if log_path and stall_s is None:
         stall_s = max(STALL_S, media.wav_seconds(wav) / 10)
     first_s = max(stall_s, 2 * media.wav_seconds(wav)) if log_path else None
-    start = _size(log_path)
+    start = log_size(log_path)
     thread = threading.Thread(target=post, daemon=True)
     thread.start()
     if on_progress:
@@ -122,7 +123,7 @@ def transcribe(url: str, wav: Path, language: str, log_path: Path | None = None,
         thread.join(_POLL_S)
         if not log_path:
             continue
-        found = _PROGRESS.findall(_log_since(log_path, start))
+        found = _PROGRESS.findall(log_since(log_path, start))
         if found and int(found[-1]) != last:
             last, moved, printed = int(found[-1]), time.monotonic(), True
             if on_progress:
@@ -156,13 +157,28 @@ def _head(wav: Path, seconds: float) -> bytes:
     return buf.getvalue()
 
 
-def _size(log_path: Path | None) -> int:
+def log_size(log_path: Path | None) -> int:
+    """The length of the server's log now: from there, log_since() gives the next request's lines."""
     return log_path.stat().st_size if log_path and log_path.exists() else 0
 
 
-def _log_since(log_path: Path, start: int) -> str:
+def log_since(log_path: Path, start: int) -> str:
     if not log_path.exists():
         return ""
     with open(log_path, encoding="utf-8", errors="replace") as f:
         f.seek(start)
         return f.read()
+
+
+_VAD_SPEECH = re.compile(r"vad_segment_info: orig_start: ([\d.]+), orig_end: ([\d.]+)")
+
+
+def vad_speech(log: str) -> list[tuple[int, int]]:
+    """The speech VAD found, each stretch's start and end in ms, as `log` lists it. The language detection lists the
+    first minutes' too: `log` must start at the transcription's request."""
+    return [(round(1000 * float(start)), round(1000 * float(end))) for start, end in _VAD_SPEECH.findall(log)]
+
+
+def prompt_cut(log: str) -> bool:
+    """Whether the server says in `log` that it dropped the beginning of the prompt."""
+    return "initial prompt is too long" in log
