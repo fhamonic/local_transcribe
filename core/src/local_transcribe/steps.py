@@ -74,6 +74,21 @@ def transcribe(pcm_sha256: str, engine: dict, model: str, vad_model: str, langua
             "parameters": {"language": language, "request": {**whisper.TRANSCRIBE, **whisper_prompt.keyed(prompt)}}}
 
 
+def asked_otherwise(record, now) -> dict[str, tuple[str, str]]:
+    """What `now` (settings.Transcribe) asks that the transcription of `record` was not made with: {"language", "model"
+    or "prompt": (asked now, asked then)}. A model of "auto" never differs, the device deciding which it is. `record` is
+    a file's content, which a hand may have changed: what it does not say is left out."""
+    def part(data, name: str) -> dict:
+        found = data.get(name) if isinstance(data, dict) else None
+        return found if isinstance(found, dict) else {}
+    parameters = part(record, "parameters")
+    request = part(parameters, "request")
+    then = {"language": parameters.get("language"), "model": part(record, "model").get("name"),
+            "prompt": request.get("prompt", "") if request else None}
+    return {key: (getattr(now, key), made) for key, made in then.items()
+            if isinstance(made, str) and getattr(now, key) != made and (key, getattr(now, key)) != ("model", "auto")}
+
+
 def diarize(pcm_sha256: str, engine: dict, model: str, preset: str) -> dict:
     """The diarization's key: `engine` from nemo_engine(), `model` a manifest name. Not the device: results differ
     little from one device to another, and one is not redone because another device happens to work this time."""

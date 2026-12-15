@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe import models, proc, steps, whisper
+from local_transcribe import models, proc, settings, steps, whisper
 from local_transcribe.pipeline import logfiles, protected_exports
 
 # As the whisper.cpp builds ship them: whisper-vulkan-win-x64 and the Linux build
@@ -85,6 +85,26 @@ def test_a_prompt_is_in_the_transcription_key_by_its_text_and_rule():
         "vad_min_silence_duration_ms": "500", "vad_max_speech_duration_s": "20", "vad_speech_pad_ms": "400",
         "max_len": "1", "prompt": "Zorblat, l'été", "carry_initial_prompt": "true"}}
     assert parameters("") == parameters() == {"language": "auto", "request": whisper.TRANSCRIBE}
+
+
+def test_what_a_record_was_asked_is_read_from_any_shape():
+    def asked(language: str = "auto", model: str = "auto", prompt: str = "") -> settings.Transcribe:
+        return settings.Transcribe(language, model, prompt, speakers=True)
+    engine = {"file": "whisper-server"}
+    record = steps.transcribe("ab" * 32, engine, "large-v3", "silero-v6.2.0", "fr", "Zorblat")
+    # record["language"], the one found, is not the one asked
+    assert steps.asked_otherwise({**record, "language": "en"}, asked("fr", prompt="Zorblat")) == {}
+    assert list(steps.asked_otherwise(record, asked(model="large-v3-turbo", prompt="Quibbix")).items()) == [
+        ("language", ("auto", "fr")), ("model", ("large-v3-turbo", "large-v3")), ("prompt", ("Quibbix", "Zorblat"))]
+    without = steps.transcribe("ab" * 32, engine, "large-v3", "silero-v6.2.0", "auto")
+    assert steps.asked_otherwise(without, asked(model="large-v3")) == {}
+    assert steps.asked_otherwise(without, asked(prompt="Zorblat")) == {"prompt": ("Zorblat", "")}
+    # What a damaged record does not say is no difference
+    now = asked("fr", "large-v3-turbo", "Zorblat")
+    for damaged in (None, {}, {"parameters": 3, "model": "x"}, {"parameters": {"request": []}, "model": {"name": None}},
+                    {"parameters": {"language": 3, "request": {"prompt": ["x"]}}}):
+        assert steps.asked_otherwise(damaged, now) == {}
+    assert steps.asked_otherwise({"parameters": {"language": "en"}}, now) == {"language": ("fr", "en")}
 
 
 def test_the_diarize_key_changes_with_the_audio_engine_model_and_preset_only(tmp_path, monkeypatch):

@@ -725,6 +725,47 @@ def replace_with_a_tone(path: Path) -> None:
                     str(path)], check=True)
 
 
+def test_a_run_that_transcribes_again_says_what_changed_for_the_same_audio_only(run):
+    data = run.tmp / "data/settings.toml"
+    data.parent.mkdir()
+    names = "Zorblat, Quibbix, Trellum, Vexilo, Zorblatine, Quibbixette, Trellumine"  # 70 characters
+    data.write_text(f'[transcribe]\nprompt = "{names}"\nlanguage = "fr"\nspeakers = false\n', encoding="utf-8")
+
+    def told(**options) -> list[str]:
+        """What a run says of its settings, and why it transcribes again."""
+        run.messages.clear()
+        run(**options)
+        return [m for m in run.messages if m.startswith(("setting ", "transcribing again"))]
+    cut = f'"{names[:57]}..."'
+    from_file = [f'setting transcribe.language = "fr", from {data}', f"setting transcribe.prompt = {cut}, from {data}",
+                 f"setting transcribe.speakers = false, from {data}"]
+    assert told() == from_file
+    fields = run.records("request")[-1]["fields"]
+    assert (fields["prompt"], fields["language"]) == (f" {names}", "fr")
+    # This run's options win, the default "auto" too, and are not repeated to the user
+    assert told(language="auto", prompt="Zorblat") == [
+        from_file[2], f'transcribing again with language = "auto" (it was "fr") and prompt = "Zorblat" (it was {cut}); '
+                      "Ctrl+C keeps the transcription there is"]
+    assert told(language="auto", prompt="", redo=True) == [from_file[2]]
+    replace_with_a_tone(run.source)
+    assert told() == from_file
+    assert len(run.records("started")) == 4
+
+
+def test_ctrl_c_during_a_new_transcription_keeps_the_one_there_is(run):
+    folder = run(prompt="Zorblat", speakers=False)
+    before = (folder / "whisper.json").read_bytes()
+
+    def ctrl_c(what: str, percent: float) -> None:
+        if what == "transcribing" and percent:
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run(speakers=False, progress=ctrl_c)
+    assert (folder / "whisper.json").read_bytes() == before
+    run(prompt="Zorblat", speakers=False)
+    assert project(folder)["reused"] == ["audio", "transcribe"] and len(run.records("started")) == 2
+
+
 def test_speakers_false_in_a_settings_file_finds_none_and_the_option_wins(run):
     folder = run.source.parent / "talk.mp3.transcript"
     folder.mkdir()

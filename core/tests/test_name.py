@@ -109,6 +109,27 @@ def test_name_right_after_transcribe_changes_no_file_and_says_nothing_new(made, 
     assert state(made) == before and stand_in == []
 
 
+def test_name_never_records_or_applies_a_prompt_the_words_were_not_made_with(made, capsys, tmp_path):
+    before = state(made)
+    data, own = tmp_path / "data/settings.toml", made / settings.FILE
+    data.write_text('[transcribe]\nlanguage = "auto"\nmodel = "large-v3-turbo"\nspeakers = false\n', encoding="utf-8")
+    own.write_text('[transcribe]\nprompt = "Zorblat"\n', encoding="utf-8")
+    waits = "waits for the next transcribe: the words were made with"
+    assert command(capsys, "name", made) == (0, [
+        f'setting transcribe.model = "large-v3-turbo", from {data}, {waits} "large-v3"',
+        f'setting transcribe.prompt = "Zorblat", from {own}, {waits} ""', files_line(made)])
+    own.unlink()
+    assert state(made) == before
+    # Words made with an option given for one run: no setting waits, but where a file says otherwise
+    for name in ("whisper.json", "project.json"):
+        content = json.loads(read(made / name))
+        content["steps"]["transcribe"]["parameters"]["language"] = "en"
+        fileio.write_json(made / name, content)
+    assert command(capsys, "name", made)[1][0] == f'setting transcribe.language = "auto", from {data}, {waits} "en"'
+    data.unlink()
+    assert command(capsys, "name", made) == (0, [files_line(made)])
+
+
 def test_two_labels_of_one_name_are_one_speaker_in_the_exports_and_transcript_json_keeps_them(made, capsys):
     first = json.loads(read(made / "transcript.json"))
     assert command(capsys, "name", made, "A", "Trellum")[0] == 0

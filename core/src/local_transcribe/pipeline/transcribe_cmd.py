@@ -105,6 +105,11 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     pcm, engine_key = audio["output"]["pcm_sha256"], steps.engine(server_bin)
     earlier_result = fileio.read_json(json_path)
     earlier_record = steps.stored(earlier_result, "transcribe") or {}
+    if not redo and earlier_record.get("input") == {"pcm_sha256": pcm}:
+        changed = [f"{key} = {settings.brief(now)} (it was {settings.brief(then)})"
+                   for key, (now, then) in steps.asked_otherwise(earlier_record, asked).items()]
+        if changed:
+            report(f"transcribing again with {' and '.join(changed)}; Ctrl+C keeps the transcription there is")
     engine = transcription_step.Transcription(
         server_bin, attempts, asked.model, fetch, logs, report,
         key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked.language,
