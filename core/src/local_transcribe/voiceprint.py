@@ -13,7 +13,7 @@ from pathlib import Path
 MODEL = "wespeaker-resnet34-lm"  # its name in models.json
 # The model and the features: a voiceprint made under another recipe is never compared with these
 RECIPE = "wespeaker-resnet34-lm@7bb2f06e/fbank80-hamming-cmn/1"
-RULES = 1  # the version of the rules that choose the pieces, below: part of the step's key
+RULES = 1  # the version of the rules that choose the pieces, below: a library sample of other rules is made again
 SR = 16000
 FPS = 100  # frames per second: times are counted in 10 ms frames
 HOP = SR // FPS  # samples per frame
@@ -215,8 +215,8 @@ class Embedder:
 
     @staticmethod
     def versions() -> dict:
-        """The versions of the packages that make voiceprints, for the step's key. Raises VoicesUnavailable when one is
-        missing or cannot be loaded."""
+        """The versions of the packages that make voiceprints. Raises VoicesUnavailable when one is missing or cannot be
+        loaded."""
         np, knf, ort = _packages()
         return {"onnxruntime": ort.__version__, "kaldi-native-fbank": knf.__version__, "numpy": np.__version__}
 
