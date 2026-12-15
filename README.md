@@ -74,7 +74,7 @@ without words, but misses smaller losses. Leave it out when every word matters.
 prints its path: uncomment the lines you want. Then `local-transcribe transcribe talk.mp4 --profile podcast`. The
 project keeps the values it took: changing the profile later changes nothing in it until you give `--profile` again.
 `local-transcribe profiles` lists the profiles. None comes with the program; here are three to copy, each a file of its
-own:
+own in the data folder's `profiles/`:
 
 ```toml
 # podcast.toml: a show, with its names
