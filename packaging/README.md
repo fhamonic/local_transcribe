@@ -55,7 +55,7 @@ bundle's programs load.
 
 GitHub cannot build the Windows bundle: that takes a whisper-server which is published nowhere, and a licence of Visual
 Studio. So the bundles built on your computer go into a draft release, which only people who can write to the repository
-see; GitHub's machines try those very files; and you publish them. For version 0.1.0:
+see; GitHub's machines try those very files; and you publish them. For version 0.2.0:
 
 1. Try a Windows bundle on a Windows 11, and on a 10 if you can: GitHub's machines are Windows Server, without a
    graphics card. Drop a video on the program, let it run on the graphics card, make a voiceprint. Then write in
@@ -65,11 +65,11 @@ see; GitHub's machines try those very files; and you publish them. For version 0
 
    ```sh
    cd dist
-   gh release create v0.1.0 SHA256SUMS $(cut -c67- SHA256SUMS) --repo OWNER/NAME --target "$(git rev-parse HEAD)" \
-     --draft --prerelease --title "local-transcribe 0.1.0" --notes-file RELEASE_NOTES.md
+   gh release create v0.2.0 SHA256SUMS $(cut -c67- SHA256SUMS) --repo OWNER/NAME --target "$(git rev-parse HEAD)" \
+     --draft --prerelease --title "local-transcribe 0.2.0" --notes-file RELEASE_NOTES.md
    ```
 
-3. On GitHub: Actions, [package-cli](../.github/workflows/package-cli.yml), Run workflow, with the tag `v0.1.0`. It
+3. On GitHub: Actions, [package-cli](../.github/workflows/package-cli.yml), Run workflow, with the tag `v0.2.0`. It
    checks the draft's files against `SHA256SUMS`, runs smoke_test.py on several versions of Linux and Windows, on
    Windows first with Microsoft's runtime taken out of System32, where most computers have it, and builds Linux's bundle
    again from public inputs, which must give the same sha256. It publishes nothing, and needs the release

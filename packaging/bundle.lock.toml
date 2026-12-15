@@ -242,8 +242,8 @@ drop_named = { numpy = ["tests", "*.a", "*.lib"] }
 # launcher/build.sh makes the Windows launcher with Ubuntu 22.04's gcc-mingw-w64-x86-64 10.3.0-14ubuntu1+24.3. The
 # core's version is written in the program, so each version has its own sha256: the build prints it when it differs.
 [launcher]
-version = "0.1.0"
-sha256 = "ab49c179a6304b935b90a33cde4dfa9142de8d9104b075f6c4c6cc97b079be48"
+version = "0.2.0"
+sha256 = "8b772425a8d728c1803e6c21db9d045564e0af1d1c39d95ab0aeb4235be03056"
 
 # What the files of the Windows bundle are held to
 [windows]
