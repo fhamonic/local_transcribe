@@ -8,6 +8,7 @@ runtime.
 |---|---|
 | [bundle.lock.toml](bundle.lock.toml) | every input with its address and its sha256, what is left out of each, the licence texts, and the DLLs a Windows bundle may hold or need |
 | [requirements-linux.lock](requirements-linux.lock), [requirements-win.lock](requirements-win.lock) | the wheels |
+| [requirements-tests.lock](requirements-tests.lock) | pytest, for smoke_test.py |
 | [build_bundle.py](build_bundle.py) | builds both bundles, on Linux |
 | [smoke_test.py](smoke_test.py) | tries a bundle, on its own system |
 | [launcher/](launcher/) | what the user starts: a shell script, and a small C program for Windows |
@@ -39,7 +40,8 @@ python3 packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --model
 ```
 
 It takes the archive, unpacks it in a folder with a difficult name, and runs the commands, the unit tests and a
-transcription on the CPU with what is in the bundle. The first run downloads 1 GB of models into `--models`.
+transcription on the CPU with what is in the bundle. The system must have what the bundle's `README.txt` asks for. The
+first run downloads 1 GB of models into `--models`.
 
 The workflow [package-cli.yml](../.github/workflows/package-cli.yml), started by hand, does both on clean machines, on
 Linux and Windows.

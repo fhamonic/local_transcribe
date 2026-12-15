@@ -6,16 +6,20 @@ It checks the archive against its bundle.json, unpacks it in a folder with a dif
 commands, the unit tests with the bundle's own Python, and a transcription on the CPU, twice; then it checks that no
 file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come from the
 repository this script is in, which must be at the bundle's commit. Python 3.10 or newer, standard library only; pytest
-is downloaded, unless --pytest gives a folder that holds it.
+is downloaded, unless --pytest gives a folder that holds it. The system must have what README.txt asks for, on Linux a
+Vulkan driver too, if only mesa-vulkan-drivers without a graphics card.
 
 With --without-vc-runtime, on Windows and as an administrator, it only checks that a computer without Microsoft's Visual
-C++ runtime is told what is missing: it renames the runtime's DLLs in System32, and puts them back."""
+C++ runtime is told what is missing: it renames the runtime's DLLs in System32, and puts them back. Only for a machine
+made to be thrown away: cut short, it leaves a Windows where most programs do not start. It runs only where the variable
+CI is set."""
 import argparse
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -28,8 +32,10 @@ REPOSITORY = Path(__file__).resolve().parent.parent
 WINDOWS = sys.platform == "win32"
 DIFFICULT = "essai é 日本 & 100%"
 MODEL = "large-v3-turbo-q8_0"  # the smallest Whisper model of models.json
+HEARD = ("Americans", "Houston")  # in two_voices.mp3; single words, which no line or subtitle breaks
 RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
 SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+LOADER = not WINDOWS or (SYSTEM32 / "vulkan-1.dll").is_file()  # nemo-speech does not start without it, even for the CPU
 WHERE = """import json
 from local_transcribe import __file__ as core, media, paths
 print(json.dumps({"core": core, "whisper-server": str(paths.whisper_server()), "nemo-speech": str(paths.nemo_speech()),
@@ -79,9 +85,15 @@ def read_archive(archive: Path) -> tuple[str, dict]:
     wrong = differences({p[len(top) + 1:]: sha256(c) for p, c in contents.items()},
                         {p[len(top) + 1:]: target for p, target in links.items()}, bundle)
     check(not wrong, f"its {len(contents)} files and {len(links)} links are those of bundle.json", wrong)
+    check("README.txt" in bundle["files"] and any(p.startswith("licences/") for p in bundle["files"]),
+          "it has a README.txt and licences")
     check(top == f"{bundle['name']}-{bundle['version']}-{bundle['target']}", "bundle.json has the version and the "
                                                                              "system of the archive's name")
     return top, bundle
+
+
+def heed_hangup() -> None:
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)  # ignored under nohup, which fails the test that sends it
 
 
 class Bundle:
@@ -98,7 +110,14 @@ class Bundle:
                 t.extractall(first, filter="data")
         (work / DIFFICULT).mkdir()
         self.root = work / DIFFICULT / top
-        (first / top).rename(self.root)
+        for wait in (1, 2, 4, 8, 0):  # on Windows, a folder cannot move while an antivirus reads a file in it
+            try:
+                (first / top).rename(self.root)
+                break
+            except PermissionError:
+                if not wait:
+                    raise
+                time.sleep(wait)
         self.launcher = self.root / ("local-transcribe.exe" if WINDOWS else "local-transcribe")
         self.python = self.root / ("runtime/python/python.exe" if WINDOWS else "runtime/python/bin/python3.12")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LT_", "PYTHON", "LD_"))}
@@ -111,9 +130,11 @@ class Bundle:
         try:
             done = subprocess.run([str(program), *arguments], capture_output=True, text=True, errors="replace",
                                   stdin=subprocess.DEVNULL, env=env or self.env, cwd=cwd or self.work,
-                                  timeout=60 * minutes)
+                                  timeout=60 * minutes, preexec_fn=None if WINDOWS else heed_hangup)
         except subprocess.TimeoutExpired as e:
             raise Failed(f"{shown} took more than {minutes} minutes") from e
+        except OSError as e:
+            raise Failed(f"cannot run {program}: {e}") from e
         said = done.stdout + done.stderr
         check(done.returncode == code, f"{shown}: exit code {code} after {time.monotonic() - start:.0f} s",
               f"exit code {done.returncode}:\n{said[-5000:]}")
@@ -133,6 +154,21 @@ class Bundle:
             if not p.is_symlink():
                 mode = p.stat().st_mode
                 p.chmod(mode | stat.S_IWUSR if allowed else mode & ~0o222)
+
+
+def check_engines(b: Bundle) -> None:
+    """The engines are those that bundle.json names, by what they say of themselves, and whisper-server has Vulkan."""
+    version = {c["name"]: c["version"] for c in b.description["components"]}
+    info = b.root / "engines/whisper/BUILD_INFO.txt"
+    built = info.read_text(encoding="utf-8-sig") if info.is_file() else "it has no BUILD_INFO.txt"
+    check(f"whisper.cpp {version['whisper-server']}" in built, "whisper-server's version is bundle.json's", built)
+    if LOADER:
+        said = b.run(b.root / f"engines/nemo/bin/nemo-speech{'.exe' if WINDOWS else ''}", "--version")
+        check(f"nemo-speech {version['nemo-speech']}" in said, "nemo-speech's version is bundle.json's", said)
+    if not WINDOWS:  # a Windows without a graphics driver has no Vulkan to load
+        said = b.run(b.root / "engines/whisper/whisper-server", "--help")
+        check("loaded Vulkan backend" in said, "whisper-server can use a GPU: it loads its Vulkan backend",
+              "\n".join(line for line in said.splitlines() if "backend" in line or "vulkan" in line))
 
 
 def check_commands(b: Bundle) -> None:
@@ -159,8 +195,9 @@ def check_unit_tests(b: Bundle, pytest: Path | None) -> None:
     """The suite, with the bundle's Python and core: no other local_transcribe is within its reach."""
     if pytest is None:
         pytest = b.work / "pytest"
-        b.run(Path(sys.executable), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target",
-              str(pytest), "pytest>=8", env=dict(os.environ))
+        b.run(Path(sys.executable), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-deps",
+              "--require-hashes", "--target", str(pytest), "-r", str(REPOSITORY / "packaging/requirements-tests.lock"),
+              env=dict(os.environ))
     core = b.work / "core"
     shutil.copytree(REPOSITORY / "core/tests", core / "tests", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(REPOSITORY / "core/pyproject.toml", core)
@@ -178,13 +215,14 @@ def check_unit_tests(b: Bundle, pytest: Path | None) -> None:
     said = b.run(python, "-m", "pytest", "-q", "-rs", "-m", "not engine", "-p", "no:cacheprovider", cwd=core,
                  env=env, minutes=30)
     last = said.rstrip().splitlines()[-1]
+    script = (REPOSITORY / "tests/windows/run_windows_tests.ps1").read_text(encoding="ascii")
+    expected = re.search(r"\$ExpectUnit = '((\d+) passed, (\d+) skipped, (\d+) deselected)'", script)
     if WINDOWS:
-        script = (REPOSITORY / "tests/windows/run_windows_tests.ps1").read_text(encoding="ascii")
-        expected = re.escape(re.search(r"\$ExpectUnit = '([^']+)'", script)[1])
-    else:
-        expected = r"\d+ passed, \d+ deselected"  # on Linux, nothing is skipped
-    check(re.match(rf"{expected}( in |, \d+ warning)", last), f"the unit tests: {last}",
-          f"expected: {expected}\n{said[-3000:]}")
+        holds = re.match(rf"{expected[1]}( in |, \d+ warning)", last)
+    else:  # what Windows skips runs too, and tests that it does not even collect
+        found = re.match(r"(\d+) passed, (\d+) deselected( in |, \d+ warning)", last)
+        holds = found and int(found[1]) >= int(expected[2]) + int(expected[3]) and found[2] == expected[4]
+    check(holds, f"the unit tests: {last}", f"expected on Windows: {expected[1]}\n{said[-3000:]}")
 
 
 def engines_of(project: dict, step: str, folder: str, bundle: dict) -> bool:
@@ -200,20 +238,21 @@ def check_transcription(b: Bundle) -> None:
     video = folder / "two_voices.mp3"
     shutil.copy(REPOSITORY / "core/tests/fixtures/two_voices.mp3", video)
     command = ("transcribe", str(video), "--device", "cpu", "--model", MODEL)
-    said = b.run(b.launcher, *command, minutes=60)  # a first run downloads the models
+    said = b.run(b.launcher, *command, minutes=20)  # a first run downloads the models
     made = folder / "two_voices.mp3.transcript"
     project = json.loads((made / "project.json").read_text(encoding="utf-8"))
     words = json.loads((made / "transcript.json").read_text(encoding="utf-8"))["words"]
     subtitles = (made / "two_voices.srt").read_text(encoding="utf-8")
     cues = subtitles.count("-->")
     check(len(words) > 20 and cues > 2, f"{len(words)} words, {cues} subtitles", said)
+    check(all(word in subtitles for word in HEARD), "the subtitles say what the voices say", subtitles)
     check(engines_of(project, "transcribe", "whisper", b.description), "whisper-server and its libraries are the "
                                                                        "bundle's")
     steps = ["audio", "transcribe", "diarize"]
-    if WINDOWS and not (SYSTEM32 / "vulkan-1.dll").is_file():
-        # nemo-speech does not start without the graphics driver's loader, even for the CPU
+    if not LOADER:
         check("vulkan-1.dll" in str(project["diarization"].get("error")), "without vulkan-1.dll, the run says why it "
               "has no speakers", said)
+        print("NOT TRIED: nemo-speech, which needs vulkan-1.dll", flush=True)
         steps.remove("diarize")
     else:
         check(project["diarization"].get("labels") == 2, "2 speakers", said)
@@ -257,10 +296,12 @@ def main() -> int:
     p.add_argument("--work", type=Path, required=True, help="a new folder for the test, which is left there")
     p.add_argument("--pytest", type=Path, help="a folder that holds pytest, instead of downloading it")
     p.add_argument("--without-vc-runtime", action="store_true", help="only check what is said without Microsoft's "
-                                                                     "Visual C++ runtime (Windows, administrator)")
+                                                                     "Visual C++ runtime (Windows, administrator, on "
+                                                                     "a machine to be thrown away)")
     args = p.parse_args()
-    if args.without_vc_runtime and not WINDOWS:
-        p.error("--without-vc-runtime is for Windows")
+    if args.without_vc_runtime and not (WINDOWS and os.environ.get("CI")):
+        p.error("--without-vc-runtime takes DLLs out of System32: only for a Windows made to be thrown away, with the "
+                "variable CI set")
     start = time.monotonic()
     try:
         top, description = read_archive(args.archive)
@@ -276,6 +317,7 @@ def main() -> int:
         if args.without_vc_runtime:
             check_without_runtime(b)
         else:
+            check_engines(b)
             check_commands(b)
             check_unit_tests(b, args.pytest and args.pytest.resolve())
             check_transcription(b)
