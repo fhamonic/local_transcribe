@@ -100,6 +100,14 @@ def test_an_engine_that_lacks_the_vulkan_loader_is_told_apart(clean, tmp_path):
         f"{NOT_FOUND}: vcomp140.dll, of Microsoft's Visual C++ runtime. {INSTALL}; and {driver}")
 
 
+@pytest.mark.parametrize("ask", [nemo.version, nemo.list_devices])
+def test_a_nemo_speech_that_does_not_start_for_want_of_the_vulkan_loader_says_so(windows, monkeypatch, tmp_path, ask):
+    monkeypatch.setattr(proc, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0xC0000135, "", ""))
+    (windows.system32 / "vulkan-1.dll").unlink()
+    with pytest.raises(RuntimeError, match="vulkan-1.dll, which the graphics driver installs"):
+        ask(tmp_path / "nemo-speech.exe")
+
+
 def test_in_a_bundle_a_dll_that_is_gone_means_extracting_it_again(clean, bundle, tmp_path):
     server, nemo_speech = bundle / "engines/whisper/whisper-server.exe", bundle / "engines/nemo/bin/nemo-speech.exe"
     assert proc.exit_reason(0xC0000135, server) == f"{NOT_FOUND}. {vcruntime.EXTRACT}"

@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from conftest import NO_EXTRA, ffmpeg_or_skip
+from conftest import NO_EXTRA, ffmpeg_or_skip, make_bundle
 from local_transcribe import (cli, diarize, edits, fileio, library, media, models, naming, paths, pipeline, settings,
                               speakers, srt, transcript, voiceprint)
 from local_transcribe.pipeline import layout, render, voiceprints_step, wording
@@ -428,6 +428,25 @@ def test_a_question_about_a_name_a_shell_would_change_prints_a_command_that_give
 def test_a_bundles_commands_call_its_launcher_which_is_not_on_the_path(monkeypatch, folder, windows, shown):
     monkeypatch.setattr(paths, "app_dir", lambda: PurePosixPath("/home") / folder)
     assert wording.this_program(windows) == shown.format(f"/home/{folder}")
+
+
+def test_in_a_bundle_each_command_printed_outside_a_question_calls_its_launcher_too(made, capsys, tmp_path,
+                                                                                    monkeypatch):
+    bundle = make_bundle(tmp_path / "bundle", monkeypatch)
+    start = f'{wording.this_program()} name "{made}" B'
+    assert str(bundle) in start
+    code, err = command(capsys, "voices", "add", "Trellum", "--project", made, "--speaker", "B")
+    assert (code, err[-1]) == (0, f'to name it there: {start} "Trellum"')
+    unread = tmp_path / f"data/voices/{'f' * 32}.json"  # anyone's
+    unread.write_text("{", encoding="utf-8")
+    code, err = command(capsys, "name", made, "B", "Zorblat")
+    assert code == 0 and [line for line in err if line.endswith(f'once the file is corrected: {start} "Zorblat"')]
+    unread.unlink()
+    fileio.write_json(made / "edits.json", edits.decided(None, turns_sha256(made), "speaker_2", B_TURNS,
+                                                         person="f" * 32, name="Grozzik"))
+    code, err = command(capsys, "voices", "add", "Quibbix", "--project", made, "--speaker", "B")
+    assert code == 1 and err[-1].endswith(f'to register B\'s voice as Quibbix\'s and name B so there: {start} "Quibbix" '
+                                          "--register")
 
 
 def test_decisions_follow_the_speakers_to_another_diarization_and_are_told(made, capsys):

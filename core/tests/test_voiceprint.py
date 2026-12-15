@@ -299,6 +299,17 @@ def test_in_a_bundle_which_has_no_pip_a_missing_package_means_extracting_it_agai
     assert cli.voiceprints_line() == f"voiceprints: numpy is missing. {vcruntime.EXTRACT}"
 
 
+def test_onnxruntimes_telemetry_is_off_before_it_reads_a_model(monkeypatch, tmp_path):
+    asked = []
+    onnxruntime = types.SimpleNamespace(
+        disable_telemetry_events=lambda: asked.append("telemetry off"), SessionOptions=types.SimpleNamespace,
+        InferenceSession=lambda model, **options: asked.append("a session"))
+    monkeypatch.setattr(voiceprint, "_packages", lambda: [None, None, onnxruntime])
+    (tmp_path / "model.onnx").touch()
+    REAL_EMBEDDER(tmp_path / "model.onnx")
+    assert asked == ["telemetry off", "a session"]
+
+
 def test_the_hint_names_the_packages_of_the_voices_extra():
     """pip install "local-transcribe-core[voices]" installs nothing where the core was installed before the extra
     existed: the hint names the extra's packages, as pyproject.toml lists them."""
