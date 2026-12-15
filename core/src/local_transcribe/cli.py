@@ -254,9 +254,9 @@ def show_settings(source: Path | None, out: Path | None, console: Console) -> in
               "before its line and edit its value")
     else:
         print(f"{path}: there already, left as it is")
-    for name, value in settings.flat(chosen.settings).items():
-        origin = chosen.origins.get(name)
-        print(f"{name} = {settings.shown(value)}  ({'default' if origin is None else f'from {origin}'})")
+    for row in settings.view(chosen):
+        origin = "default" if row.origin is None else f"from {row.origin}"
+        print(f"{row.name} = {settings.shown(row.value)}  ({origin})")
     return 0
 
 

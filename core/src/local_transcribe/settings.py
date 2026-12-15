@@ -94,6 +94,25 @@ def flat(settings: Settings) -> dict[str, object]:
     return {f"{section}.{key}": value for section, values in asdict(settings).items() for key, value in values.items()}
 
 
+@dataclass(frozen=True)
+class Row:
+    """A setting in effect, as `local-transcribe settings` shows it."""
+    name: str  # "section.key"
+    value: object
+    origin: Path | None  # the last file that sets it; None: the default
+    range: tuple | None  # the values allowed, from the first to the second included; None for text
+
+
+def view(chosen: Chosen) -> list[Row]:
+    """Every setting of `chosen`, in the order of the sections and keys: its value, the file it comes from and the
+    values allowed."""
+    rows = []
+    for name, value in flat(chosen.settings).items():
+        section, key = name.split(".")
+        rows.append(Row(name, value, chosen.origins.get(name), SECTIONS[section][key].metadata.get("range")))
+    return rows
+
+
 def shown(value) -> str:
     """`value` as a settings file writes it."""
     if isinstance(value, bool):

@@ -99,6 +99,17 @@ def test_the_project_folders_file_wins_over_the_data_folders_and_each_value_name
                                 ("subtitles.max_line", 36, user)]
 
 
+def test_the_view_gives_every_setting_its_value_its_file_and_the_values_allowed(tmp_path):
+    chosen = load(tmp_path, user="[subtitles]\nmax_line = 36\n", project='[speakers]\nname = "Voix {letter}"\n')
+    rows = settings.view(chosen)
+    assert [row.name for row in rows] == list(settings.flat(settings.DEFAULTS))
+    shown = {row.name: (row.value, row.origin, row.range) for row in rows}
+    assert shown["subtitles.max_line"] == (36, tmp_path / "data/settings.toml", (33, 80))
+    assert shown["speakers.name"] == ("Voix {letter}", tmp_path / "project/settings.toml", None)
+    assert shown["voices.name_min_score"] == (0.6, None, (0.3, 0.95))
+    assert [row.origin for row in rows].count(None) == len(rows) - 2
+
+
 def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
     raw = "\ufeff# Notepad's\r\n[speakers]\r\nname = \"Intervenant {letter}\"\r\n[text]\r\n".encode("utf-8")
     chosen = load(tmp_path, project=raw)
