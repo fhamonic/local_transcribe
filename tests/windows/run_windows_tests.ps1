@@ -21,10 +21,20 @@
 .PARAMETER Share
     The shared folder; by default the first drive's \local_transcribe_windows.
 
+.PARAMETER Core
+    The zip of the core to test, in C:\m0, where the step files copies it from the shared folder if SHA256SUMS.txt
+    lists it. By default core.zip: the core\ folder of the commit this script comes from (git archive --format=zip
+    <commit> core), the core that ExpectUnit's default is for. Another core needs its own line, as branch m2's does:
+        -Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected'
+
 .PARAMETER Only
     The steps to run, by name, in their own order: files, setup, unit, engine, devices, sample, close, kill, ctrlc,
     accents, proxy, noexe, missingdll, versions, w4, w1, w2, w3, w5, w6, w7, w8, copy. files and setup are needed
     once per new core; the others then run alone. -Only unit,engine,w1,copy reruns the tests and W1.
+
+.PARAMETER ExpectUnit
+    The start of the unit tests' last line, for the step unit: by default the line predicted for the core of this
+    script's commit by core\tests\tools\wincount.py (WINDOWS_TEST.md, section 7, step 4).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1
@@ -35,7 +45,7 @@
 param(
     [string]$Share = '',
     [string]$M0 = 'C:\m0',
-    [string]$Core = 'core-m2.zip',
+    [string]$Core = 'core.zip',
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
     [string]$ExpectUnit = '830 passed, 265 skipped, 14 deselected',
