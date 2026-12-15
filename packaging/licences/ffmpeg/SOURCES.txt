@@ -2,13 +2,15 @@ Where the source of this ffmpeg is
 ==================================
 
 engines\ffmpeg holds ffmpeg.exe, ffprobe.exe and six DLLs. This project built them from FFmpeg, the SoX Resampler
-library and zlib, and from no other library. They are free software, under the GNU Lesser General Public License,
-version 2.1 or later (LGPL-2.1.txt, beside this file). You may copy, change and pass them on under its terms. They
-come without any warranty. local-transcribe starts them as separate programs, and is itself under another licence, the
-Apache License 2.0.
+library and zlib. Like everything that their compiler makes, they also hold small parts of its runtime: of mingw-w64,
+whose library of threads, winpthreads, is in avutil-61.dll, and of GCC. NOTICES.txt, beside this file, says which.
 
-Their complete source is on the page that offers this bundle for download, next to the bundle: these three archives,
-exactly as their authors published them, and the recipe that built the programs from them.
+They are free software, under the GNU Lesser General Public License, version 2.1 or later (LGPL-2.1.txt, beside this
+file). You may copy, change and pass them on under its terms. They come without any warranty. local-transcribe starts
+them as separate programs, and is itself under another licence, the Apache License 2.0.
+
+Their source is on the page that offers this bundle for download, next to the bundle: these archives, exactly as they
+were published, and the recipe that built the programs.
 
   FFmpeg, release branch 9.1, commit 7f29bba21bd3630cef69bb74ee5e5eda4450410d
     FFmpeg-7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz, 18039978 bytes
@@ -25,6 +27,20 @@ exactly as their authors published them, and the recipe that built the programs 
     sha256 bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
     https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
 
+  mingw-w64 12.0.0, winpthreads included, as Debian 13 compiled it in its package mingw-w64 12.0.0-5
+    mingw-w64_12.0.0.orig.tar.bz2, 10474283 bytes
+    sha256 cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f
+    mingw-w64_12.0.0-5.debian.tar.xz, Debian's changes and how it compiles it, 162596 bytes
+    sha256 27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba
+    https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/m/mingw-w64/
+
+What comes from GCC is two small files and seven functions. GCC's licence lets a program hold them without offering
+their source (GCC-RUNTIME-LIBRARY-EXCEPTION-3.1.txt), and it is not on that page. It is that of Debian's packages
+gcc-14 14.2.0-19 and gcc-mingw-w64 27:
+
+    https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/g/gcc-14/
+    https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/g/gcc-mingw-w64/
+
 The recipe is the files Dockerfile, build.sh and sources.sha256, beside this file. The Dockerfile makes an image with
 the compilers, build.sh compiles in it, and its first lines give the two commands. Run again, it gave the same
 programs, byte for byte.
@@ -36,4 +52,4 @@ You may use an ffmpeg of your own instead: replace the files of engines\ffmpeg, 
 the folder that holds yours. It needs the SoX resampler (--enable-libsoxr).
 
 If you pass these programs on, pass on this folder with them. The licence also asks you to offer their source from the
-same place: the three archives and the recipe.
+same place: the archives above and the recipe.

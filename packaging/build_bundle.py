@@ -91,14 +91,15 @@ def sources(lock: dict, *targets: str) -> list[dict]:
 
 
 def check_sources(lock: dict) -> None:
-    """The licence of ffmpeg asks for its very source: the archives of the lock file are those that the recipe compiles,
-    and those that the bundle's text names."""
-    attached, version = sources(lock, WINDOWS), the_input(lock, "ffmpeg", WINDOWS)["version"]
-    compiled = (HERE / "ffmpeg/sources.sha256").read_text(encoding="utf-8")
-    if compiled != "".join(f"{i['sha256']}  {i['attach']}\n" for i in attached):
-        raise Problem("ffmpeg/sources.sha256 does not give the inputs that bundle.lock.toml attaches")
+    """The licence of ffmpeg asks for its very source: the lock file attaches each archive that the recipe compiles, and
+    the bundle's text names each one attached."""
+    attached = [f"{i['sha256']}  {i['attach']}" for i in sources(lock, WINDOWS)]
+    version = the_input(lock, "ffmpeg", WINDOWS)["version"]
+    lacking = set((HERE / "ffmpeg/sources.sha256").read_text(encoding="utf-8").splitlines()) - set(attached)
+    if lacking:
+        raise Problem(f"ffmpeg/sources.sha256 names what the lock file does not attach: {', '.join(sorted(lacking))}")
     recipe, text = (HERE / "ffmpeg/build.sh"), (HERE / "licences/ffmpeg/SOURCES.txt")
-    for file, names in ((recipe, [version]), (text, [version, *compiled.split()])):
+    for file, names in ((recipe, [version]), (text, [version, *" ".join(attached).split()])):
         missing = [n for n in names if n not in file.read_text(encoding="utf-8")]
         if missing:
             raise Problem(f"{file.relative_to(HERE)} does not name {', '.join(missing)}, of bundle.lock.toml")
@@ -218,7 +219,7 @@ MINGW = "x86_64-w64-mingw32-gcc"
 def tool(name: str) -> str:
     found = shutil.which(name)
     if not found:
-        package = {MINGW: "gcc-mingw-w64-x86-64"}.get(name, name)
+        package = {MINGW: "gcc-mingw-w64-x86-64", "docker": "docker.io"}.get(name, name)
         raise Problem(f"{name} is not installed, and the build needs it. On Ubuntu and Debian: sudo apt install "
                       f"{package}")
     return found

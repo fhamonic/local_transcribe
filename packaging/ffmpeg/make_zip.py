@@ -2,9 +2,9 @@
 
     python3 packaging/ffmpeg/make_zip.py --downloads DIR
 
-It needs Docker. The sources that DIR lacks are downloaded there; build.sh then compiles them, without a network, in the
-image of the Dockerfile. The zip has no date and is not compressed, so that the same programs give the same bytes
-everywhere. bundle.lock.toml gives its sha256: with another one, this exits with code 1."""
+It needs Docker. The sources of sources.sha256 that DIR lacks are downloaded there; build.sh then compiles them, without
+a network, in the image of the Dockerfile. The zip has no date and is not compressed, so that the same programs give the
+same bytes everywhere. bundle.lock.toml gives its sha256: with another one, this exits with code 1."""
 import argparse
 import io
 import posixpath
@@ -19,13 +19,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import build_bundle  # noqa: E402
-from build_bundle import WINDOWS, Downloads, Problem, sha256  # noqa: E402
+from build_bundle import WINDOWS, Downloads, Problem, sha256, tool  # noqa: E402
 
 IMAGE = "local-transcribe-ffmpeg"
 
 
 def docker(*arguments: str, **options) -> subprocess.CompletedProcess:
-    done = subprocess.run(["docker", *arguments], **options)
+    done = subprocess.run([tool("docker"), *arguments], **options)
     if done.returncode != 0:
         raise Problem(f"docker {arguments[0]} ended with exit code {done.returncode}")
     return done
@@ -52,7 +52,9 @@ def main() -> int:
     try:
         lock, downloads = build_bundle.read_lock(), Downloads(args.downloads)
         build_bundle.check_sources(lock)
-        ffmpeg, sources = build_bundle.the_input(lock, "ffmpeg", WINDOWS), build_bundle.sources(lock, WINDOWS)
+        ffmpeg = build_bundle.the_input(lock, "ffmpeg", WINDOWS)
+        named = (HERE / "sources.sha256").read_text(encoding="utf-8").split()
+        sources = [i for i in build_bundle.sources(lock, WINDOWS) if i["attach"] in named]
         for i in sources:
             downloads.fetch(i)
         made = compiled(sources, downloads)

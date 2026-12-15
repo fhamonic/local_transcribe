@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the small ffmpeg of the Windows bundle: FFmpeg with its own decoders and file formats, soxr and zlib, and no
-# other library. Run in the image of the Dockerfile beside it, without a network:
+# other library but the compiler's own runtime. Run in the image of the Dockerfile beside it, without a network:
 #   docker build -t local-transcribe-ffmpeg THIS_FOLDER
 #   docker run --rm --network none -v SOURCES:/src:ro -v OUT:/out -v THIS_FOLDER:/recipe:ro local-transcribe-ffmpeg \
 #     bash /recipe/build.sh
@@ -13,6 +13,12 @@ cross=x86_64-w64-mingw32ucrt  # the C library that Windows 10 and 11 have, not t
 pre=/build/prefix
 export SOURCE_DATE_EPOCH=0 LC_ALL=C TZ=UTC
 (cd /src && sha256sum -c /recipe/sources.sha256)
+# Parts of the compiler's runtime end up in every program, so its source is handed out as well: the image must have the
+# versions that SOURCES.txt names
+runtime=$(dpkg-query -W -f '${Package} ${Version}\n' mingw-w64-ucrt64-dev gcc-mingw-w64-ucrt64 | sort | xargs)
+if [ "$runtime" != "gcc-mingw-w64-ucrt64 14.2.0-19+27+b1 mingw-w64-ucrt64-dev 12.0.0-5" ]; then
+  echo "error: another runtime than the one whose source goes with these programs: $runtime"; exit 1
+fi
 mkdir -p /build "$pre"; cd /build
 while read -r _ archive; do tar -xf "/src/$archive"; done < /recipe/sources.sha256
 

@@ -27,7 +27,7 @@ python3 packaging/ffmpeg/make_zip.py --downloads ../bundle-downloads    # once, 
 python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
 ```
 
-- `--downloads` is the folder that keeps the inputs, about 265 MB. A file already there is used when it has an input's
+- `--downloads` is the folder that keeps the inputs, about 275 MB. A file already there is used when it has an input's
   sha256, whatever its name. Linux's whisper-server is an asset of this repository's release `engines-140136e`: set
   `GITHUB_REPOSITORY` to `OWNER/NAME` to download it, or put it in the folder. Windows' is published nowhere: put it in
   the folder (see [below](#whisper-servers-builds)). `--target linux-x64` builds Linux's bundle alone, which needs
@@ -123,11 +123,11 @@ bundle has the four DLLs again, the same bytes, from Microsoft's package.
 
 ### ffmpeg
 
-The Windows bundle's ffmpeg is built here, from the sources of FFmpeg, soxr and zlib and no other library. Ready-made
-builds hold some ninety more, most of whose licences ask for a notice beside the program, and the core needs none of
-them. [ffmpeg/make_zip.py](ffmpeg/make_zip.py) runs the recipe, [build.sh](ffmpeg/build.sh) in the image of the
-[Dockerfile](ffmpeg/Dockerfile), for a few minutes, and puts the zip in the inputs' folder. Run again, it gives the same
-sha256.
+The Windows bundle's ffmpeg is built here, from the sources of FFmpeg, soxr and zlib, and no other library but the
+compiler's own runtime. Ready-made builds hold some ninety more, most of whose licences ask for a notice beside the
+program, and the core needs none of them. [ffmpeg/make_zip.py](ffmpeg/make_zip.py) runs the recipe,
+[build.sh](ffmpeg/build.sh) in the image of the [Dockerfile](ffmpeg/Dockerfile), for a few minutes, and puts the zip in
+the inputs' folder. Run again, it gives the same sha256.
 
 **Its licence** is the LGPL, version 2.1 or later. local-transcribe starts it as a separate program, and stays under the
 Apache License 2.0. Two things keep it so:
@@ -135,12 +135,15 @@ Apache License 2.0. Two things keep it so:
 - No part of it is under the GPL. FFmpeg compiles two filters, perlin and codecview, whose files are under the GPL,
   without being asked to and without saying so: build.sh leaves them out, and stops if any other file of FFmpeg that is
   compiled is under the GPL. It does not look in soxr and zlib, which hold none.
-- Whoever gets the bundle gets its source at the same place. build_bundle.py puts the three archives and the recipe
-  beside the bundles, and stops when they are not the ones that the recipe and
-  [SOURCES.txt](licences/ffmpeg/SOURCES.txt) name.
+- Whoever gets the bundle gets its source at the same place: that of the three libraries, and that of mingw-w64, the
+  compiler's runtime, parts of which are in every file. build_bundle.py puts these archives and the recipe beside the
+  bundles, and stops when one that the recipe compiles is not there, or when
+  [SOURCES.txt](licences/ffmpeg/SOURCES.txt) does not name them all. The few functions that come from GCC need no
+  source, by GCC's own exception: SOURCES.txt only says where it is.
 
 **For another version,** or other options, change the lock file, [sources.sha256](ffmpeg/sources.sha256), the name in
-build.sh, and SOURCES.txt. Then do what no program here does:
+build.sh, and SOURCES.txt. A newer image has another mingw-w64, whose source then takes the place of this one: build.sh
+stops until its versions, the lock file's and those of SOURCES.txt are changed. Then do what no program here does:
 
 - Read the notices again. [NOTICES.txt](licences/ffmpeg/NOTICES.txt) copies those of the code that FFmpeg, soxr and the
   compiler's runtime took from others, as far as it is compiled; the zip's `objects.txt` lists what is.

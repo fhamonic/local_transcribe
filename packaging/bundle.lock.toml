@@ -209,6 +209,26 @@ sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
 bytes = 1502830
 attach = "zlib-1.3.2.tar.gz"
 
+# The compiler's runtime, parts of which are in every file of this ffmpeg: the source of Debian's package mingw-w64
+# 12.0.0-5, which the recipe's image has, and Debian's changes to it. Not compiled here.
+[[input]]
+name = "mingw-w64-source"
+version = "12.0.0"
+target = "windows-x64"
+url = "https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/m/mingw-w64/mingw-w64_12.0.0.orig.tar.bz2"
+sha256 = "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
+bytes = 10474283
+attach = "mingw-w64_12.0.0.orig.tar.bz2"
+
+[[input]]
+name = "mingw-w64-debian"
+version = "12.0.0-5"
+target = "windows-x64"
+url = "https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/m/mingw-w64/mingw-w64_12.0.0-5.debian.tar.xz"
+sha256 = "27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba"
+bytes = 162596
+attach = "mingw-w64_12.0.0-5.debian.tar.xz"
+
 # What is left out of the wheels: no code of the core reaches it, and its paths are too long for Windows' Extract All.
 # drop: paths in site-packages, each of which must match something. drop_named: names of files and folders at any depth
 # of a package.

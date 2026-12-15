@@ -25,5 +25,5 @@ The first run downloads the models: about 3.2 GB with a graphics card, 1 GB with
 what else is needed, what to send with a report, and how to remove it all.
 
 `SHA256SUMS` gives the sha256 of every file here. The Windows zip holds an ffmpeg that is under the GNU Lesser General
-Public License, version 2.1 or later. Its source is here too: the `FFmpeg-`, `soxr-` and `zlib-` archives, with
-`Dockerfile`, `build.sh` and `sources.sha256`, which build it. You do not need them to run anything.
+Public License, version 2.1 or later. Its source is here too: the `FFmpeg-`, `soxr-`, `zlib-` and `mingw-w64_` archives,
+with `Dockerfile`, `build.sh` and `sources.sha256`, which build it. You do not need them to run anything.
