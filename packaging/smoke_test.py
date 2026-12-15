@@ -1,0 +1,291 @@
+"""Tries a bundle on this machine as its user would, from the archive itself:
+
+    python3 packaging/smoke_test.py ARCHIVE --models DIR --work DIR
+
+It checks the archive against its bundle.json, unpacks it in a folder with a difficult name and moves it, runs the
+commands, the unit tests with the bundle's own Python, and a transcription on the CPU, twice; then it checks that no
+file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come from the
+repository this script is in, which must be at the bundle's commit. Python 3.10 or newer, standard library only; pytest
+is downloaded, unless --pytest gives a folder that holds it.
+
+With --without-vc-runtime, on Windows and as an administrator, it only checks that a computer without Microsoft's Visual
+C++ runtime is told what is missing: it renames the runtime's DLLs in System32, and puts them back."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+import zipfile
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+WINDOWS = sys.platform == "win32"
+DIFFICULT = "essai é 日本 & 100%"
+MODEL = "large-v3-turbo-q8_0"  # the smallest Whisper model of models.json
+RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
+SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+WHERE = """import json
+from local_transcribe import __file__ as core, media, paths
+print(json.dumps({"core": core, "whisper-server": str(paths.whisper_server()), "nemo-speech": str(paths.nemo_speech()),
+                  "ffmpeg": media.tool("ffmpeg"), "ffprobe": media.tool("ffprobe")}))"""
+
+
+class Failed(Exception):
+    pass
+
+
+def check(holds, what: str, seen: str = "") -> None:
+    if not holds:
+        raise Failed(f"{what}\n{seen}".rstrip())
+    print(f"ok: {what}", flush=True)
+
+
+def sha256(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def differences(files: dict, links: dict, bundle: dict) -> str:
+    """How files and links found, {path: sha256} and {path: target}, differ from those bundle.json lists."""
+    found, listed = {**files, **links}, {**bundle["files"], **bundle["links"]}
+    return "\n".join([f"missing: {p}" for p in sorted(listed.keys() - found.keys())]
+                     + [f"not in bundle.json: {p}" for p in sorted(found.keys() - listed.keys())]
+                     + [f"changed: {p}" for p in sorted(found.keys() & listed.keys()) if found[p] != listed[p]])
+
+
+def read_archive(archive: Path) -> tuple[str, dict]:
+    """The archive's one folder, and its bundle.json, once every file of the archive is the one it lists."""
+    contents, links = {}, {}
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as z:
+            contents = {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
+    else:
+        with tarfile.open(archive) as t:
+            for m in t:
+                if m.issym():
+                    links[m.name] = m.linkname
+                elif not m.isdir():
+                    contents[m.name] = t.extractfile(m).read()
+    top = archive.name.removesuffix(".zip").removesuffix(".tar.gz")
+    outside = [p for p in {**contents, **links} if not p.startswith(f"{top}/")]
+    check(not outside, f"{archive.name} holds the folder {top} and nothing else", "\n".join(outside[:10]))
+    check(f"{top}/bundle.json" in contents, "it has a bundle.json")
+    bundle = json.loads(contents.pop(f"{top}/bundle.json"))
+    wrong = differences({p[len(top) + 1:]: sha256(c) for p, c in contents.items()},
+                        {p[len(top) + 1:]: target for p, target in links.items()}, bundle)
+    check(not wrong, f"its {len(contents)} files and {len(links)} links are those of bundle.json", wrong)
+    check(top == f"{bundle['name']}-{bundle['version']}-{bundle['target']}", "bundle.json has the version and the "
+                                                                             "system of the archive's name")
+    return top, bundle
+
+
+class Bundle:
+    """The bundle unpacked in `work`, and the environment of a user who has set nothing but where data and models go."""
+
+    def __init__(self, archive: Path, top: str, description: dict, work: Path, models: Path):
+        self.description, self.work = description, work
+        first = work / "unpacked"
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(first)
+        else:
+            with tarfile.open(archive) as t:
+                t.extractall(first, filter="data")
+        (work / DIFFICULT).mkdir()
+        self.root = work / DIFFICULT / top
+        (first / top).rename(self.root)
+        self.launcher = self.root / ("local-transcribe.exe" if WINDOWS else "local-transcribe")
+        self.python = self.root / ("runtime/python/python.exe" if WINDOWS else "runtime/python/bin/python3.12")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LT_", "PYTHON", "LD_"))}
+        self.env.update(LT_DATA_DIR=str(work / "data"), LT_MODELS_DIR=str(models))
+
+    def run(self, program: Path, *arguments: str, code: int = 0, minutes: float = 5, env=None, cwd=None) -> str:
+        """What `program` prints, stdout then stderr; another exit code than `code` fails the test."""
+        shown = " ".join([program.name, *arguments])[:100].split("\n")[0]
+        start = time.monotonic()
+        try:
+            done = subprocess.run([str(program), *arguments], capture_output=True, text=True, errors="replace",
+                                  stdin=subprocess.DEVNULL, env=env or self.env, cwd=cwd or self.work,
+                                  timeout=60 * minutes)
+        except subprocess.TimeoutExpired as e:
+            raise Failed(f"{shown} took more than {minutes} minutes") from e
+        said = done.stdout + done.stderr
+        check(done.returncode == code, f"{shown}: exit code {code} after {time.monotonic() - start:.0f} s",
+              f"exit code {done.returncode}:\n{said[-5000:]}")
+        return said
+
+    def check_unchanged(self) -> None:
+        paths = [p for p in self.root.rglob("*") if p.is_symlink() or not p.is_dir()]
+        names = {p: p.relative_to(self.root).as_posix() for p in paths}
+        listed = json.loads((self.root / "bundle.json").read_text(encoding="utf-8"))
+        wrong = differences({n: sha256(p.read_bytes()) for p, n in names.items()
+                             if not p.is_symlink() and n != "bundle.json"},
+                            {n: os.readlink(p) for p, n in names.items() if p.is_symlink()}, self.description)
+        check(not wrong and listed == self.description, "no file of the bundle was added, changed or removed", wrong)
+
+    def writable(self, allowed: bool) -> None:
+        for p in [self.root, *self.root.rglob("*")]:
+            if not p.is_symlink():
+                mode = p.stat().st_mode
+                p.chmod(mode | stat.S_IWUSR if allowed else mode & ~0o222)
+
+
+def check_commands(b: Bundle) -> None:
+    said = b.run(b.launcher, "--version")
+    parts = [f"{c['name']} {c['version']}" for c in b.description["components"]]
+    check(f"local-transcribe {b.description['version']}" in said and b.description["commit"] in said
+          and all(p in said for p in parts), "--version gives the bundle's version, commit and components", said)
+    if not WINDOWS:
+        link = b.work / "link to it"
+        link.symlink_to(b.launcher)
+        check(b.run(link, "--version") == said, "through a link, the same")
+    check("transcribe" in b.run(b.launcher, "--help"), "--help names the commands")
+    b.run(b.launcher, "no-such-command", code=2)
+    found = json.loads(b.run(b.python, "-I", "-B", "-c", WHERE))
+    for name, path in found.items():
+        if WINDOWS or not name.startswith("ff"):  # Linux's ffmpeg is the system's
+            check(Path(path).is_relative_to(b.root), f"the {name} that runs is the bundle's", path)
+    said = b.run(b.launcher, "devices")
+    print(said.rstrip())
+    check("voiceprints: on the CPU, with onnxruntime" in said, "devices finds the voiceprints' packages", said)
+
+
+def check_unit_tests(b: Bundle, pytest: Path | None) -> None:
+    """The suite, with the bundle's Python and core: no other local_transcribe is within its reach."""
+    if pytest is None:
+        pytest = b.work / "pytest"
+        b.run(Path(sys.executable), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target",
+              str(pytest), "pytest>=8", env=dict(os.environ))
+    core = b.work / "core"
+    shutil.copytree(REPOSITORY / "core/tests", core / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(REPOSITORY / "core/pyproject.toml", core)
+    python = b.python
+    if not WINDOWS:
+        # The tests' stand-in engines start with a #! line that names this Python, and such a line cannot hold a space
+        if " " in str(b.work):
+            raise Failed(f"give a --work folder without a space in its path: {b.work}")
+        (b.work / "bundle").symlink_to(b.root)
+        python = b.work / "bundle" / b.python.relative_to(b.root)
+    env = {k: v for k, v in b.env.items() if k != "LT_MODELS_DIR"}
+    env.update(PYTHONPATH=str(pytest), PYTHONDONTWRITEBYTECODE="1", LT_DATA_DIR=str(b.work / "unit tests' data"))
+    if WINDOWS:
+        env["LT_FFMPEG_DIR"] = str(b.root / "engines/ffmpeg")  # the suite looks for no bundle
+    said = b.run(python, "-m", "pytest", "-q", "-rs", "-m", "not engine", "-p", "no:cacheprovider", cwd=core,
+                 env=env, minutes=30)
+    last = said.rstrip().splitlines()[-1]
+    if WINDOWS:
+        script = (REPOSITORY / "tests/windows/run_windows_tests.ps1").read_text(encoding="ascii")
+        expected = re.escape(re.search(r"\$ExpectUnit = '([^']+)'", script)[1])
+    else:
+        expected = r"\d+ passed, \d+ deselected"  # on Linux, nothing is skipped
+    check(re.match(rf"{expected}( in |, \d+ warning)", last), f"the unit tests: {last}",
+          f"expected: {expected}\n{said[-3000:]}")
+
+
+def engines_of(project: dict, step: str, folder: str, bundle: dict) -> bool:
+    """Whether the engine that a project's `step` records, its libraries included, is made of files of the bundle."""
+    engine = project["steps"][step]["engine"]
+    hashes = {h for p, h in bundle["files"].items() if p.startswith(f"engines/{folder}/")}
+    return all(f["sha256"] in hashes for f in (engine, *engine["libraries"]))
+
+
+def check_transcription(b: Bundle) -> None:
+    folder = b.work / "vidéo & 日本"
+    folder.mkdir()
+    video = folder / "two_voices.mp3"
+    shutil.copy(REPOSITORY / "core/tests/fixtures/two_voices.mp3", video)
+    command = ("transcribe", str(video), "--device", "cpu", "--model", MODEL)
+    said = b.run(b.launcher, *command, minutes=60)  # a first run downloads the models
+    made = folder / "two_voices.mp3.transcript"
+    project = json.loads((made / "project.json").read_text(encoding="utf-8"))
+    words = json.loads((made / "transcript.json").read_text(encoding="utf-8"))["words"]
+    subtitles = (made / "two_voices.srt").read_text(encoding="utf-8")
+    cues = subtitles.count("-->")
+    check(len(words) > 20 and cues > 2, f"{len(words)} words, {cues} subtitles", said)
+    check(engines_of(project, "transcribe", "whisper", b.description), "whisper-server and its libraries are the "
+                                                                       "bundle's")
+    steps = ["audio", "transcribe", "diarize"]
+    if WINDOWS and not (SYSTEM32 / "vulkan-1.dll").is_file():
+        # nemo-speech does not start without the graphics driver's loader, even for the CPU
+        check("vulkan-1.dll" in str(project["diarization"].get("error")), "without vulkan-1.dll, the run says why it "
+              "has no speakers", said)
+        steps.remove("diarize")
+    else:
+        check(project["diarization"].get("labels") == 2, "2 speakers", said)
+        check(engines_of(project, "diarize", "nemo", b.description), "nemo-speech and its libraries are the bundle's")
+    b.check_unchanged()
+    if not WINDOWS:
+        b.writable(False)
+    try:
+        said = b.run(b.launcher, *command)
+    finally:
+        b.writable(True)
+    project = json.loads((made / "project.json").read_text(encoding="utf-8"))
+    check(project["reused"] == steps, f"a second run, {'' if WINDOWS else 'the bundle read-only, '}reuses "
+                                      f"{', '.join(steps)}", said)
+
+
+def check_without_runtime(b: Bundle) -> None:
+    b.env["PATH"] = os.pathsep.join([str(SYSTEM32), str(SYSTEM32.parent)])  # other programs' folders may hold the DLLs
+    away = []
+    try:
+        for name in RUNTIME:
+            if (SYSTEM32 / name).is_file():
+                (SYSTEM32 / name).rename(SYSTEM32 / f"{name}.away")
+                away.append(name)
+        print(f"renamed in {SYSTEM32}: {', '.join(away) or 'nothing, none was there'}", flush=True)
+        said = b.run(b.launcher, "devices", code=1)
+    finally:
+        for name in away:
+            (SYSTEM32 / f"{name}.away").rename(SYSTEM32 / name)
+    print(said.rstrip())
+    check(all(name in said for name in RUNTIME) and "vc_redist.x64.exe" in said,
+          "without the Visual C++ runtime, it names what is missing and where to get it", said)
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    p = argparse.ArgumentParser(description="Tries a bundle on this machine, from its archive.")
+    p.add_argument("archive", type=Path)
+    p.add_argument("--models", type=Path, required=True, help="the models folder; those missing are downloaded (1 GB)")
+    p.add_argument("--work", type=Path, required=True, help="a new folder for the test, which is left there")
+    p.add_argument("--pytest", type=Path, help="a folder that holds pytest, instead of downloading it")
+    p.add_argument("--without-vc-runtime", action="store_true", help="only check what is said without Microsoft's "
+                                                                     "Visual C++ runtime (Windows, administrator)")
+    args = p.parse_args()
+    if args.without_vc_runtime and not WINDOWS:
+        p.error("--without-vc-runtime is for Windows")
+    start = time.monotonic()
+    try:
+        top, description = read_archive(args.archive)
+        here = "windows-x64" if WINDOWS else "linux-x64"
+        check(description["target"] == here, f"it is for this system, {here}", f"it is for {description['target']}")
+        head = subprocess.run(["git", "-C", str(REPOSITORY), "rev-parse", "HEAD"], capture_output=True, text=True)
+        check(head.stdout.strip() == description["commit"], "the tests here are of the bundle's commit",
+              f"it is of {description['commit']}, the repository is at {head.stdout.strip()}")
+        args.work.mkdir(parents=True, exist_ok=True)
+        check(not any(args.work.iterdir()), "the work folder is empty", str(args.work))
+        args.models.mkdir(parents=True, exist_ok=True)
+        b = Bundle(args.archive, top, description, args.work.resolve(), args.models.resolve())
+        if args.without_vc_runtime:
+            check_without_runtime(b)
+        else:
+            check_commands(b)
+            check_unit_tests(b, args.pytest and args.pytest.resolve())
+            check_transcription(b)
+        b.check_unchanged()
+    except Failed as e:
+        print(f"FAILED: {e}", flush=True)
+        return 1
+    print(f"all checks passed in {time.monotonic() - start:.0f} s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
