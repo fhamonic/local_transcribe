@@ -18,7 +18,7 @@ Under the MIT licence, whose text is below:
   - the Grisu2 algorithm, Copyright (c) 2009 Florian Loitsch <https://florian.loitsch.com/>
   - the Hedley macros, Copyright (c) 2016-2021 Evan Nemerson <evan@nemerson.com>
   - code of Google Abseil, Copyright (c) 2018 The Abseil Authors, under the Apache License 2.0
-    (https://www.apache.org/licenses/LICENSE-2.0)
+    (Apache-2.0.txt beside this file)
 
 - stb_vorbis 1.22 (examples/stb_vorbis.c), http://nothings.org/stb_vorbis/
   Copyright (c) 2017 Sean Barrett

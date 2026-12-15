@@ -287,7 +287,9 @@ texts = ["wheels:charset_normalizer-*.dist-info/licenses/LICENSE"]
 folder = "whisper.cpp"
 of = "whisper-server"
 target = "any"
-texts = ["engines/whisper/LICENSE", "packaging:whisper.cpp/THIRD_PARTY_NOTICES.txt"]
+texts = [
+    "engines/whisper/LICENSE", "packaging:whisper.cpp/THIRD_PARTY_NOTICES.txt", "packaging:whisper.cpp/Apache-2.0.txt",
+]
 
 [[licences]]
 folder = "nemo-speech"
