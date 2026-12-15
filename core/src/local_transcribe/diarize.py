@@ -13,7 +13,7 @@ MAX_LABELS = 8  # Nemotron 3 Diarization tells at most eight speakers apart
 AT_CAP = ("nemo-speech found 8 speakers, the most it can tell apart: if more people speak, some of them share a "
           "speaker")
 GIB = 2 ** 30
-# Measured in Milestone 0: 3.06 GiB for 171.7 min, 7.8 GiB for 7 h
+# Measured in Milestone 0, on recordings of up to several hours: never more than this
 RAM_PER_HOUR, RAM_BASE = 1.1 * GIB, 0.5 * GIB
 # Discrete GPUs ran at 409-532x real time and the CPU at 41-45x; on 10 min of audio, a 2 s start still leaves 300x
 SLOW_AUDIO_S, SLOW_BELOW_X = 600, 100

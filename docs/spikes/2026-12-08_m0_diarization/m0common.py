@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 CONFIG = json.load(open(os.path.join(ROOT, "local", "config.json")))
 SETS = os.path.join(ROOT, "local", "m0_sets.json")
 

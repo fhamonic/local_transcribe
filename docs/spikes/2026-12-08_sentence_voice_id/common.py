@@ -7,7 +7,7 @@ import re
 import sqlite3
 import numpy as np
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 CONFIG = json.load(open(os.path.join(ROOT, "local", "config.json")))
 _CID = {r["key"]: r["cid"] for rows in json.load(open(os.path.join(ROOT, "local", "m0_sets.json"))).values() for r in rows}
 _KEY = {cid: key for key, cid in _CID.items()}

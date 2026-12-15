@@ -125,7 +125,7 @@ both voices speak. The listening found person 1's voice in all of them, and in t
 | --- | --- | --- |
 | Speed, this machine | 19× real time on the GPU (ROCm), 2.1× on CPU (one 12-minute sample) | 502× on the GPU (Vulkan), 42× on CPU (30 recordings) |
 | GPU memory | PyTorch and its ROCm runtime | about 0.13 GB, whatever the length |
-| RAM | | grows with the length: 0.9 GiB for 46 minutes, 7.8 GiB for 7 hours |
+| RAM | | grows with the length: 0.9 GiB for 46 minutes, 7.8 GiB for the longest recording measured |
 
 ## 3. What this means for evaluating sniff_machine
 
@@ -198,7 +198,7 @@ Two of the 4 stretches with two voices are section 2.2's R13 08:20 (the guest's 
 the truth's in 2 (13 words), both in 5, and in 1 the truth's person and someone NeMo did not name. Of NeMo's 3
 errors, 2 are in overlap; the third is a person with 10 s of speech in all, whom NeMo gave no label.
 
-**A recording outside the set** (2 h 52 min, not annotated yet; 13 stretches, compared between pyannote's labels).
+**A recording outside the set** (several hours long, not annotated yet; 13 stretches, compared between pyannote's labels).
 pyannote has 12 labels; NeMo returned 8, its maximum. On the GPU path used (Vulkan with Mesa's RADV driver), one NeMo
 label holds three of pyannote's (22 min), and in all 5 stretches heard where NeMo had put a voice under another's
 label, the owner sided with pyannote. NeMo's output on this recording differs by GPU path (80 to 90% agreement
