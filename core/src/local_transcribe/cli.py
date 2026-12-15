@@ -2,7 +2,6 @@
 `local-transcribe name PROJECT [B ...]`, `local-transcribe voices list|add|rename|remove`, and `local-transcribe VIDEO`, which
 is what a video dropped on the executable gives."""
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
@@ -234,22 +233,20 @@ def voiceprints_line() -> str:
 
 def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
     """`settings`: writes the template of the data folder's settings.toml, or with `source` that of its project folder
-    (project_folder(), which may refuse it), unless the file is there; then prints the settings in effect for every
-    video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError, before
-    anything is written."""
+    (pipeline.video_settings(), which may refuse it), unless the file is there; then prints the settings in effect for
+    every video, or for that one, and where each comes from. A settings file that cannot be used raises SettingsError,
+    before anything is written."""
     startup.stdout_escapes()
-    user = paths.data_dir() / settings.FILE
-    project = None
+    # Read first: the template written below changes none of them
     if source is not None:
-        source = Path(os.path.abspath(source))
-        if not source.is_file():
-            raise FileNotFoundError(f"{source}: no such file")
-        project = pipeline.project_folder(source, out, console.report) / settings.FILE
+        folder, chosen = pipeline.video_settings(source, out, console.report)
+        path = folder / settings.FILE
     elif out is not None:
         raise ValueError("-o is a video's project folder: give the video too")
-    path = project or user
-    chosen = settings.load(user, project)  # the template written below changes nothing
-    if settings.create(path, video=project is not None):
+    else:
+        path = paths.data_dir() / settings.FILE
+        chosen = settings.load(path)
+    if settings.create(path, video=source is not None):
         print(f"{path}: written, every setting in it commented out at its default; to change one, remove the \"# \" "
               "before its line and edit its value")
     else:

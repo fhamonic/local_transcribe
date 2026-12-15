@@ -11,6 +11,17 @@ from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, sp
                                        voiceprints_step)
 
 
+def video_settings(source: Path, out_dir: Path | None = None, report=print) -> tuple[Path, settings.Chosen]:
+    """The project folder of the video `source` (`out_dir`, or project_folder()'s default, which may refuse it), and the
+    settings a `transcribe` of it takes: the defaults, then the data folder's settings.toml, then the project folder's
+    (settings.load()). Leaves nothing on the disk."""
+    source = Path(os.path.abspath(source))
+    if not source.is_file():
+        raise FileNotFoundError(f"{source}: no such file")
+    folder = layout.project_folder(source, out_dir, report)
+    return folder, settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
+
+
 def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, models_dir: Path, model: str = "auto",
                      language: str = "auto", device: str = "auto", report=print, progress=None,
                      redo: bool = False, nemo_bin: Path | None = None, speakers: bool = True) -> Path:
@@ -23,21 +34,17 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     the speakers cannot be found, the run ends normally without them, with a warning; so does a run that cannot make
     the voiceprints naming needs, which are made in memory only (voiceprints_step.for_naming()). The subtitles and the
     text (<stem>.txt) name the speakers when two or more have words: by the user's decisions in edits.json, carried to
-    this diarization, else by voice from the voice library, which is read and never created here (render.render()). The
-    settings.toml of the data folder, then that of the project folder, change the settings that shape them
-    (settings.load()); each value changed is reported."""
+    this diarization, else by voice from the voice library, which is read and never created here (render.render()).
+    The settings that shape them are video_settings()'s; each value changed from its default is reported."""
     t0 = time.monotonic()
     source = Path(os.path.abspath(source))
     if model != "auto" and model not in models.whisper_models():
         raise ValueError(f"unknown model {model!r}: use auto or one of {', '.join(models.whisper_models())}")
     if language != "auto" and language not in whisper.LANGUAGES:
         raise ValueError(f"unknown language {language!r}: use auto or one of {', '.join(whisper.LANGUAGES)}")
-    if not source.is_file():
-        raise FileNotFoundError(f"{source}: no such file")
-    stat = source.stat()
-    folder = layout.project_folder(source, out_dir, report)
     # Read before anything is written: a settings file or an edits.json that cannot be used ends the run here
-    chosen = settings.load(paths.data_dir() / settings.FILE, folder / settings.FILE)
+    folder, chosen = video_settings(source, out_dir, report)
+    stat = source.stat()
     for name, value, origin in chosen.changed():
         report(f"setting {name} = {settings.shown(value)}, from {origin}")
     values = chosen.settings
