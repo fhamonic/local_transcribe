@@ -20,6 +20,8 @@ Copyright (c) Microsoft Corporation. All rights reserved.
 2. WHERE THEY COME FROM
 
 They are "Distributable Code" of Microsoft Visual Studio, handed out here unmodified, as part of local-transcribe.
+Those of version 14.52.37029.0 were taken out of Microsoft's public package, VC_redist.x64.exe. The file BUILD_INFO.txt
+of engines\whisper tells of the copies that whisper-server was built with, on another computer: they are the same files.
 Microsoft's terms for Visual Studio: https://aka.ms/VisualStudioLicenses
 Microsoft's list of the files that may be handed out: https://aka.ms/vs/18/redistribution
 

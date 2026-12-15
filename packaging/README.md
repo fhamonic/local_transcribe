@@ -57,7 +57,11 @@ GitHub cannot build the Windows bundle: that takes a whisper-server which is pub
 Studio. So the bundles built on your computer go into a draft release, which only people who can write to the repository
 see; GitHub's machines try those very files; and you publish them. For version 0.1.0:
 
-1. Build both, without `--for-own-tests`, from a commit that is on GitHub. Then, from the repository's folder:
+1. Try a Windows bundle on a Windows 11, and on a 10 if you can: GitHub's machines are Windows Server, without a
+   graphics card. Drop a video on the program, let it run on the graphics card, make a voiceprint. Then write in
+   [README-windows-x64.txt](texts/README-windows-x64.txt) and [RELEASE_NOTES.md](texts/RELEASE_NOTES.md) what it was
+   tried on: until then, both say that it was not.
+2. Build both, without `--for-own-tests`, from a commit that is on GitHub. Then, from the repository's folder:
 
    ```sh
    cd dist
@@ -65,12 +69,12 @@ see; GitHub's machines try those very files; and you publish them. For version 0
      --draft --prerelease --title "local-transcribe 0.1.0" --notes-file RELEASE_NOTES.md
    ```
 
-2. On GitHub: Actions, [package-cli](../.github/workflows/package-cli.yml), Run workflow, with the tag `v0.1.0`. It
+3. On GitHub: Actions, [package-cli](../.github/workflows/package-cli.yml), Run workflow, with the tag `v0.1.0`. It
    checks the draft's files against `SHA256SUMS`, runs smoke_test.py on several versions of Linux and Windows, on
    Windows first with Microsoft's runtime taken out of System32, where most computers have it, and builds Linux's bundle
    again from public inputs, which must give the same sha256. It publishes nothing, and needs the release
    `engines-140136e` (see [below](#whisper-servers-builds)).
-3. Once it has passed, publish the draft on its page. The files that are not bundles are the source of the Windows
+4. Once it has passed, publish the draft on its page. The files that are not bundles are the source of the Windows
    bundle's ffmpeg: its licence asks that they stay there for as long as the bundle does.
 
 ## A new version

@@ -16,12 +16,15 @@ WHAT YOU NEED
 - A graphics card, with a current driver from its maker. Without one it runs on the processor, more slowly;
   without any graphics driver, it cannot tell who speaks.
   Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
-- Disk space: 0.5 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
+- Disk space: 0.3 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
+
+This version has not been tried on Windows itself yet, only on Linux with Wine, which stands in for Windows.
 
 
 STARTING IT
 
-1. Extract the whole zip first (right-click it, Extract All). It does not run from inside the zip.
+1. Extract the whole zip first: right-click it, Properties, tick Unblock if that is there, OK; then right-click it,
+   Extract All. It does not run from inside the zip.
 2. Drop a video on local-transcribe.exe, one at a time. A window shows the progress and waits for Enter at the end.
 3. The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript. Where nothing can
    be written next to the video, that folder is in %LOCALAPPDATA%\local-transcribe\projects.
@@ -29,10 +32,8 @@ STARTING IT
 Dropping the same video again reuses what is done.
 
 This program is not signed. The first time, Windows may say "Windows protected your PC": click More info, then Run
-anyway. Where Smart App Control is on, Windows blocks unsigned programs, and this one cannot run. Before you run it,
-you can compare the zip with the SHA256SUMS file of the page you took it from, in PowerShell:
-
-  (Get-FileHash .\local-transcribe-{version}-windows-x64.zip).Hash
+anyway. Where Smart App Control is on, Windows blocks unsigned programs, and this one cannot run. The page you took the
+zip from says how to check that it is whole.
 
 
 COMMANDS
@@ -73,5 +74,5 @@ settings. Nothing is written in the registry.
 
 LICENCES
 
-licences\ holds those of everything in this folder, and says where the source of ffmpeg is. bundle.json lists every
-component with its version, and every file with its sha256.
+licences\ holds the licences and the notices of what is in this folder, and says where the source of ffmpeg is.
+bundle.json lists every component with its version, and every file with its sha256.

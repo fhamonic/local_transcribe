@@ -6,6 +6,15 @@ computer. It is an early version, for people who do not mind a terminal.
 2. Right-click it, Properties, tick **Unblock**, OK. Then right-click it, **Extract All**.
 3. Drop a video on `local-transcribe.exe`.
 
+This version has not been tried on Windows itself yet, only on Linux with Wine, which stands in for Windows.
+
+To check the zip before step 2, download `SHA256SUMS` into the same folder. There, hold Shift, right-click an empty
+place, choose **Open PowerShell window here** or **Open in Terminal**, and paste this line. It shows the zip's name when
+the zip is whole, and nothing when it is not:
+```powershell
+Select-String (Get-FileHash local-transcribe-{version}-windows-x64.zip).Hash SHA256SUMS
+```
+
 local-transcribe's own code is under the Apache License 2.0. The Windows zip also holds files of Microsoft's Visual C++
 runtime, which are not under that licence. By using that zip, or by passing it on, you accept the terms for those files
 in its `licences\microsoft\TERMS.txt`. If you do not accept them, do not use it.

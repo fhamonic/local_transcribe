@@ -71,5 +71,5 @@ models, the voice library and the settings.
 
 LICENCES
 
-licences/ holds those of everything in this folder. bundle.json lists every component with its version, and every file
-with its sha256.
+licences/ holds the licences and the notices of what is in this folder. bundle.json lists every component with its
+version, and every file with its sha256.
