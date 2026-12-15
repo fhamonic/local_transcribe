@@ -35,7 +35,7 @@ The files come first from the folder `local_transcribe_windows` on the disk both
 
 | File (same relative path in the shared folder and in `C:\m0`) | Fallback | Check |
 |---|---|---|
-| `whisper-vulkan-win-x64-140136e.zip`, 17,739,222 bytes | Artifacts of run 48129257156 of `whisper-vulkan` ([whisper-vulkan.yml](../../.github/workflows/whisper-vulkan.yml), in this private repository), also in `local/work/ci/48129257156/` on Linux. Not run 48085442954: its zip has the same name but lacks the runtime DLLs. | sha256 `0e3909acccf423b8ceafc741f52815ff70c0d82e63b9ff27d0986aee498d304d`, also in the run summary |
+| `whisper-vulkan-win-x64-140136e.zip`, 17,739,222 bytes | Artifacts of run 48129257156 of `whisper-vulkan` ([whisper-vulkan.yml](../../.github/workflows/whisper-vulkan.yml), in this repository), also in `local/work/ci/48129257156/` on Linux. Not run 48085442954: its zip has the same name but lacks the runtime DLLs. | sha256 `0e3909acccf423b8ceafc741f52815ff70c0d82e63b9ff27d0986aee498d304d`, also in the run summary |
 | `models\ggml-large-v3.bin`, 3,095,033,483 bytes | `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin` | sha256 `64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2` |
 | `models\ggml-large-v3-turbo-q8_0.bin`, 874,188,075 bytes (smaller cards, section 7) | `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin` | sha256 `317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1` |
 | `models\ggml-silero-v6.2.0.bin`, 885,098 bytes | `https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin` | sha256 `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |

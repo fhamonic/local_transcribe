@@ -7,7 +7,7 @@ with the speakers' names out, on the user's own GPU or CPU, with no account. Cha
 **Status.** A command-line core, run on Linux and Windows (milestones M1 and M2, [PLAN.md](PLAN.md) section 9):
 transcription with Whisper through `whisper-server` on a Vulkan GPU or the CPU, the speakers with NeMo's Nemotron
 through `nemo-speech`, and a voice library that names them in the next video. There is no packaged build and no
-desktop app yet: the core runs from source. The repository is private.
+desktop app yet: the core runs from source.
 
 ## Installing from source
 
