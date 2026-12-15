@@ -23,7 +23,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\
   - Killing: it stops the engine's parent process, the core.
   - Ctrl+C: the core runs in a console window, and a helper process sends Ctrl+C to that console.
   - Only Notepad's look at the settings file (8.6) is left out; the file's bytes are checked instead.
-- `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `copy`. `files` and `setup` are needed once for a new core. For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
+- `-Only` runs some steps, by name, in their own order: `files`, `setup`, `unit`, `engine`, `devices`, `sample`, `close`, `kill`, `ctrlc`, `accents`, `proxy`, `noexe`, `missingdll`, `versions`, `w4`, `w1`, `w2`, `w3`, `w5`, `w6`, `w7`, `w8`, `w9`, `w10`, `copy`. `files` and `setup` are needed once for a new core. For example, `-Only files,setup,unit,engine,w1,copy` reruns the tests and W1. `-Skip` leaves steps out. `-Share` names the shared folder when it is not found by itself.
 - `-Core` names the zip of the core to test (section 1). By default it is `core.zip`, the core of the same commit as this sheet and the script, whose tests' last lines the script expects (section 7, steps 4 and 5). Another core needs its own: `-Core core-m2.zip -ExpectUnit '834 passed, 264 skipped, 14 deselected' -ExpectEngine '14 passed'` for branch `m2`.
 - Without `-Only`, an earlier `C:\m0\out` is first renamed `out-<its date and time>`. The results go to the shared folder's `results\run-<date>-<time>\`: `out\` and the folders of W1 (its projects, without the models folders of links), W7 and W8.
 
@@ -501,7 +501,7 @@ Expected: `results\out` holds the outputs of sections 4, 6 and 7.
 
 ## 8. Speakers in the core on Windows (branch `m2`)
 
-After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); and the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
+After section 7, with a core of branch `m2` that finds speakers. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8); a profile named with accents (W9); and a prompt given on PowerShell's command line: the longest one, and none (W10). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. W9 and W10 need the core of the same commit as this sheet: branch `m2`'s has no profiles and no prompt. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
 
 **8.1. Devices (W4).** nemo-speech's own device lines, then the core's listing for both engines.
 
@@ -796,7 +796,62 @@ Expected:
 
 An error naming a path under `data-é-日本`, or a run that waits without end (the lock), is a finding: keep the console lines and copy `C:\m0\w8`.
 
-**8.9. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\` and `w8_library.txt`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
+**8.9. A profile (W9).** In a data folder of its own. The profile's name, `Été`, and its prompt hold accents, inside code page 1252: the name must come whole from PowerShell, as a file's name and back in the messages, and `whisper-server` must count the prompt's tokens as the core does. The run asks for the profile in capitals, `ÉTÉ`. A name is then added to the profile's prompt: the project goes by its own copy, so the last run transcribes nothing. It takes under a minute.
+
+```powershell
+$e = [string][char]0xE9; $cap = [string][char]0xC9
+$f, $clip = "$M0\out\w9\jfk", "$M0\core\tests\fixtures\jfk.mp3"
+$keep = $env:LT_DATA_DIR
+Remove-Item "$M0\out\w9" -Recurse -Force -ErrorAction SilentlyContinue
+$env:LT_DATA_DIR = "$M0\out\w9\data"
+$ete = "${cap}t$e"
+$toml = "$env:LT_DATA_DIR\profiles\$ete.toml"
+& $LT settings --profile $ete | Tee-Object "$M0\out\w9_profiles.txt"
+$t = [IO.File]::ReadAllText($toml).Replace('# prompt = ""', "prompt = `"Zorblat, l'${e}t$e de Quibbix, ${cap}mission Trellum`"").Replace('# speakers = true', 'speakers = false')
+[IO.File]::WriteAllText($toml, $t)
+& $LT profiles | Tee-Object -Append "$M0\out\w9_profiles.txt"
+cmd /c "$LT transcribe $clip -o $f --model large-v3-turbo-q8_0 --profile $($ete.ToUpperInvariant()) 2>&1" | Tee-Object -Append "$M0\out\w9_profiles.txt"
+$r = (Get-Content "$f\project.json" -Raw -Encoding UTF8 | ConvertFrom-Json).steps.transcribe
+"$($r.prompt_tokens) tokens, cut in $(@(Get-ChildItem "$f\logs" -Recurse -Filter whisper-server.log | Select-String 'initial prompt is too long').Count) logs: $($r.parameters.request.prompt)" | Tee-Object -Append "$M0\out\w9_profiles.txt"
+[IO.File]::WriteAllText($toml, $t.Replace('mission Trellum', 'mission Trellum, Vexilo'))
+cmd /c "$LT transcribe $clip -o $f --model large-v3-turbo-q8_0 2>&1" | Tee-Object -Append "$M0\out\w9_profiles.txt"
+$env:LT_DATA_DIR = $keep
+```
+
+Expected, where the accents may show as other characters, from the console's code page (the file's name in Explorer, and `project.json`, are what counts):
+- `settings --profile` prints `C:\m0\out\w9\data\profiles\Été.toml: written, every setting in it commented out at its default; to change one, remove the "# " before its line and edit its value`, then the twenty-two settings.
+- `profiles` prints `C:\m0\out\w9\data\profiles: 1 profile`, then `Été: transcribe.prompt = "Zorblat, l'été de Quibbix, Émission Trellum", transcribe.speakers = false`.
+- The first run starts with `profile Été, from C:\m0\out\w9\data\profiles\Été.toml`, the file's spelling and not the one typed, then a `setting` line for each of the two values, and ends with the words line.
+- `20 tokens, cut in 0 logs:`, then the prompt as `profiles` shows it. A log that says `initial prompt is too long` means that `whisper-server` counts more tokens on Windows than the core: a finding, as step 5's test of the count would show too.
+- The last run starts with `profile Été, kept by this project; C:\m0\out\w9\data\profiles\Été.toml has changed since: give --profile again to take it as it is now`, then the two `setting` lines, `from the kept profile Été`, and `reusing whisper.json`.
+
+By hand, and only with a packaged executable, which this branch does not build: a shortcut to it, with `transcribe --profile podcast` added at the end of its target and a profile `podcast` written, then a video dropped on the shortcut. Expected: the run's first line is `profile podcast, from ...`. This has not been tried: no page for users may promise it before.
+
+**8.10. The prompt on the command line (W10).** PowerShell must pass on a long text with accents whole, and `--prompt=`, which the core's messages give for no prompt. First a prompt one token too long, refused before anything is written; then the longest allowed, 223 tokens with accents and a word of 98 letters; then `--prompt=`; then `--prompt ""`, whose empty argument Windows PowerShell 5.1 is said to leave out. Each run is typed in PowerShell itself, not given to `cmd`, since what PowerShell passes on is what is checked. The longest word allowed, of 100 characters and up to 300 bytes, is in step 5's test of the count.
+
+```powershell
+$e = [string][char]0xE9
+$f, $clip = "$M0\out\w10", "$M0\core\tests\fixtures\jfk.mp3"
+Remove-Item $f, "$M0\out\w10_prompt.txt" -Recurse -Force -ErrorAction SilentlyContinue
+$longest = "L'${e}t$e, la cr$([char]0xE8)me, " + ('Zorblat' * 14) + (' x' * 169)
+function Asked($what) {
+    $code, $r = $LASTEXITCODE, $null
+    if (Test-Path "$f\project.json") { $r = (Get-Content "$f\project.json" -Raw -Encoding UTF8 | ConvertFrom-Json).steps.transcribe }
+    "${what}: exit code $code; $($r.prompt_tokens) tokens, whole: $($r.parameters.request.prompt -ceq $longest), cut in $(@(Get-ChildItem "$f\logs" -Recurse -Filter whisper-server.log -ErrorAction SilentlyContinue | Select-String 'initial prompt is too long').Count) logs" | Tee-Object -Append "$M0\out\w10_prompt.txt"
+}
+& $LT transcribe $clip -o $f --model large-v3-turbo-q8_0 --no-speakers --prompt "$longest x"; Asked '224 tokens'
+& $LT transcribe $clip -o $f --model large-v3-turbo-q8_0 --no-speakers --prompt $longest; Asked 'the longest'
+& $LT transcribe $clip -o $f --model large-v3-turbo-q8_0 --no-speakers --prompt=; Asked '--prompt='
+& $LT transcribe $clip -o $f --model large-v3-turbo-q8_0 --no-speakers --prompt ""; Asked 'an empty argument'
+```
+
+Expected:
+- The first prints `error: this run's options: transcribe.prompt = "L'été, la crème, Zorblat...": it is too long for Whisper, which would drop its beginning: remove about 10 of its 455 characters (224 tokens, 223 at most)`, the text cut after 57 characters, then `224 tokens: exit code 1;  tokens, whole: False, cut in 0 logs`: there is no project.
+- The second transcribes: `the longest: exit code 0; 223 tokens, whole: True, cut in 0 logs`. The text it gives does not count: such a prompt may change how it is written, or make Whisper skip speech, which the run then warns of.
+- The third prints `transcribing again with prompt = "" (it was "L'été, la crème, Zorblat..."); Ctrl+C keeps the transcription there is`, then `--prompt=: exit code 0;  tokens, whole: False, cut in 0 logs`.
+- The fourth is recorded only. `exit code 0` with `reusing whisper.json` means that the empty argument got through (PowerShell 7.3 and later); `exit code 2` with `--prompt: expected one argument`, that PowerShell left it out, which is why the messages say `--prompt=`.
+
+**8.11. What to record.** `C:\m0\out` now also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\`, `w8_library.txt`, `w9_profiles.txt`, `w9\`, `w10_prompt.txt` and `w10\`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
 
 ```powershell
 Copy-Item "$M0\w1" "$SHARE\results" -Recurse -Force

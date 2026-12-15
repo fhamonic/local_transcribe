@@ -30,8 +30,8 @@
 
 .PARAMETER Only
     The steps to run, by name, in their own order: files, setup, unit, engine, devices, sample, close, kill, ctrlc,
-    accents, proxy, noexe, missingdll, versions, w4, w1, w2, w3, w5, w6, w7, w8, copy. files and setup are needed
-    once per new core; the others then run alone. -Only unit,engine,w1,copy reruns the tests and W1.
+    accents, proxy, noexe, missingdll, versions, w4, w1, w2, w3, w5, w6, w7, w8, w9, w10, copy. files and setup are
+    needed once per new core; the others then run alone. -Only unit,engine,w1,copy reruns the tests and W1.
 
 .PARAMETER ExpectUnit
     The start of the unit tests' last line, for the step unit: by default the line predicted for the core of this
@@ -61,13 +61,14 @@ $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $Steps = @('files', 'setup', 'unit', 'engine', 'devices', 'sample', 'close', 'kill', 'ctrlc', 'accents', 'proxy',
-           'noexe', 'missingdll', 'versions', 'w4', 'w1', 'w2', 'w3', 'w5', 'w6', 'w7', 'w8', 'copy')
+           'noexe', 'missingdll', 'versions', 'w4', 'w1', 'w2', 'w3', 'w5', 'w6', 'w7', 'w8', 'w9', 'w10', 'copy')
 foreach ($s in $Only + $Skip) { if ($Steps -notcontains $s) { throw "unknown step $s; the steps are: $($Steps -join ', ')" } }
 
 # Built from their code points: this file is ASCII, which Windows PowerShell reads in the ANSI code page
 $E = [string][char]0xE9                                    # e acute, inside code page 1252
 $JP = [string][char]0x65E5 + [char]0x672C                  # nihon, outside it
 $EGRAVE = [string][char]0xE8                               # e grave
+$ECAPITAL = [string][char]0xC9                             # capital e acute
 $OMEGA = [string][char]0x3A9                               # capital omega
 $LSTROKE = [string][char]0x142                             # l with stroke, outside 1252
 
@@ -141,6 +142,13 @@ function LT([string[]]$Arguments, [string]$Log = '', [switch]$Append) {
 
 function Read-Json([string]$Path) {
     return Get-Content $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Count-CutPrompts([string]$Folder) {
+    # How many of whisper-server's logs in the project `Folder` say that it dropped the beginning of the prompt
+    $logs = @(Get-ChildItem (Join-Path $Folder 'logs') -Recurse -Filter whisper-server.log)
+    if (-not $logs.Count) { throw "no whisper-server.log under $Folder" }
+    return @($logs | Select-String -Pattern 'initial prompt is too long').Count
 }
 
 function Count-Running([string]$Name) {
@@ -936,6 +944,72 @@ Step 'w8' {
           ($drop.Lines -match 'since removed from the voice library: that name is dropped').Count -gt 0 -and
           $people -eq 1 -and ($voices -contains 'removed.json')
     Check 'w8' $ok "$(($second.Lines -match '^named by voice') -join ''); $after; voices folder: $($voices.Count) files" 'named by voice, asked about Plorve, rename and removal done, the name dropped, one person left and removed.json'
+}
+
+Step 'w9' {
+    # Section 8.9: a profile named with accents, with a prompt that has some: written, listed, found in capitals, kept
+    $keep = $env:LT_DATA_DIR
+    $w9 = Join-Path $Out 'w9'
+    Remove-Item $w9 -Recurse -Force -ErrorAction SilentlyContinue
+    $env:LT_DATA_DIR = Join-Path $w9 'data'
+    $f = Join-Path $w9 'jfk'
+    $log = 'w9_profiles.txt'
+    $ete = "${ECAPITAL}t$E"
+    $toml = Join-Path $env:LT_DATA_DIR "profiles\$ete.toml"
+    $asked = "Zorblat, l'${E}t$E de Quibbix, ${ECAPITAL}mission Trellum"
+    try {
+        $written = LT @('settings', '--profile', $ete) $log -Append
+        $t = [IO.File]::ReadAllText($toml).Replace('# prompt = ""', "prompt = `"$asked`"").Replace('# speakers = true', 'speakers = false')
+        [IO.File]::WriteAllText($toml, $t, $Utf8)
+        $list = LT @('profiles') $log -Append
+        $first = LT @('transcribe', $Jfk, '-o', $f, '--model', $Small, '--profile', $ete.ToUpperInvariant()) $log -Append
+        $p = Read-Json (Join-Path $f 'project.json')
+        $cut = Count-CutPrompts $f
+        # A name added to the profile since: the project goes by its copy, and transcribes nothing
+        [IO.File]::WriteAllText($toml, $t.Replace('mission Trellum', 'mission Trellum, Vexilo'), $Utf8)
+        $again = LT @('transcribe', $Jfk, '-o', $f, '--model', $Small) $log -Append
+    } finally {
+        $env:LT_DATA_DIR = $keep
+    }
+    $codes = "$($written.Code), $($list.Code), $($first.Code), $($again.Code)"
+    # -ccontains and -ceq tell capitals apart: the file's name is told, not the one typed
+    $listed = $list.Lines -ccontains "${ete}: transcribe.prompt = `"$asked`", transcribe.speakers = false"
+    $taken = $first.Lines -ccontains "profile $ete, from $toml"
+    $kept = ($again.Lines -ccontains ("profile $ete, kept by this project; $toml has changed since: give --profile " +
+                                      'again to take it as it is now')) -and
+            ($again.Lines -match '^reusing whisper\.json: ').Count -gt 0
+    $whole = $p.steps.transcribe.parameters.request.prompt -ceq $asked
+    $tokens = $p.steps.transcribe.prompt_tokens
+    $facts = "exit codes $codes; listed: $listed; taken in capitals: $taken; the prompt whole: $whole, $tokens tokens, cut in $cut logs; kept, and nothing transcribed: $kept"
+    Check 'w9' ($codes -eq '0, 0, 0, 0' -and $listed -and $taken -and $whole -and $tokens -eq 20 -and $cut -eq 0 -and $kept) $facts 'exit codes 0, 20 tokens, cut in 0 logs, True for the rest'
+}
+
+Step 'w10' {
+    # Section 8.10: the longest prompt allowed, given on the command line, then none: by --prompt=, then by an empty
+    # argument, which Windows PowerShell may not pass on
+    $f = Join-Path $Out 'w10'
+    Remove-Item $f -Recurse -Force -ErrorAction SilentlyContinue
+    $log = 'w10_prompt.txt'
+    $clip = @('transcribe', $Jfk, '-o', $f, '--model', $Small, '--no-speakers')
+    $longest = "L'${E}t$E, la cr${EGRAVE}me, " + ('Zorblat' * 14) + (' x' * 169)   # 223 tokens, a word of 98 letters
+    $over = LT ($clip + @('--prompt', "$longest x")) $log -Append
+    $refused = $over.Code -eq 1 -and ($over.Lines -match '\(224 tokens, 223 at most\)').Count -gt 0 -and -not (Test-Path $f)
+    $most = LT ($clip + @('--prompt', $longest)) $log -Append
+    $asked = (Read-Json (Join-Path $f 'project.json')).steps.transcribe
+    $cut = Count-CutPrompts $f
+    $whole = $asked.parameters.request.prompt -ceq $longest
+    $facts = "224 tokens refused: $refused; the longest: exit code $($most.Code), whole: $whole, $($asked.prompt_tokens) tokens, cut in $cut logs, $($most.Lines[-1])"
+    $none = LT ($clip + @('--prompt=')) $log -Append
+    $now = (Read-Json (Join-Path $f 'project.json')).steps.transcribe
+    $without = ($none.Lines -match '^transcribing again with prompt = "" \(it was ').Count -gt 0 -and
+               -not $now.prompt_tokens -and -not $now.parameters.request.prompt
+    $facts += "; --prompt=: exit code $($none.Code), transcribed again without: $without"
+    $empty = LT ($clip + @('--prompt', '')) $log -Append
+    $how = "exit code $($empty.Code), neither of the two expected"
+    if ($empty.Code -eq 0 -and ($empty.Lines -match '^reusing whisper\.json: ').Count -gt 0) { $how = 'none, as --prompt=' }
+    if ($empty.Code -eq 2 -and ($empty.Lines -match '--prompt: expected one argument').Count -gt 0) { $how = 'not passed on, exit code 2' }
+    $facts += "; an empty argument: $how"
+    Check 'w10' ($refused -and $most.Code -eq 0 -and $whole -and $asked.prompt_tokens -eq 223 -and $cut -eq 0 -and $none.Code -eq 0 -and $without) $facts 'exit codes 0, 223 tokens, cut in 0 logs, True for the rest; the empty argument is recorded only'
 }
 
 Step 'copy' {
