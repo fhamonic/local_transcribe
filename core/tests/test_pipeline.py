@@ -93,8 +93,8 @@ class Run:
         monkeypatch.setenv("FAKE_NEMO_RECORD", str(self.nemo_record))
         gpus(monkeypatch, GPUS)
         for var in ("FAKE_WHISPER_FAULTS", "FAKE_WHISPER_LANGUAGES", "FAKE_WHISPER_TEXT", "FAKE_WHISPER_DRIVER_GPUS",
-                    "FAKE_NEMO_FAULTS", "FAKE_NEMO_SEGMENTS", "FAKE_NEMO_DRIVER_GPUS", "LT_NEMO_SPEECH",
-                    "LT_VOICES_DIR"):
+                    "FAKE_WHISPER_VAD", "FAKE_WHISPER_TOKENS", "FAKE_NEMO_FAULTS", "FAKE_NEMO_SEGMENTS",
+                    "FAKE_NEMO_DRIVER_GPUS", "LT_NEMO_SPEECH", "LT_VOICES_DIR"):
             monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
         monkeypatch.setattr(vulkan, "other_driver_envs", lambda: [])  # the fake shows every driver the same GPUs
@@ -665,6 +665,50 @@ def test_the_prompt_is_sent_whole_and_alone_and_only_to_the_transcription(run):
     assert len(run.records("started")) == 1 and "transcribe" in project(folder)["reused"]
     run(speakers=False)
     assert run.records("request")[-1]["fields"] == {**whisper.TRANSCRIBE, "language": "en"}
+
+
+def test_speech_far_from_every_word_is_counted_once_and_warned_of_from_10_s():
+    def found(speech: list, starts: list) -> list:
+        return transcription_step.speech_without_words([(1000 * a, 1000 * b) for a, b in speech],
+                                                       [round(1000 * s) for s in starts])
+
+    def told(*stretches: list) -> list[str]:
+        return transcription_step.prompt_warnings({"speech_without_words": [*stretches]})
+    # Each second between two words is in one stretch alone, less 3 s after the one and before the other. Word times
+    # can go back
+    assert found([(0, 20), (30, 60)], [0, 19, 5, 31, 59]) == [[5000, 19_000, 8000], [31_000, 59_000, 22_000]]
+    assert found([(0, 4), (6, 20)], [10, 16.5]) == [[0, 10_000, 5000]]  # 0.5 s between the words, and 0.5 s at the end
+    assert found([(2, 12)], []) == [[0, 12_000, 10_000]] and found([], [1]) == []
+    assert told() == told([0, 20_000, 9999]) == transcription_step.prompt_warnings({}) == []
+    assert told([15_400, 30_000, 4000], [160_000, 180_000, 6000]) == [
+        "10 s of speech have no words near them, after 0:15, 2:40: with a prompt, Whisper can skip speech; listen "
+        "there, or compare with a run without it: --prompt= -o ANOTHER_FOLDER"]
+    # The five longest, in the order of time
+    many = [[minute * 60_000, minute * 60_000 + 20_000, 2000 + ms]
+            for minute, ms in ((1, 5), (2, 0), (3, 4), (59, 1), (60, 2), (61, 3))]
+    assert " after 1:00, 3:00, 59:00, 1:00:00, 1:01:00: " in told(*many)[0]
+
+
+def test_skipped_speech_is_warned_of_by_the_run_and_by_the_one_that_reuses_it(run, monkeypatch):
+    """And so is a prompt the server cut. The last word is at 10.21 s."""
+    monkeypatch.setenv("FAKE_WHISPER_VAD", json.dumps({"detect": [[0, 11], [100, 200]],
+                                                       "transcribe": [[0, 11], [20, 45]]}))
+    monkeypatch.setenv("FAKE_WHISPER_TOKENS", "5")
+    warnings = ["25 s of speech have no words near them, after 0:10: with a prompt, Whisper can skip speech; listen "
+                "there, or compare with a run without it: --prompt= -o ANOTHER_FOLDER",
+                "whisper-server dropped the beginning of the prompt: it counts more tokens in it than "
+                "local-transcribe does; put the important words last"]
+    for reused in (False, True):
+        run.messages.clear()
+        folder = run(prompt="Zorblat", speakers=False)  # 4 tokens
+        p = project(folder)
+        assert p["warnings"] == warnings and ("transcribe" in p["reused"]) is reused
+        assert [m for m in run.messages if m.startswith("warning: ")] == [f"warning: {w}" for w in warnings]
+    record = whisper_json(folder)["steps"]["transcribe"]
+    assert (record["speech_without_words"], record["prompt_cut"]) == ([[10_210, 45_000, 25_000]], True)
+    folder = run(speakers=False)
+    assert project(folder)["warnings"] == []
+    assert not {"prompt_tokens", "speech_without_words", "prompt_cut"} & {*whisper_json(folder)["steps"]["transcribe"]}
 
 
 def replace_with_a_tone(path: Path) -> None:

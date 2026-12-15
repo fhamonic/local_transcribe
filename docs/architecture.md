@@ -40,7 +40,8 @@ The commands:
 What the commands share:
 - **project_view.py**: `Project` and `opened`: a finished project folder as `name` and `voices add` read it.
 - **transcription_step.py**: the audio step (`audio_step`) and the transcription step (`Transcription`, the ladder of
-  whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`.
+  whisper-server's devices), with the models `GPU_MODEL`, `CPU_MODEL` and `VAD_MODEL`, and what a run warns of after a
+  transcription with a prompt (`prompt_warnings`).
 - **speakers_step.py**: `find_speakers`, the speakers step around diarize.py.
 - **voiceprints_step.py**: `Voiceprints` and `for_naming`: the voiceprints naming needs, made in memory or taken
   from the voice library.

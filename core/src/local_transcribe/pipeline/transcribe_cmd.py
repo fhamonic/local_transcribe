@@ -139,6 +139,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             warnings.remove(engine.unclear)
         if unclear is not None:
             warn(unclear)
+    for message in transcription_step.prompt_warnings(record):
+        warn(message)
     language = record["language"]
     heard = result.get("detected_language")
     if heard and result.get("segments") and heard != transcription_step.FULL_NAMES[language]:

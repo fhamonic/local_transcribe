@@ -1,6 +1,6 @@
 """The audio and transcription steps of a run: audio.wav extracted from the source, or kept when its record matches;
 then whisper-server started down the ladder of devices until one detects the language and transcribes, or the
-result whose record has the key taken instead."""
+result whose record has the key taken instead; and what a run warns of after a transcription with a prompt."""
 import itertools
 import json
 import subprocess
@@ -9,7 +9,8 @@ from pathlib import Path
 
 import requests
 
-from local_transcribe import media, models, proc, steps, supervisor, vulkan, whisper, whisper_prompt
+from local_transcribe import (library, media, models, proc, steps, supervisor, transcript, vulkan, whisper,
+                              whisper_prompt)
 from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
@@ -95,10 +96,13 @@ class Transcription:
                     language = self.detect(server, wav, warn)
                 step = "transcription"
                 on_progress = self.progress and (lambda p: self.progress("transcribing", p))
-                t = time.monotonic()
+                t, start = time.monotonic(), whisper.log_size(server.log_path)
                 result = whisper.transcribe(server.url, wav, language, server.log_path, on_progress=on_progress,
                                             prompt=self.prompt)
-                return result, self.record(model, server, language, time.monotonic() - t), True
+                record = self.record(model, server, language, time.monotonic() - t)
+                if self.prompt:
+                    record |= prompt_record(self.prompt, result, whisper.log_since(server.log_path, start))
+                return result, record, True
             except Exception as e:
                 reason = _device_failure(e, server)
                 if reason is None:
@@ -126,7 +130,6 @@ class Transcription:
                                        if detection else {}),
             "language_clear": detection.clear if detection is not None else None,  # None: chosen by the user
             "seconds": round(took, 1),
-            **({"prompt_tokens": whisper_prompt.tokens(self.prompt)} if self.prompt else {}),
         }
 
     @staticmethod
@@ -195,6 +198,54 @@ def stored_transcription(result: dict, expected: dict) -> tuple[dict, dict] | No
             or not isinstance(record.get("device"), dict) or record.get("language") not in whisper.LANGUAGES):
         return None
     return result, record
+
+
+def prompt_record(prompt: str, result: dict, log: str) -> dict:
+    """What the record of a transcription with a prompt holds besides its key, for prompt_warnings(): from its
+    `result` and the server's log since the request."""
+    starts = [word.start_ms for word in transcript.whisper_words(result)]
+    return {"prompt_tokens": whisper_prompt.tokens(prompt),
+            "speech_without_words": speech_without_words(whisper.vad_speech(log), starts),
+            **({"prompt_cut": True} if whisper.prompt_cut(log) else {})}
+
+
+# With a prompt, Whisper can skip speech, and nothing in its answer shows it. On one recording of 12 minutes, the speech
+# without words was 3.2 s at most without a prompt, and 15 s or more in each of the 11 runs with a prompt that lost 100
+# words or more. Smaller losses go unseen.
+NEAR_MS = 3000
+SHORT_MS = 500
+WARN_MS = 10_000
+
+
+def speech_without_words(speech: list[tuple[int, int]], starts: list[int]) -> list[list[int]]:
+    """[from, to, speech] in ms for each stretch between two words, by their `starts`, where more than SHORT_MS of the
+    `speech` VAD found is further than NEAR_MS from both."""
+    end = max((to for _, to in speech), default=0)
+    edges, found = [-NEAR_MS, *sorted(starts), end + NEAR_MS], []
+    for before, after in zip(edges, edges[1:]):
+        first, last = before + NEAR_MS, after - NEAR_MS
+        if first < last:
+            ms = sum(max(0, min(to, last) - max(start, first)) for start, to in speech)
+            if ms > SHORT_MS:
+                found.append([max(before, 0), min(after, end), ms])
+    return found
+
+
+def prompt_warnings(record: dict) -> list[str]:
+    """The warnings on a transcription with a prompt, from its record: a run that reuses it gives them again."""
+    warnings = []
+    found = record.get("speech_without_words", [])
+    total = sum(ms for _, _, ms in found)
+    if total >= WARN_MS:
+        longest = sorted(sorted(found, key=lambda stretch: -stretch[2])[:5])
+        after = ", ".join(library.clock(start // 1000 * 1000) for start, _, _ in longest)
+        warnings.append(f"{total / 1000:.0f} s of speech have no words near them, after {after}: with a prompt, "
+                        "Whisper can skip speech; listen there, or compare with a run without it: --prompt= -o "
+                        "ANOTHER_FOLDER")
+    if record.get("prompt_cut"):
+        warnings.append("whisper-server dropped the beginning of the prompt: it counts more tokens in it than "
+                        "local-transcribe does; put the important words last")
+    return warnings
 
 
 def listed_once(lister):

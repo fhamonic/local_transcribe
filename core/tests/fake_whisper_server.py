@@ -19,9 +19,12 @@ coopmat, and GGML_VK_DISABLE_COOPMAT is not 1):
 
 FAKE_WHISPER_LANGUAGES is what detection hears (JSON; default {"en": 0.95, "fr": 0.02}). {} stands for no speech: like
 the real server, it then logs no detected language and answers with its previous request's probabilities.
-FAKE_WHISPER_TEXT is what a transcription hears, one word per segment spread over the audio. FAKE_WHISPER_RECORD names a
-file that gets a JSON line for each listing (--help), start, request and SIGTERM; listings and starts carry the
-variables that steer devices (GGML_*, VK_*, MESA_VK_*, DISABLE_LAYER_*) as the server got them.
+FAKE_WHISPER_TEXT is what a transcription hears, one word per segment spread over the audio. FAKE_WHISPER_VAD is the
+speech VAD finds, which the server lists in its log, for each kind of request (JSON: {"detect": [[start, end], ...],
+"transcribe": [...]}, in seconds). FAKE_WHISPER_TOKENS is the number of tokens the server counts in a prompt; it logs
+that it cuts one for which max_context has no room. FAKE_WHISPER_RECORD names a file that gets a JSON line for each
+listing (--help), start, request and SIGTERM; listings and starts carry the variables that steer devices (GGML_*, VK_*,
+MESA_VK_*, DISABLE_LAYER_*) as the server got them.
 
 executable() writes a launcher the supervisor starts like the real binary: on Linux a script whose shebang is this
 Python. Windows starts only .exe files, so it would need an .exe launcher, such as distlib's (the one pip writes for
@@ -160,6 +163,14 @@ def main(args: list[str]) -> None:
                 kind = ("detect" if fields.get("detect_language") == "true"
                         else "warm-up" if fields.get("vad") == "false" else "transcribe")
                 note({"request": kind, "device": device, "fields": fields})
+                for start, end in json.loads(os.environ.get("FAKE_WHISPER_VAD") or "{}").get(kind, []):
+                    log(f"whisper_vad: vad_segment_info: orig_start: {start:.2f}, orig_end: {end:.2f}, "
+                        f"vad_start: {start:.2f}, vad_end: {end:.2f}")
+                if "prompt" in fields:
+                    tokens, room = int(os.environ.get("FAKE_WHISPER_TOKENS", 0)), int(fields["max_context"]) - 1
+                    if tokens > room:
+                        log(f"whisper_full_with_state: initial prompt is too long ({tokens} tokens), will use only the "
+                            f"last {room} tokens")
                 if fault == "crash" and state["requests"] == 1:
                     self.connection.shutdown(socket.SHUT_RDWR)
                     time.sleep(0.3)
