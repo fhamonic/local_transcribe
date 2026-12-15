@@ -7,8 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from local_transcribe import (diarize, library, nemo, paths, pipeline, settings, startup, supervisor, voiceprint,
-                              vulkan, whisper)
+from local_transcribe import device_info, diarize, library, paths, pipeline, settings, startup, whisper
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings", "name", "voices")
@@ -196,45 +195,41 @@ def main(argv=None) -> int:
                 pass
 
 
-def _coopmat(attempts: list[supervisor.Attempt]) -> str:
-    return (", tried with cooperative matrices on, then off if that fails" if len(attempts) > 1
-            else ", cooperative matrices off" if "GGML_VK_DISABLE_COOPMAT" in attempts[0].env else "")
+def _coopmat(mode: str | None) -> str:
+    return (", tried with cooperative matrices on, then off if that fails" if mode == device_info.ON_THEN_OFF
+            else ", cooperative matrices off" if mode == device_info.OFF else "")
 
 
-def speaker_devices(binary: Path | None, whisper_gpus: list[vulkan.Device], console: Console) -> None:
+def speaker_devices(binary: Path | None, whisper_gpus: list[device_info.Gpu], console: Console) -> None:
     """Where speakers are found: for each of whisper-server's gpu:N, the same GPU as nemo-speech lists it, or the CPU;
     then the GPUs only nemo-speech lists, which it uses by default when they are discrete."""
     if binary is None:
         print(f"speakers: {diarize.not_installed()}")
         return
     try:
-        listed = vulkan.candidates(binary, console.report, lister=nemo.lister(
-            lambda message: console.report(f"warning: {message}")))
+        found = device_info.speaker_gpus(binary, whisper_gpus, console.report,
+                                         lambda message: console.report(f"warning: {message}"))
     except EngineError as e:  # speakers are optional: the transcription's GPUs above still hold
         print(f"speakers: nemo-speech cannot list its GPUs: {e}")
         return
-    for n in range(len(whisper_gpus)):
-        attempts = supervisor.same_gpu(n, whisper_gpus, listed)
-        where = (f"the same GPU, nemo-speech's vulkan:{attempts[0].device.index}{_coopmat(attempts)}" if attempts
+    for n, gpu in enumerate(found.same):
+        where = (f"the same GPU, nemo-speech's vulkan:{gpu.device.index}{_coopmat(gpu.coopmat)}" if gpu is not None
                  else "on the CPU: nemo-speech does not list it")
         print(f"speakers with gpu:{n}: {where}")
-    known = set(supervisor.gpu_keys(whisper_gpus))
-    for d, key in zip(listed, supervisor.gpu_keys(listed)):
-        if key not in known:
-            use = "integrated: not used" if d.integrated else "discrete: used by default"
-            print(f"speakers only: {d.name} ({d.driver}), nemo-speech's vulkan:{d.index}, {use}"
-                  f"{_coopmat(supervisor.device_attempts(d))}")
-    if all(d.integrated for d in listed):
+    for gpu in found.only:
+        d = gpu.device
+        use = "integrated: not used" if d.integrated else "discrete: used by default"
+        print(f"speakers only: {d.name} ({d.driver}), nemo-speech's vulkan:{d.index}, {use}{_coopmat(gpu.coopmat)}")
+    if not found.discrete:
         print("no discrete GPU for nemo-speech: by default speakers are found on the CPU")
 
 
 def voiceprints_line() -> str:
     """Whether voiceprints can be made, on the CPU, and with which onnxruntime; or why not."""
-    try:
-        versions = voiceprint.Embedder.versions()
-    except voiceprint.VoicesUnavailable as e:
-        return f"voiceprints: {e}"
-    return f"voiceprints: on the CPU, with onnxruntime {versions['onnxruntime']}"
+    found = device_info.voiceprints()
+    if found.why_not is not None:
+        return f"voiceprints: {found.why_not}"
+    return f"voiceprints: on the CPU, with onnxruntime {found.versions['onnxruntime']}"
 
 
 def show_settings(source: Path | None, out: Path | None, console: Console) -> int:
@@ -316,14 +311,14 @@ def run(args, console: Console) -> int:
     # Before anything is written or listed: a path given and not found is an error, not a run without speakers
     nemo_bin = paths.nemo_speech(args.nemo_speech) if getattr(args, "speakers", True) else None
     if args.command == "devices":
-        gpus = supervisor.gpu_attempts(server, console.report, lister=vulkan.list_devices)
-        for n, attempts in enumerate(gpus):
-            d = attempts[0].device
+        gpus = device_info.gpus(server, console.report)
+        for n, gpu in enumerate(gpus):
+            d = gpu.device
             kind = f"integrated: used only with --device gpu:{n}" if d.integrated else "discrete"
-            print(f"gpu:{n}  {d.name} ({d.driver}), {kind}{_coopmat(attempts)}")
-        if not any(not attempts[0].device.integrated for attempts in gpus):
+            print(f"gpu:{n}  {d.name} ({d.driver}), {kind}{_coopmat(gpu.coopmat)}")
+        if not any(not gpu.device.integrated for gpu in gpus):
             print("no discrete GPU: by default transcription runs on the CPU")
-        speaker_devices(nemo_bin, [attempts[0].device for attempts in gpus], console)
+        speaker_devices(nemo_bin, gpus, console)
         print(voiceprints_line())
         return 0
     pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,

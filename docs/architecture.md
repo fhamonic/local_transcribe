@@ -58,8 +58,9 @@ What the commands share:
 ### The flat modules
 
 - **The command line:** cli.py, and `__main__.py` for `python -m local_transcribe`; startup.py, what a front end
-  sets up around a run: error dialogs off, the signals that end it, its own console, stdout's escapes. Only front
-  ends import startup.py.
+  sets up around a run: error dialogs off, the signals that end it, its own console, stdout's escapes; device_info.py,
+  what `devices` says, as data: the GPUs, where speakers are found for each, whether voiceprints can be made. Only
+  front ends import startup.py and device_info.py.
 - **What a project holds:** transcript.py (words and sentences), speakers.py (words to speakers), naming.py (speakers
   to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files).
 - **The exports:** srt.py (the subtitles) and text.py (the text); cue_units.py, the runs of words a line or cue
