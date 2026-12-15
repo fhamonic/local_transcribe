@@ -1,0 +1,72 @@
+# The bundles of the command line
+
+One archive for Linux and one for Windows, each holding its own Python, the core, whisper-server and nemo-speech (and
+ffmpeg on Windows), so that a person has nothing to install but a graphics driver, and on Windows Microsoft's Visual C++
+runtime.
+
+| File | What it is |
+|---|---|
+| [bundle.lock.toml](bundle.lock.toml) | every input with its address and its sha256, what is left out of each, the licence texts, and the DLLs a Windows bundle may hold or need |
+| [requirements-linux.lock](requirements-linux.lock), [requirements-win.lock](requirements-win.lock) | the wheels |
+| [build_bundle.py](build_bundle.py) | builds both bundles, on Linux |
+| [smoke_test.py](smoke_test.py) | tries a bundle, on its own system |
+| [launcher/](launcher/) | what the user starts: a shell script, and a small C program for Windows |
+| [texts/](texts/) | each bundle's README.txt, and the release's text |
+| [licences/](licences/) | the licence texts and notices that no input holds |
+
+## Building
+
+On x86-64 Linux, with Python 3.11 or newer, git, zstd, and the mingw-w64 of Ubuntu 22.04 for the Windows launcher
+(another version gives a program with another sha256, which the build refuses):
+
+```sh
+sudo apt install git zstd gcc-mingw-w64-x86-64
+python3 packaging/build_bundle.py --downloads ../bundle-downloads --out dist
+```
+
+- `--downloads` is the folder that keeps the inputs, about 370 MB. A file already there is used when it has an input's
+  sha256, whatever its name. The two whisper-server archives are assets of this repository's release `engines-140136e`:
+  set `GITHUB_REPOSITORY` to `OWNER/NAME` to download them, or put them in the folder.
+- It builds the commit checked out, and refuses uncommitted changes. Two builds of a commit give the same `SHA256SUMS`.
+- Without a LICENSE file in the repository, nobody else may use a bundle, so it refuses to build one.
+  `--for-own-tests` builds it all the same, and says in its `README.txt` and `bundle.json` that it is not to be passed
+  on. With it, `--uncommitted` builds the tracked files as they are in the working tree (`git add` a new one first).
+
+## Trying one
+
+```sh
+python3 packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --models ../models --work ../smoke
+```
+
+It takes the archive, unpacks it in a folder with a difficult name, and runs the commands, the unit tests and a
+transcription on the CPU with what is in the bundle. The first run downloads 1 GB of models into `--models`.
+
+The workflow [package-cli.yml](../.github/workflows/package-cli.yml), started by hand, does both on clean machines, on
+Linux and Windows.
+
+## A new version
+
+The version is the core's `__version__`. The Windows launcher has it written in, so its sha256 changes: build, and write
+the one the build prints, with the version, under `[launcher]` of the lock file. A version is given out once: a bundle
+that changes has a new one.
+
+## Changing an input
+
+1. Change its version, address, sha256 and size in the lock file, or its line in the two requirements files.
+2. Build. It stops when a path to leave out is gone, when a licence text is missing, or when the Windows bundle needs a
+   DLL, or holds a file of Microsoft's, that the lock file does not list. Read what changed before you change the list.
+3. Look at what the build cannot see: libraries newly linked into an input, whose licences must come along; the version
+   named in [licences/](licences/) for whisper.cpp, nemo-speech, libgomp and kaldi-native-fbank.
+
+Some inputs decide whether a user's earlier results are reused. A new whisper-server or nemo-speech, or one library more
+or less beside it, makes every project transcribed or diarized again; a new ffmpeg makes the audio extracted again, and
+the rest too where its samples differ.
+
+ffmpeg's builds are kept by their publisher for two years when they are the last of a month, and for two weeks
+otherwise: take one of the first kind.
+
+## What Windows bundles may hold of Microsoft's
+
+The terms of Visual Studio let only its licensed users hand out the Visual C++ runtime's DLLs. The bundle holds those
+that Python, numpy and NVIDIA ship in their own packages, as they ship them, and adds none: whisper-server's build
+leaves them out, and the user installs Microsoft's own package. `[windows]` of the lock file lists them all.
