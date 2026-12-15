@@ -62,7 +62,7 @@ drop = [
     "Lib/site-packages/*", "include", "libs", "Scripts",
 ]
 
-# Builds the core's wheel, which is then unpacked in the bundle: pyproject.toml asks only for setuptools 68 or newer,
+# Builds the core's wheel, which is then unpacked in the bundle: pyproject.toml asks only for setuptools 77 or newer,
 # and another version could write other files
 [[input]]
 name = "setuptools"

@@ -157,3 +157,8 @@ from a Whisper model's file. Their docstrings give the commands.
 - [docs/spikes/](docs/spikes/): the dated probes and evaluation scripts behind [PLAN.md](PLAN.md) section 3, kept as they ran.
 - [PLAN.md](PLAN.md): the requirements (section 2), the evidence (section 3), the architecture (section 5), the
   repository's layout today and its target (section 8), the milestones (section 9) and the decisions (section 10).
+
+## Licence
+
+The code is under the Apache License 2.0: [LICENSE](LICENSE). The engines and the models it runs, and the files in
+[core/src/local_transcribe/licences/](core/src/local_transcribe/licences/), keep their own licences.
