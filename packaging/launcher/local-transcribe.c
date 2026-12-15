@@ -34,8 +34,8 @@ static void say(const wchar_t *text)
 static BOOL WINAPI on_event(DWORD event)
 {
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) {
-        /* The window closes, or the session ends. Windows ends this process as soon as this returns, maybe before the
-         * core has had its own event: the job must not kill the core while it stops its engine. */
+        /* The window closes, or the session ends. Windows ends this process as soon as this returns, which closes the
+         * job: without this, that would kill the core instead of leaving it to its own event. */
         limits.BasicLimitInformation.LimitFlags &= ~JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     }
@@ -112,6 +112,10 @@ static DWORD run(void)
     ResumeThread(core.hThread);
     WaitForSingleObject(core.hProcess, INFINITE);
     GetExitCodeProcess(core.hProcess, &code);
+    if (code >= 0xC0000000 && code != STATUS_CONTROL_C_EXIT) { /* a crash, which the core cannot tell of itself */
+        swprintf(message, 2 * LONGEST, L"error: local-transcribe ended unexpectedly (0x%08lX)\n", code);
+        say(message);
+    }
     return code;
 }
 
@@ -120,8 +124,10 @@ int wmain(void)
     DWORD ids[2], done, code;
     wchar_t key;
     /* Alone on its console: Explorer opened the window for this program, and closes it when the program ends. Counted
-     * before the core starts. The core then counts two processes, and does not ask for Enter itself. */
-    BOOL own_window = GetConsoleProcessList(ids, 2) == 1;
+     * before the core starts. The core then counts two processes, and does not ask for Enter itself. A program that
+     * redirects stdin or stderr may have given it a console that nobody sees: there, no Enter would ever come. */
+    BOOL own_window = GetConsoleProcessList(ids, 2) == 1 && GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &done)
+                      && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &done);
     code = run();
     if (own_window) {
         HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
