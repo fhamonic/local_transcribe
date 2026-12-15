@@ -8,7 +8,7 @@ from pathlib import Path
 from local_transcribe import (__version__, edits, fileio, library, media, profiles, settings, steps, supervisor,
                               transcript, vulkan)
 from local_transcribe.pipeline import (layout, logfiles, model_fetch, render, speakers_step, transcription_step,
-                                       voiceprints_step)
+                                       voiceprints_step, wording)
 
 
 def video_settings(source: Path, out_dir: Path | None = None, report=print, profile: str | None = None,
@@ -115,7 +115,10 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
         changed = ["{} = {} (it was {})".format(key, *settings.told_apart(now, then))
                    for key, (now, then) in steps.asked_otherwise(earlier_record, asked).items()]
         if changed:
-            report(f"transcribing again with {' and '.join(changed)}; Ctrl+C keeps the transcription there is")
+            # Claiming the folder gave the project this run's profile: the next run takes that one, even after a Ctrl+C
+            but = ("" if project.get("profile") == before.get("profile") else
+                   ", but the project's profile has changed already: its next run may transcribe again")
+            report(f"transcribing again with {' and '.join(changed)}; Ctrl+C keeps the transcription there is{but}")
     engine = transcription_step.Transcription(
         server_bin, attempts, asked.model, fetch, logs, report,
         key=lambda name: steps.transcribe(pcm, engine_key, name, transcription_step.VAD_MODEL, asked.language,
@@ -148,7 +151,8 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
             warnings.remove(engine.unclear)
         if unclear is not None:
             warn(unclear)
-    for message in transcription_step.prompt_warnings(record):
+    same = f"--profile {wording.shell_word(chosen.profile.name)} " if chosen.profile is not None else ""
+    for message in transcription_step.prompt_warnings(record, same):
         warn(message)
     language = record["language"]
     heard = result.get("detected_language")

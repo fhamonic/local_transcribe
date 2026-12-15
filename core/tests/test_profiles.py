@@ -290,7 +290,8 @@ def prompts(run) -> list[str | None]:
     return [r["fields"].get("prompt") for r in run.records("request") if r["request"] == "transcribe"]
 
 
-def test_a_project_keeps_its_profile_whatever_becomes_of_it(run, podcast):
+def test_a_project_keeps_its_profile_whatever_becomes_of_it(run, podcast, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_VAD", json.dumps({"transcribe": [[20, 45]]}))
     folder = run(profile="Podcast")
     assert run.messages[:4] == [f"profile podcast, from {podcast}",
                                 f'setting transcribe.prompt = "Zorblat, Quibbix", from {podcast}',
@@ -299,6 +300,10 @@ def test_a_project_keeps_its_profile_whatever_becomes_of_it(run, podcast):
     p = project(folder)
     assert p["profile"] == KEPT and list(p)[list(p).index("media") + 1] == "profile"
     assert p["settings"] == settings.recorded(settings.load(podcast).settings) and prompts(run) == [" Zorblat, Quibbix"]
+    # Without the profile, the other folder's run would differ by more than the prompt
+    assert p["warnings"] == [
+        "25 s of speech have no words near them, after 0:10: with a prompt, Whisper can skip speech; listen there, or "
+        'compare with a run without it: --profile "podcast" --prompt= -o ANOTHER_FOLDER']
     made = ("whisper.json", "transcript.json", "talk.srt", "talk.txt")
     files, before, work = [(folder / name).read_bytes() for name in made], (folder / "project.json").read_bytes(), None
     kept = "profile podcast, kept by this project"
@@ -317,10 +322,11 @@ def test_a_project_keeps_its_profile_whatever_becomes_of_it(run, podcast):
         run()
         assert run.messages[0] == line and run.work() == work
         assert [(folder / name).read_bytes() for name in made] == files and project(folder)["profile"] == KEPT
+        assert project(folder)["warnings"] == p["warnings"]
         before = (folder / "project.json").read_bytes()
 
 
-def test_the_same_profile_given_again_takes_its_new_values(run, podcast):
+def test_the_same_profile_given_again_takes_its_new_values(run, podcast, monkeypatch):
     folder = run(profile="podcast", prompt="Vexilo")
     # The option counts for that run alone: the project keeps the profile's prompt, which waits
     assert prompts(run) == [" Vexilo"] and project(folder)["profile"] == KEPT
@@ -332,10 +338,21 @@ def test_the_same_profile_given_again_takes_its_new_values(run, podcast):
     write(podcast, QUICK.replace("Quibbix", "Trellum"))
     run.messages.clear()
     run(profile="podcast")
-    assert ('transcribing again with prompt = "Zorblat, Trellum" (it was "Vexilo"); Ctrl+C keeps the transcription '
-            "there is") in run.messages
+    again = "transcribing again with prompt = {} (it was {}); Ctrl+C keeps the transcription there is"
+    changed = ", but the project's profile has changed already: its next run may transcribe again"
+    assert again.format('"Zorblat, Trellum"', '"Vexilo"') + changed in run.messages
     assert prompts(run)[1:] == [" Zorblat, Trellum"]
     assert project(folder)["profile"]["settings"]["transcribe"]["prompt"] == "Zorblat, Trellum"
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(transcription_step, "Transcription", stop)
+    # The profile the project has, with a prompt for this run alone; then none
+    for options, prompt, but in (({"profile": "podcast", "prompt": "Vexilo"}, '"Vexilo"', ""),
+                                 ({"profile": profiles.NONE}, '""', changed)):
+        with pytest.raises(KeyboardInterrupt):
+            run(**options)
+        assert run.messages[-1] == again.format(prompt, '"Zorblat, Trellum"') + but
 
 
 def test_a_run_that_fails_keeps_its_choice_of_a_profile_or_of_none(run, podcast, monkeypatch):

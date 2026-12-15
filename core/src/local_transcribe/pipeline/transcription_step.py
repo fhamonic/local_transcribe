@@ -238,8 +238,9 @@ def speech_without_words(speech: list[tuple[int, int]], starts: list[int]) -> li
     return found
 
 
-def prompt_warnings(record: dict) -> list[str]:
-    """The warnings on a transcription with a prompt, from its record: a run that reuses it gives them again."""
+def prompt_warnings(record: dict, same: str = "") -> list[str]:
+    """The warnings on a transcription with a prompt, from its record: a run that reuses it gives them again. `same` is
+    the option, with a space after it, that gives a run in another folder the profile of this one."""
     warnings = []
     found = record.get("speech_without_words", [])
     total = sum(ms for _, _, ms in found)
@@ -247,7 +248,7 @@ def prompt_warnings(record: dict) -> list[str]:
         longest = sorted(sorted(found, key=lambda stretch: -stretch[2])[:5])
         after = ", ".join(library.clock(start // 1000 * 1000) for start, _, _ in longest)
         warnings.append(f"{total / 1000:.0f} s of speech have no words near them, after {after}: with a prompt, "
-                        "Whisper can skip speech; listen there, or compare with a run without it: --prompt= -o "
+                        f"Whisper can skip speech; listen there, or compare with a run without it: {same}--prompt= -o "
                         "ANOTHER_FOLDER")
     if record.get("prompt_cut"):
         warnings.append("whisper-server dropped the beginning of the prompt: it counts more tokens in it than "
