@@ -7,18 +7,13 @@ _PREFIX = Path(sys.prefix)  # in a bundle: <the bundle>/runtime/python
 
 
 def app_dir() -> Path | None:
-    """The bundle this core runs from: LT_APP_DIR, else the folder whose runtime/python this Python is, if it holds
-    bundle.json; None for a core run from source. Looked for nowhere else: a stray bundle.json must not choose the
+    """The bundle this core runs from: the folder whose runtime/python this Python is, if it holds bundle.json; None for
+    a core run from source. Looked for nowhere else: a stray bundle.json, or a variable left set, must not choose the
     engines."""
-    given = os.environ.get("LT_APP_DIR")
-    if not given and _PREFIX.parts[-2:] != ("runtime", "python"):
+    if _PREFIX.parts[-2:] != ("runtime", "python"):
         return None
-    folder = Path(given) if given else _PREFIX.parent.parent
-    if (folder / "bundle.json").is_file():
-        return folder
-    if given:
-        raise FileNotFoundError(f"no bundle.json in {folder} (from LT_APP_DIR)")
-    return None
+    folder = _PREFIX.parent.parent
+    return folder if (folder / "bundle.json").is_file() else None
 
 
 def data_dir() -> Path:

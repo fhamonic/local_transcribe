@@ -97,16 +97,11 @@ def test_a_core_run_from_source_has_no_bundle(tmp_path, monkeypatch):
     assert paths.app_dir() is None
 
 
-def test_the_bundle_is_found_from_its_python_or_given(tmp_path, monkeypatch):
+def test_the_bundle_is_the_one_whose_python_runs_the_core(tmp_path, monkeypatch):
+    other = make_bundle(tmp_path / "other", monkeypatch)
     bundle = make_bundle(tmp_path / "bundle", monkeypatch)
+    monkeypatch.setenv("LT_APP_DIR", str(other))  # which chose the bundle, once
     assert paths.app_dir() == bundle
-    given = tmp_path / "given"
-    monkeypatch.setenv("LT_APP_DIR", str(given))
-    with pytest.raises(FileNotFoundError, match="no bundle.json in .*given .from LT_APP_DIR"):
-        paths.app_dir()
-    given.mkdir()
-    (given / "bundle.json").write_text("{}")
-    assert paths.app_dir() == given
 
 
 def test_the_bundles_engines_come_before_the_data_folders_and_after_the_variables(tmp_path, monkeypatch,

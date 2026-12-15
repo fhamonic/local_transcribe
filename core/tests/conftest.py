@@ -28,7 +28,6 @@ def no_bundle():
     """The suite also runs on a bundle's own Python, whose engines a test that expects none installed must not find. A
     test of a bundle makes its own, with make_bundle()."""
     with pytest.MonkeyPatch.context() as mp:
-        mp.delenv("LT_APP_DIR", raising=False)
         mp.setattr(paths, "_PREFIX", Path("no bundle"))
         yield
 

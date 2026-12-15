@@ -597,19 +597,20 @@ def check_windows(root: Path, top: str, allowed: dict) -> None:
 
 # --- The whole bundle ------------------------------------------------------------------------------------------------
 
-SAY_VERSION = """import sys
+SAY_VERSION = """import pathlib, sys
 sys.path.insert(0, sys.argv[1])
-from local_transcribe import cli
+from local_transcribe import cli, paths
+paths._PREFIX = pathlib.Path(sys.argv[2], "runtime/python")
 cli.main(["--version"])"""
 
 
 def check_core(root: Path, target: str, source: Source) -> None:
     """The bundle's core knows which bundle it runs from: without that, it looks for its engines in the user's data
-    folder, and the bundle cannot transcribe. Asked through this Python, for Windows' too."""
+    folder, and the bundle cannot transcribe. Asked through this Python, for Windows' too, which is told that it is the
+    bundle's."""
     wrong = ("the core of this commit does not know that it runs from a bundle, so it would not find the bundle's "
              "engines. Build from a commit whose core has paths.app_dir() and --version")
-    said = run_python(wrong, "-c", SAY_VERSION, str(root / LIB[target] / "site-packages"),
-                      env={**os.environ, "LT_APP_DIR": str(root)})
+    said = run_python(wrong, "-c", SAY_VERSION, str(root / LIB[target] / "site-packages"), str(root))
     if source.commit not in said:
         raise Problem(f"{wrong}:\n{said}")
 

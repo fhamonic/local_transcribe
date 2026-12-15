@@ -238,7 +238,7 @@ function Set-Env {
     if ($Bundle) {
         $script:NemoExe = Join-Path $Root 'engines\nemo\bin\nemo-speech.exe'
         $script:FfmpegDir = Join-Path $Root 'engines\ffmpeg'
-        foreach ($v in 'LT_WHISPER_SERVER', 'LT_NEMO_SPEECH', 'LT_FFMPEG_DIR', 'LT_APP_DIR', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONDONTWRITEBYTECODE') {
+        foreach ($v in 'LT_WHISPER_SERVER', 'LT_NEMO_SPEECH', 'LT_FFMPEG_DIR', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONDONTWRITEBYTECODE') {
             Remove-Item "Env:$v" -ErrorAction SilentlyContinue
         }
     } else {
