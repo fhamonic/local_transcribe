@@ -243,7 +243,7 @@ drop_named = { numpy = ["tests", "*.a", "*.lib"] }
 # core's version is written in the program, so each version has its own sha256: the build prints it when it differs.
 [launcher]
 version = "0.1.0"
-sha256 = "ad50258e47773385bce3dc081face9110f6ee1ededbfaeae10b8fc8cd426490a"
+sha256 = "ab49c179a6304b935b90a33cde4dfa9142de8d9104b075f6c4c6cc97b079be48"
 
 # What the files of the Windows bundle are held to
 [windows]

@@ -15,7 +15,8 @@
 static HANDLE job;
 static JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
 
-/* On stderr, as the core's own messages: in UTF-16 on a console, which shows any path, in UTF-8 to a file or a pipe */
+/* On stderr, as the core's own messages: in UTF-16 on a console, which shows any path. To a file or a pipe in UTF-8,
+ * where the core writes in Windows' ANSI code page: that page lacks some characters of a path. */
 static void say(const wchar_t *text)
 {
     static char bytes[4 * LONGEST];
@@ -112,24 +113,39 @@ static DWORD run(void)
     ResumeThread(core.hThread);
     WaitForSingleObject(core.hProcess, INFINITE);
     GetExitCodeProcess(core.hProcess, &code);
-    if (code >= 0xC0000000 && code != STATUS_CONTROL_C_EXIT) { /* a crash, which the core cannot tell of itself */
+    if (code == STATUS_DLL_NOT_FOUND || code == STATUS_ENTRYPOINT_NOT_FOUND) { /* Python itself could not start */
+        swprintf(message, 2 * LONGEST, L"error: local-transcribe cannot start (0x%08lX): a file of its folder is "
+                 L"missing or is not the right one. Extract the zip again (right-click it, Extract All).\n", code);
+        say(message);
+    } else if (code >= 0xC0000000 && code != STATUS_CONTROL_C_EXIT) { /* a crash: the core cannot tell of it */
         swprintf(message, 2 * LONGEST, L"error: local-transcribe ended unexpectedly (0x%08lX)\n", code);
         say(message);
     }
     return code;
 }
 
+/* Whether Explorer opened a window for this program, alone on its console, and closes it when the program ends. Asked
+ * before the core starts; the core then counts two processes, and does not ask for Enter itself. A console can also be
+ * one that nobody sees, where no Enter would ever come: that of a program which redirects a stream, or starts this one
+ * hidden or without a window, and that of a service or of a task run while nobody is signed in, whose session is 0.
+ * With kernel32 alone: Windows does not tell a program that loads user32.dll that the session ends (on_event). */
+static BOOL own_window(void)
+{
+    DWORD ids[2], n, session;
+    STARTUPINFOW start;
+    GetStartupInfoW(&start);
+    return GetConsoleProcessList(ids, 2) == 1 && GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &n)
+           && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &n) && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &n)
+           && GetConsoleWindow() && !((start.dwFlags & STARTF_USESHOWWINDOW) && start.wShowWindow == SW_HIDE)
+           && !(ProcessIdToSessionId(GetCurrentProcessId(), &session) && session == 0);
+}
+
 int wmain(void)
 {
-    DWORD ids[2], done, code;
+    BOOL waits = own_window();
+    DWORD code = run(), done;
     wchar_t key;
-    /* Alone on its console: Explorer opened the window for this program, and closes it when the program ends. Counted
-     * before the core starts. The core then counts two processes, and does not ask for Enter itself. A program that
-     * redirects stdin or stderr may have given it a console that nobody sees: there, no Enter would ever come. */
-    BOOL own_window = GetConsoleProcessList(ids, 2) == 1 && GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &done)
-                      && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &done);
-    code = run();
-    if (own_window) {
+    if (waits) {
         HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                                 OPEN_EXISTING, 0, NULL);
         say(L"Press Enter to close this window.");
