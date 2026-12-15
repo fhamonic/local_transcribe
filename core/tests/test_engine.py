@@ -1,5 +1,5 @@
-"""With a real whisper-server: the three failures Milestone 0 found on an AMD machine (PLAN.md 3.6), and the command
-line end to end. Skipped without LT_WHISPER_SERVER and LT_MODELS_DIR (see conftest.py)."""
+"""With a real whisper-server: the three failures Milestone 0 found on an AMD machine (PLAN.md 3.6), a prompt's count
+and effect, and the command line end to end. Skipped without LT_WHISPER_SERVER and LT_MODELS_DIR (see conftest.py)."""
 import re
 import runpy
 import socket
