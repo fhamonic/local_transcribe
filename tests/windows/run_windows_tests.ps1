@@ -12,7 +12,7 @@
     the only check left out.
 
     It needs Python 3.12 (WINDOWS_TEST.md, section 7, step 1) and the shared folder; everything else it copies,
-    unpacks or installs into C:\m0, as the sheet does. A full run takes about 25 minutes. With no -Only, an earlier
+    unpacks or installs into C:\m0, as the sheet does. A full run takes about 10 minutes. With no -Only, an earlier
     C:\m0\out is renamed out-<its date> first, so that this run's results stand apart.
 
     The results go to <shared folder>\results\run-<date>-<time>\: out\, and the folders of W1, W7 and W8 (W1 without
@@ -46,7 +46,7 @@
     local-transcribe.exe, with the bundle's own Python, engines and ffmpeg, and its own checks are added, w11 to w18;
     the most telling come first. -Core then gives the tests alone: it must be the core of the bundle's commit. What an
     earlier run left in C:\m0 (venv, core, engines, ffmpeg) is neither used nor changed, but that w17 compares with its
-    ffmpeg and its results. About 40 minutes. The run stops early only when nothing else could work: the zip absent,
+    ffmpeg and its results. About 10 minutes. The run stops early only when nothing else could work: the zip absent,
     damaged or impossible to unpack, or no disk space. At the end, a table: OK, NOT OK or not run for each step.
 
 .EXAMPLE
@@ -571,8 +571,8 @@ function Count-Core([string]$Folder) {
 }
 
 function Wait-Engine([string]$Engine, [string]$Folder, [int]$Seconds) {
-    # Until `Engine` runs (and for whisper-server, transcribes: its log in `Folder` shows progress); false after
-    # `Seconds`
+    # Until `Engine` runs (and for whisper-server, transcribes: its log in `Folder` shows progress under 100%, where the
+    # warm-up, one second of silence, shows 100% alone); false after `Seconds`
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
         if ((Count-Running $Engine) -gt 0) {
@@ -580,7 +580,7 @@ function Wait-Engine([string]$Engine, [string]$Folder, [int]$Seconds) {
             $logs = Get-ChildItem (Join-Path $Folder 'logs') -Recurse -Filter whisper-server.log -ErrorAction SilentlyContinue
             foreach ($l in $logs) {
                 # Get-Content reads a file the server still writes; Select-String -Path may not
-                if (Get-Content $l.FullName -ErrorAction SilentlyContinue | Select-String -Pattern 'progress =' -Quiet) {
+                if (Get-Content $l.FullName -ErrorAction SilentlyContinue | Select-String -Pattern 'progress = +[0-9]{1,2}%' -Quiet) {
                     Start-Sleep 2
                     return $true
                 }
