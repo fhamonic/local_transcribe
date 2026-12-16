@@ -949,6 +949,15 @@ Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256S
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
 ```
 
+**The download of the models.** No run on Windows has done it: the models were always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
+
+```powershell
+$env:LT_DATA_DIR = 'C:\m0\byhand\first'
+C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
+```
+
+Expected: `downloading` with a number that climbs to 100%, for `silero-v6.2.0`, `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. Close that window at the end: the first line holds for it alone.
+
 **W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste these three lines, the first two as well: they keep the invented voice out of your own voice library.
 
 ```
@@ -960,15 +969,6 @@ C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe voices add 
 The last line starts with `to name it there:`. Paste what follows these words, in the same window. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
 
 **W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing` with a number above 0%, write the number down, sign out of Windows, then in again. Open Task Manager, Details, and sort by name. Expected: no line `whisper-server.exe`, and the next drop works.
-
-**The download of the models.** No run on Windows has done it: the models were always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
-
-```powershell
-$env:LT_DATA_DIR = 'C:\m0\byhand\first'
-C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
-```
-
-Expected: `downloading` with a number that climbs to 100%, for `silero-v6.2.0`, `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. Close that window at the end: the first line holds for it alone.
 
 **A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe-0.2.0-windows-x64\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
 
