@@ -1,8 +1,8 @@
 # Working on local-transcribe
 
-For people who change the code, or who run it where no package is ready. The [README](../README.md) is for people who
-use it, [cli.md](cli.md) describes the commands, and [architecture.md](architecture.md) the code. [PLAN.md](../PLAN.md)
-holds the plan, the evidence behind its choices and each milestone's status.
+For people who change the code. The [README](../README.md) is for people who use it, [cli.md](cli.md) describes the
+commands, and [architecture.md](architecture.md) the code. [PLAN.md](../PLAN.md) holds the plan, the evidence behind its
+choices and each milestone's status.
 
 The command-line core runs on Linux and Windows (milestones M1 and M2, [PLAN.md](../PLAN.md) section 9): transcription
 with Whisper through `whisper-server` on a Vulkan GPU or the CPU, the speakers with NeMo's Nemotron through
@@ -36,7 +36,7 @@ A package holds its engines. The core installed from source does not install the
 - **whisper-server** (needed). Put its files in the data folder's `engines/whisper/`, or give the binary with
   `--whisper-server` or `LT_WHISPER_SERVER`.
   - On Linux, take the archive of this repository's release `engines-140136e`, as the README does.
-  - On Windows, no build is published by itself. [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes
+  - On Windows, only the whole package is published. [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes
     one, and Linux's too: put this code in a private repository of yours, and run it by hand in its Actions. In a public
     one, a fork included, it does not keep the Windows build. That build needs Microsoft's Visual C++ runtime, as the
     voices extra does: install <https://aka.ms/vc14/vc_redist.x64.exe>.

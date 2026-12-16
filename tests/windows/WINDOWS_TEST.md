@@ -989,7 +989,7 @@ The last line starts with `to name it there:`. Paste what follows these words, i
 - W20: closed at 13%; neither `whisper-server.exe` nor `python.exe` was left, and the file dropped again was transcribed without an error.
 - The download of the models: as expected, then 1 speaker and the subtitles.
 - A copy of `second.mp3` with a name of 120 letters: not refused, and transcribed, with 273 characters in the path of its subtitles. The core refuses such a path, with `Windows allows 259`, only where Windows does not allow long ones.
-- The zip with Unblock ticked: the program worked; whether Windows showed a box is not written down.
+- The zip with Unblock ticked: the program worked, and Windows showed no box. That proves little: the same program had been allowed once already, and Windows showed its box only that first time.
 - The first session's W21 had left its invented voice in the user's own voice library, so its two `set` lines had not been pasted. It was removed.
 - Not done: W12 again in the other terminal, and the shortcut.
 
