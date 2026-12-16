@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -712,6 +713,69 @@ def test_on_windows_nemo_speech_starts_in_the_folders_short_path_when_its_own_ho
     shorts[str(kanji)] = str(tmp_path / "PROJET~1")
     assert nemo.working_folder(kanji, windows=True) == tmp_path / "PROJET~1"
     shorts.clear()  # no short name: 8.3 names off on its volume, or exFAT
-    with pytest.raises(proc.EngineError, match="its path holds characters Windows' code page lacks, and no short name "
-                                          "stands for it; give the project a folder without them"):
-        nemo.working_folder(kanji, windows=True)
+    assert nemo.working_folder(kanji, windows=True) is None
+
+
+@pytest.fixture
+def no_path(tmp_path, monkeypatch):
+    """A project that nemo-speech can take no path to, as on a Windows disk without short names: (the project's folder,
+    its attempt's, the folder of temporary files)."""
+    folder, attempt, temp = tmp_path / "project", tmp_path / "project/attempt0", tmp_path / "temp"
+    attempt.mkdir(parents=True)
+    temp.mkdir()
+    (folder / "audio.wav").write_bytes(b"RIFF")
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(nemo, "working_folder", lambda path: None if path == folder else path)
+    return folder, attempt, temp
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_project_nemo_speech_can_take_no_path_to_is_run_aside(no_path, monkeypatch, links):
+    folder, attempt, temp = no_path
+    if not links:  # another volume
+        monkeypatch.setattr(nemo.os, "link", lambda src, dst: (_ for _ in ()).throw(OSError(18, "another volume")))
+    with nemo._workplace(folder, attempt, "audio.wav") as (root, work, cwd):
+        assert root == work == cwd and root.parent == temp
+        assert [p.name for p in root.iterdir()] == ["audio.wav"] and (root / "audio.wav").read_bytes() == b"RIFF"
+        assert (root / "audio.wav").samefile(folder / "audio.wav") == links
+        (work / nemo.CONFIG).write_text("settings")
+        (work / nemo.OUTPUT).write_text("turns")
+    assert (attempt / nemo.CONFIG).read_text() == "settings" and (attempt / nemo.OUTPUT).read_text() == "turns"
+    assert not list(temp.iterdir()) and (folder / "audio.wav").read_bytes() == b"RIFF"
+
+
+def test_no_folder_aside_is_an_install_error_and_leaves_nothing(no_path, monkeypatch):
+    folder, attempt, temp = no_path
+
+    def full(src, dst):
+        Path(dst).write_bytes(Path(src).read_bytes()[:2])
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as m:
+        m.setattr(nemo.os, "link", full)
+        m.setattr(nemo.shutil, "copyfile", full)
+        with pytest.raises(proc.EngineError, match="audio.wav cannot be copied to .*: No space left on device$") as e:
+            with nemo._workplace(folder, attempt, "audio.wav"):
+                pass
+    assert not isinstance(e.value, nemo.Fault) and not list(temp.iterdir())
+    monkeypatch.setattr(nemo, "working_folder", lambda path: None)
+    with pytest.raises(proc.EngineError, match="neither in .*; give the project a folder without them"):
+        with nemo._workplace(folder, attempt, "audio.wav"):
+            pass
+    assert not list(temp.iterdir()) and not list(attempt.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["", "cpu=exit1"], ids=["a result", "a failure"])
+def test_a_run_aside_gives_what_a_run_in_the_project_gives(project, tmp_path, monkeypatch, fault):
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    monkeypatch.setattr(nemo, "working_folder", lambda path: None if path == project.folder else path)
+    monkeypatch.setenv("FAKE_NEMO_FAULTS", fault)
+    if fault:
+        with pytest.raises(nemo.Fault, match="^runtime_error: "):
+            project.run(project.ladder("cpu")[0])
+    else:
+        assert len(project.run(project.ladder("cpu")[0]).output["segments"]) == 6
+    argv = project.diarized()[0]["argv"]
+    assert "audio.wav" in argv and nemo.CONFIG in argv and nemo.OUTPUT in argv
+    assert project.leftovers() == ([] if fault else [nemo.OUTPUT]) and (project.attempt_dir / nemo.CONFIG).is_file()
+    assert not list((tmp_path / "temp").iterdir())
