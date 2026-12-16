@@ -730,6 +730,31 @@ function Unseen-Programs($Seen) {
     }
 }
 
+function Still-Running {
+    # The bundle's programs that are running, for a message
+    $left = @(Get-Process -Name 'local-transcribe', 'python', 'whisper-server', 'nemo-speech', 'ffmpeg' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.Name) $($_.Id)" })
+    if ($left.Count) { $left -join ', ' } else { 'nothing' }
+}
+
+function Read-Ended([string]$Path, [string]$Log) {
+    # The lines of a file that a program wrote before it ended. Something may still hold the file for a moment, as on
+    # 2026-12-16: waited for, and said in `Log`. Held for longer, it may be by a program that the bundle left running
+    $start, $first = (Get-Date), $null
+    while ($true) {
+        $lines = $null
+        try { $lines = [IO.File]::ReadAllLines($Path, $Ansi) } catch { $why = $_.Exception.Message }
+        $waited = ((Get-Date) - $start).TotalSeconds
+        if ($null -ne $lines) {
+            if ($first) { Write-Text $Log ('{0} was held for {1:0.0} s after the program ended; then running from the bundle: {2}' -f (Split-Path $Path -Leaf), $waited, $first) -Append }
+            return $lines
+        }
+        if (-not $first) { $first = Still-Running }
+        if ($waited -ge 10) { throw "$why 10 s after the program ended; still running from the bundle: $(Still-Running)" }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
 function Watch-Runtimes([string[]]$Arguments, [string]$Log, $Seen) {
     # Runs the bundle's program, and looks all along at which copies of Microsoft's runtime its processes hold: each a
     # "program|DLL" added to the hashtable `Seen`. Returns its exit code
@@ -751,7 +776,7 @@ function Watch-Runtimes([string[]]$Arguments, [string]$Log, $Seen) {
     }
     $code = 'none, stopped after 900 s'
     if ($p.HasExited) { $code = $p.ExitCode } else { Stop-Process -Id $p.Id -Force; Start-Sleep 2 }
-    $said = @([IO.File]::ReadAllLines($stdout, $Ansi)) + @([IO.File]::ReadAllLines($stderr, $Ansi))
+    $said = @(Read-Ended $stdout $Log) + @(Read-Ended $stderr $Log)
     Write-Text $Log (@("> local-transcribe.exe $line") + $said + "exit code $code") -Append
     $said | ForEach-Object { Write-Host $_ }
     return $code

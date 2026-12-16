@@ -302,7 +302,7 @@ Set-Location "$M0\core"
 & $PY -m pytest -q -rs -m "not engine" -p no:cacheprovider --continue-on-collection-errors | Tee-Object "$M0\out\core_unit.txt"
 ```
 
-Expected, predicted from the Linux collection by [core/tests/tools/wincount.py](../../core/tests/tools/wincount.py): with the core of the same commit as this sheet (`core.zip`), `926 passed, 287 skipped, 15 deselected` (on Linux all 1214 pass; at `c911998`, with 15 tests less, 919 were predicted, and passed on 2026-12-16); with `core-m2.zip`, `834 passed, 264 skipped, 14 deselected` (on Linux all 1099 pass); with `core-m1.zip`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
+Expected, predicted from the Linux collection by [core/tests/tools/wincount.py](../../core/tests/tools/wincount.py): with the core of the same commit as this sheet (`core.zip`), `926 passed, 287 skipped, 15 deselected` (on Linux all 1214 pass; so it was on 2026-12-16, at `4a840ef`); with `core-m2.zip`, `834 passed, 264 skipped, 14 deselected` (on Linux all 1099 pass); with `core-m1.zip`, `140 passed, 56 skipped, 7 deselected` (on Linux all 197 pass). The skipped tests start a stand-in engine through its `#!` line, send POSIX signals, need a disk that tells case apart, or check what only Linux does, so they test nothing here: a skip is not a pass. `-rs` lists their reasons, which must be only these: `the fake server is started through its shebang`, `the stand-in server is a script run by its shebang`, `the stand-in is started through its shebang`, `the fake engines are started through their shebang`, `no SIGHUP`, `POSIX signals, and the fake's shebang`, `stand-in engines are shell scripts`, `PR_SET_PDEATHSIG is Linux's`, `the disk ignores case: the other spelling is the same file`, `the Linux archive's links`, `a backslash is a separator there`, `a read-only folder that root writes into`, `a file name that is not UTF-8`, `Linux's out-of-memory killer`. The speakers' Windows-only code runs here with nothing stood in for: the memory reading through `GlobalMemoryStatusEx`, and the model's short path or link for nemo-speech; a failure in `test_diarize.py` or `test_nemo.py` that names one of them is a finding. A skip naming ffmpeg means step 3 did not find it, and 4 skips with `the voices extra is not installed` mean step 2 printed no `voices:` line. An `ERROR collecting` line names a test file that does not import on Windows; the other files still run. A failure or an error is a result: keep the file.
 
 **5. Engine tests.** They load `ggml-large-v3-turbo-q8_0.bin`, `ggml-silero-v6.2.0.bin` and, with an m2 core, `Nemotron-3-Diarization.q8_0.gguf` from `LT_MODELS_DIR`, and take a few minutes. `--basetemp` keeps each test's folder, with its `whisper-server.log`, in `C:\m0\out\core_engine_tmp`; pytest empties that folder at each run.
 
@@ -898,6 +898,7 @@ W11 also prints the version of each of Microsoft's DLLs, in `System32` and in th
 - `missing` or `changed` files: an antivirus may have taken them. Look in Windows Security, Virus & threat protection, Protection history, and note the name it gives. Do not turn it off.
 - `1 of them in place of its own`, or more: Windows took Microsoft's DLLs elsewhere. The file names the program and the DLL.
 - `never seen at work`: the program ended between two looks, and nothing is known of it. Run the step alone.
+- `10 s after the program ended`: something still held the file that the program's words go to. If one of the bundle's programs is named after it, that program was left running: a fault of the core. If it says `nothing`, run the step alone.
 
 To run some steps alone, add `-Only` and their names, as in section 0. The bundle stays unpacked in `C:\m0\bundle`, so `files` and `setup` are not needed again: `-Bundle local-transcribe-0.2.0-windows-x64.zip -Only w11,copy`.
 
@@ -908,7 +909,10 @@ To run some steps alone, add `-Only` and their names, as in section 0. The bundl
 - W14: exit code 149, and nothing left running. Here, and in `close` and `kill`, `whisper-server` still looked for speech; in `ctrlc` it had just finished that (section 0).
 - W17: the `.m4a` file's samples were the same too.
 
-To do at the next session, with the corrected script copied to the shared folder: the command above with `-Only close,kill,ctrlc,w14,byhand,copy`, then section 8.12. Where `C:\m0\bundle` was deleted, or for another zip, do the whole run instead.
+**The same day**, the bundle of commit `4a840ef` ran on the same computer, then on Windows 11 26H2 (build 26300.10251). Every step was `OK` but two, in 10 minutes.
+- W11 was `FAILED`: the script read the program's words just after it ended, when something still held their file (`lt_watch.out`, "used by another process"). No difference with `bundle.json`, and `--version` named every part; which DLLs the programs load was not seen. The script now waits for that file, and writes in `w11_bundle.txt` for how long it was held.
+- W17 was `NOT RUN`: no earlier results made with another ffmpeg were in `C:\m0`.
+- `close`, `kill`, `ctrlc` and W14: nothing left running, this time with whisper-server transcribing. `sample`: 77 s, and the first run's subtitles, text and `transcript.json`, byte for byte.
 
 **8.12. The Windows bundle, by hand (W12 again, W19 to W22).** After the script, in this order: the first is worth the most. It takes more than an hour: 64 minutes on 2026-12-16, with some checks left out. Write what you see in `byhand.txt`, in the shared folder's `results`. To copy a window's words, select them with the mouse, then right-click; do not press Enter, which may close the window. Look at what you pasted.
 
@@ -918,7 +922,7 @@ Everything is in `C:\m0\byhand`: the zip, marked as a browser marks a download, 
 
 | Do | Expected, and what to write down |
 |---|---|
-| Right-click the zip, Properties. | A box Unblock is expected at the bottom; nobody has seen it here yet. Leave it unticked, and close. If there is none, check that you are in `C:\m0\byhand`, write it down, and go on. |
+| Right-click the zip, Properties. | A box Unblock at the bottom. Leave it unticked, and close. If there is none, check that you are in `C:\m0\byhand`, write it down, and go on. |
 | Right-click the zip, Extract All, and take the folder it proposes. | Any error about a path. |
 | Open the new folder, then the one inside it: the program is there. Drop the file whose name starts with `réunion` on `local-transcribe.exe`. | Windows may say "Windows protected your PC": copy its words, then More info, Run anyway. Write down whether the file is then transcribed, or only the help shows, and whether a second dialog comes. If Windows says nothing, write that down, and whether "Check apps and files" is on (Windows Security, App & browser control, Reputation-based protection settings). At the end the window says `Press Enter to close this window.` Copy its last three lines. |
 | Drop it again. | No dialog. Three lines start with `reusing`. |
@@ -949,14 +953,14 @@ Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256S
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
 ```
 
-**The download of the models.** No run on Windows has done it: the models were always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
+**The download of the models.** In the other checks, the models are always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
 
 ```powershell
 $env:LT_DATA_DIR = 'C:\m0\byhand\first'
 C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
 ```
 
-Expected: `downloading` with a number that climbs to 100%, for `silero-v6.2.0`, `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. Close that window at the end: the first line holds for it alone.
+Expected: `downloading` with a number that climbs to 100%, for `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. `silero-v6.2.0` comes first, but it is small, and the next one's line covers its own at once. Close that window at the end: the first line holds for it alone.
 
 **W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste these three lines, the first two as well: they keep the invented voice out of your own voice library.
 
@@ -975,10 +979,19 @@ The last line starts with `to name it there:`. Paste what follows these words, i
 **On 2026-12-16** these checks were done on the same computer, with the zip of the shared folder and not the marked one.
 - As expected: the file dropped, then dropped again; two files together; the program opened inside the zip; no threat for Defender, whose history is not noted. Extract All took 41 seconds, and put the program two folders deep.
 - The release's command printed the zip's line, with `SHA256SUMS.txt`, the shared folder's list, in place of `SHA256SUMS`.
-- W21: no error. Whether its two `set` lines were pasted is not written down.
+- W21: no error.
 - W22: after signing in again, no `whisper-server.exe` was seen, and the next drop worked. How far the run was at signing out is not written down.
 - Without `python312.dll`, Windows' box named it. Whether the program's window then said what to do was not written down.
-- Not done: Windows' warning and the box Unblock, which that zip could not show; W20; W12 again; a video; the download of the models; the shortcut. No text may say that Windows gives no warning.
+- Not done: Windows' warning and the box Unblock, which that zip could not show; W20; W12 again; a video; the download of the models; the shortcut.
+
+**Later that day**, with the zip of commit `4a840ef`, downloaded from the draft release with Firefox:
+- Firefox gave no warning. The zip's Properties had the box Unblock, left unticked. A video dropped on the program: Windows said "Windows protected your PC" (in French), and after More info, Run anyway, the video was transcribed, on the graphics card. Its subtitles say what is said in it.
+- W20: closed at 13%; neither `whisper-server.exe` nor `python.exe` was left, and the file dropped again was transcribed without an error.
+- The download of the models: as expected, then 1 speaker and the subtitles.
+- A copy of `second.mp3` with a name of 120 letters: not refused, and transcribed, with 273 characters in the path of its subtitles. The core refuses such a path, with `Windows allows 259`, only where Windows does not allow long ones.
+- The zip with Unblock ticked: the program worked; whether Windows showed a box is not written down.
+- The first session's W21 had left its invented voice in the user's own voice library, so its two `set` lines had not been pasted. It was removed.
+- Not done: W12 again in the other terminal, and the shortcut.
 
 **Cleaning up.** Give the terminal its first setting back, if you have not. Then, in PowerShell:
 

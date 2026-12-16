@@ -18,10 +18,11 @@ WHAT YOU NEED
   Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
 - Disk space: 0.3 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
 
-Version 0.2.0 was tried on one computer, with Windows 11 (25H2) and an AMD Radeon RX 7900 GRE, on sound files. Not
-tried: the download of the models, a video, Windows 10, an NVIDIA or Intel card, a computer without a graphics card,
-without its driver or without Microsoft's Visual C++ runtime (this package holds its own copy), and a zip downloaded by
-a browser, with the warning below.
+Version 0.2.0 was tried on one computer, with Windows 11 (25H2, then 26H2) and an AMD Radeon RX 7900 GRE, on sound files
+and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics card, with Microsoft's
+Visual C++ runtime and without it (this package holds its own copy). The download of the models was tried for the 1 GB
+that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes, Windows 10, and an
+NVIDIA or Intel card.
 
 
 STARTING IT

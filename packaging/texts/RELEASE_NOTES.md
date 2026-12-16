@@ -10,10 +10,11 @@ computer. It is an early version, for people who do not mind a terminal.
 The program is not signed. Windows may say "Windows protected your PC": **More info**, then **Run anyway**. Where Smart
 App Control is on, it cannot run.
 
-The Windows zip of version 0.2.0 was tried on one computer, with Windows 11 (25H2) and an AMD Radeon RX 7900 GRE, on
-sound files. Not tried: the download of the models, a video, Windows 10, an NVIDIA or Intel card, a computer without a
-graphics card, without its driver or without Microsoft's Visual C++ runtime (the zip holds its own copy), and a zip
-downloaded by a browser, with the warning above.
+The Windows zip of version 0.2.0 was tried on one computer, with Windows 11 (25H2, then 26H2) and an AMD Radeon RX 7900
+GRE, on sound files and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics
+card, with Microsoft's Visual C++ runtime and without it (the zip holds its own copy). The download of the models was
+tried for the 1 GB that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes,
+Windows 10, and an NVIDIA or Intel card.
 
 To check the zip before step 2, download `SHA256SUMS` into the same folder. There, hold Shift, right-click an empty
 place, choose **Open PowerShell window here** or **Open in Terminal**, and paste this line. It shows the zip's name when

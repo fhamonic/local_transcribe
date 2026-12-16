@@ -28,8 +28,10 @@ local-transcribe transcribe talk.mp4
 The results go to `talk.mp4.transcript`, next to the video. When the video's folder is read-only, they go to the data
 folder's `projects/`.
 
-On Windows, a path has 259 characters at most. The title of a video is twice in the path of its subtitles, so a long one
-is refused, before anything runs: give the video a shorter name, or move it to a folder nearer the disk's root.
+On Windows, a path has 259 characters at most, unless Windows is set to allow longer ones. The title of a video is twice
+in the path of its subtitles, so a long one is refused, before anything runs: give the video a shorter name, or move it
+to a folder nearer the disk's root. Where Windows allows longer paths, nothing is refused, but the engines may not take
+them: the folder of a project should stay under 200 characters.
 
 The same command again reuses what is done and still holds: the audio, the transcription and the speakers. It does a
 step again when the video, the engine, the model or a setting of that step changed.

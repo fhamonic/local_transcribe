@@ -20,8 +20,8 @@ English, and translates nothing. It was tried mostly on French. Nobody has count
 - **On Linux, you can install it from its source today**, [as shown below](#install-it-on-linux).
 - **On Windows, you need the zip of version 0.2.0**, to use [as shown below](#install-it-on-windows). If the
   [Releases page](https://github.com/fhamonic/local_transcribe/releases) does not list that version, it is not out yet:
-  nothing else there is for you to download. It will have a package for Linux too. The zip was tried on sound files
-  only: on a Windows 11 PC with the card below, and on two Windows servers without a card.
+  nothing else there is for you to download. It will have a package for Linux too. The zip was tried on a Windows 11 PC
+  with the card below, on sound files and a video, and on two Windows servers without a card, on a short sound file.
 - It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Other cards, NVIDIA's and
   Intel's too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
