@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import tempfile
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from local_transcribe import media, paths
@@ -83,7 +82,15 @@ def writable(folder: Path) -> bool:
     Leaves no trace."""
     try:
         if folder.is_dir():
-            tempfile.TemporaryFile(dir=folder).close()
+            # Not tempfile: on Windows it takes a refusal for a name already taken, and tries two billion others
+            probe = folder / f"{secrets.token_hex(4)}.tmp"
+            deleted_at_close = getattr(os, "O_TEMPORARY", 0)  # Windows' own
+            fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | deleted_at_close, 0o600)
+            try:
+                if not deleted_at_close:
+                    probe.unlink()
+            finally:
+                os.close(fd)
         else:
             folder.mkdir()
             with contextlib.suppress(OSError):  # an indexer briefly holding the new folder: it was writable

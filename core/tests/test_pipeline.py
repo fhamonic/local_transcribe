@@ -19,7 +19,7 @@ import fake_nemo_speech
 import fake_whisper_server
 from local_transcribe import (fileio, media, models, pipeline, proc, settings, supervisor, text, voiceprint, vulkan,
                               whisper, whisper_prompt)
-from local_transcribe.pipeline import protected_exports, render, transcription_step, wording
+from local_transcribe.pipeline import layout, protected_exports, render, transcription_step, wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
 from test_supervisor import gone
@@ -520,6 +520,20 @@ def test_a_read_only_project_folder_is_left_for_the_data_folder(run):
     finally:
         folder.chmod(0o755)
     assert list(folder.iterdir()) == []
+
+
+def test_whether_a_folder_can_be_written_is_tried_once_and_leaves_no_trace(tmp_path, monkeypatch):
+    assert layout.writable(tmp_path) and not list(tmp_path.iterdir())
+    tried = []
+
+    def refused(*args, **kwargs):
+        tried.append(args[0])
+        assert len(tried) < 5  # Windows' tempfile goes on for days
+        raise PermissionError(13, "Permission denied")
+    with monkeypatch.context() as m:
+        m.setattr(os, "open", refused)
+        assert not layout.writable(tmp_path)
+    assert len(tried) == 1
 
 
 def test_an_unfinished_run_still_claims_its_folder(run, read_only):
