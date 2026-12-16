@@ -13,11 +13,11 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -227,50 +227,74 @@ def _in_ansi(text: str) -> bool:
     return True
 
 
-def working_folder(folder: Path, windows: bool = sys.platform == "win32") -> Path | None:
+def _needs_link(model: Path) -> bool:
+    """Whether _windows_model_path() gives nemo-speech.exe a link to `model` in its working folder, or a copy."""
+    return sys.platform == "win32" and not str(model).isascii() and not _short_path(model).isascii()
+
+
+def working_folder(folder: Path, linked_model: bool = False, windows: bool = sys.platform == "win32") -> Path | None:
     """The path to start nemo-speech in, to run in `folder`: `folder` itself, but on Windows when that path holds a
     character outside the ANSI code page, its short (8.3) path. nemo-speech.exe makes its input's path absolute in that
-    code page, from the working folder's path: there it fails on such a character, even with relative arguments.
+    code page, from the working folder's path: there it fails on such a character, even with relative arguments. With
+    `linked_model`, the model is in that folder too, and there it fails on every character that is not ASCII.
     None when there is no path it can take: Windows makes short names on its own disk, and by default on no other."""
-    if not windows or _in_ansi(str(folder)):
+    takes = str.isascii if linked_model else _in_ansi
+    if not windows or takes(str(folder)):
         return folder
     short = _short_path(folder)
-    return Path(short) if _in_ansi(short) else None
+    return Path(short) if takes(short) else None
+
+
+ASIDE_KEPT_S = 24 * 3600
+
+
+def _sweep_aside() -> None:
+    """Removes what runs that were killed left in aside/, each with a copy of what was said. Those of a day or less may
+    be of a run that goes on in another window."""
+    with contextlib.suppress(OSError):
+        for left in (paths.nemo_dir() / "aside").iterdir():
+            if time.time() - left.stat().st_mtime > ASIDE_KEPT_S:
+                shutil.rmtree(left, ignore_errors=True)
 
 
 @contextlib.contextmanager
-def _workplace(folder: Path, attempt_dir: Path, wav_name: str):
+def _workplace(folder: Path, attempt_dir: Path, wav_name: str, model: Path):
     """Where nemo-speech runs on the project `folder`: (that folder, the folder in it for the settings file and the
     output, the path to start in). The project folder and `attempt_dir`, or, when nemo-speech can take no path to the
-    project, a temporary folder that holds a link to the sound, or a copy where a link fails (another volume). At the
-    end, that one is removed, and the settings file and the output go to `attempt_dir`."""
-    cwd = working_folder(folder)
+    project, a folder of the data folder that holds a copy of the sound. At the end, that one is removed, and the
+    settings file and the output go to `attempt_dir`."""
+    _sweep_aside()
+    linked = _needs_link(model)
+    cwd = working_folder(folder, linked)
     if cwd is not None:
         yield folder, attempt_dir, cwd
         return
-    aside = None
+    elsewhere = "give the project a folder whose path has plain letters only (-o)"
+    # Not tempfile's: on Windows it takes a refusal for a name already taken, and tries two billion others
+    aside = paths.nemo_dir() / "aside" / secrets.token_hex(8)
     try:
         try:
-            aside = Path(tempfile.mkdtemp(prefix="local-transcribe-"))
-            try:
-                os.link(folder / wav_name, aside / wav_name)
-            except OSError:
-                shutil.copyfile(folder / wav_name, aside / wav_name)
+            aside.mkdir(parents=True)
+            shutil.copyfile(folder / wav_name, aside / wav_name)  # not a link, which a program holding the sound keeps
         except OSError as e:
             raise EngineError(f"nemo-speech cannot take the path of {folder}, and {wav_name} cannot be copied to "
-                              f"{aside or 'a temporary folder'}: {e.strerror or e}") from e
-        cwd = working_folder(aside)
+                              f"{aside}: {e.strerror or e}; {elsewhere}") from e
+        cwd = working_folder(aside, linked)
         if cwd is None:
-            raise EngineError(f"nemo-speech can run neither in {folder} nor in {aside}: their paths hold characters "
-                              "Windows' code page lacks, and no short names stand for them; give the project a folder "
-                              "without them (-o)")
+            raise EngineError(f"nemo-speech can take neither the path of {folder} nor that of {aside}, for their "
+                              f"letters; {elsewhere}" + (", or the models one (--models-dir)" if linked else ""))
         yield aside, aside, cwd
     finally:
-        if aside is not None:
+        try:
             for name in (CONFIG, OUTPUT):
                 with contextlib.suppress(OSError):  # they are there for whoever looks into the run: it has its result
                     shutil.copyfile(aside / name, attempt_dir / name)
-            shutil.rmtree(aside, ignore_errors=True)
+        finally:
+            for wait in (0, *proc.REPLACE_WAITS_S):  # an antivirus may be reading a file just written
+                time.sleep(wait)
+                shutil.rmtree(aside, ignore_errors=True)
+                if not aside.exists():
+                    break
 
 
 def _short_path(path: Path) -> str:
@@ -299,7 +323,8 @@ def run(binary: Path, attempt, model: Path, folder: Path, wav_name: str, attempt
     its device, with the reason; EngineError when nemo-speech cannot be run or given the model. On Ctrl+C or SystemExit,
     nemo-speech is stopped before the exception goes on."""
     binary, folder, attempt_dir = (Path(os.path.abspath(p)) for p in (binary, folder, attempt_dir))
-    with _workplace(folder, attempt_dir, wav_name) as (root, work, cwd):
+    model = Path(os.path.abspath(model))
+    with _workplace(folder, attempt_dir, wav_name, model) as (root, work, cwd):
         return _run(binary, attempt, model, root, cwd, work, wav_name, attempt_dir / LOG, duration_s, report)
 
 
@@ -315,7 +340,11 @@ def _run(binary: Path, attempt, model: Path, root: Path, cwd: Path, work: Path, 
     limit = timeout(duration_s, attempt.device is not None)
     tmp, clients = out.with_name(out.name + ".tmp"), {}
     try:
-        write_config(config, model, root)
+        try:
+            write_config(config, model, root)
+        except OSError as e:  # not left one: the run would end without its subtitles
+            raise EngineError(f"cannot write nemo-speech's settings file, or its copy of the model, in {work}: "
+                              f"{e.strerror or e}") from e
         out.unlink(missing_ok=True)  # --force alone would let a run that writes nothing pass for one that did
         # A folder named in bytes that are not UTF-8, which Linux allows, must not end the run
         with open(log_path, "a", encoding="utf-8", errors="backslashreplace") as log:

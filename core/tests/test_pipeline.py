@@ -17,8 +17,8 @@ import pytest
 
 import fake_nemo_speech
 import fake_whisper_server
-from local_transcribe import (fileio, media, models, pipeline, proc, settings, supervisor, text, voiceprint, vulkan,
-                              whisper, whisper_prompt)
+from local_transcribe import (fileio, media, models, nemo, pipeline, proc, settings, supervisor, text, voiceprint,
+                              vulkan, whisper, whisper_prompt)
 from local_transcribe.pipeline import layout, protected_exports, render, transcription_step, wording
 from conftest import ffmpeg_or_skip
 from test_media import chunks, riff
@@ -520,6 +520,28 @@ def test_a_read_only_project_folder_is_left_for_the_data_folder(run):
     finally:
         folder.chmod(0o755)
     assert list(folder.iterdir()) == []
+
+
+def test_a_path_too_long_for_windows_is_refused_before_anything_runs(run, monkeypatch):
+    source = run.source.rename(run.source.with_name("\u65e5" * 40 + "\U0001f600.mp3"))  # an emoji counts as two there
+    folder = source.parent / f"{source.name}.transcript"
+    longest = len(str(folder / f"{source.stem}.speakers.srt.part")) + 2
+    monkeypatch.setattr(layout, "path_limit", lambda: longest - 1)
+    with pytest.raises(ValueError, match=f"^the path of this video's subtitles would have {longest} characters, and "
+                                         f"Windows allows {longest - 1}: give the video a shorter name"):
+        run(source=source)
+    assert not folder.exists() and not (run.tmp / "data/projects").exists()
+    out = run.tmp / "o"  # shorter, but for what nemo-speech writes
+    monkeypatch.setattr(layout, "path_limit", lambda: len(str(out / layout.DEEPEST)) - 1)
+    with pytest.raises(ValueError, match="or choose a shorter project folder with -o"):
+        run(source=source, out=out)
+    monkeypatch.setattr(layout, "path_limit", lambda: longest)
+    assert run(source=source) == folder
+
+
+def test_the_longest_path_is_windows_own_limit_unless_it_allows_more():
+    assert layout.path_limit() in ((None, 259) if sys.platform == "win32" else (None,))
+    assert layout.DEEPEST.endswith(f"/{nemo.OUTPUT}.tmp")
 
 
 def test_whether_a_folder_can_be_written_is_tried_once_and_leaves_no_trace(tmp_path, monkeypatch):

@@ -2,11 +2,13 @@
 from the source its project.json records, read as the system that recorded it; the project's id; and whether a name
 taken from the video is a plain file name on this system."""
 import contextlib
+import ctypes
 import errno
 import json
 import os
 import re
 import secrets
+import sys
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from local_transcribe import media, paths
@@ -104,16 +106,50 @@ def writable(folder: Path) -> bool:
         raise
 
 
+# The longest path a run writes in a project folder besides the exports: nemo-speech's output, as it writes it
+DEEPEST = "logs/diarize/attempt10/diarization.nemo.json.tmp"
+
+
+def path_limit() -> int | None:
+    """How many characters a file's path may have on Windows, unless long paths are allowed there; None elsewhere."""
+    if sys.platform != "win32":
+        return None
+    with contextlib.suppress(AttributeError):  # before Windows 10 1607
+        allowed = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled
+        allowed.restype = ctypes.c_ubyte
+        if allowed():
+            return None
+    return 259
+
+
+def check_length(source: Path, folder: Path) -> None:
+    """Raises ValueError when a file of the project `folder` would have a longer path than Windows allows: found at
+    the end only, when the subtitles are written, it would waste the whole run."""
+    limit = path_limit()
+    if limit is None:
+        return
+    written = [folder / DEEPEST, *(p.with_name(p.name + ".part") for p in outputs(source, folder))]
+    longest = max(len(str(p).encode("utf-16-le", "surrogatepass")) // 2 for p in written)  # as Windows counts
+    if longest > limit:
+        raise ValueError(f"the path of this video's subtitles would have {longest} characters, and Windows allows "
+                         f"{limit}: give the video a shorter name, or move it to a folder nearer the disk's root (or "
+                         "choose a shorter project folder with -o)")
+
+
 def project_folder(source: Path, out_dir: Path | None = None, report=print) -> Path:
     """`out_dir` as given; else "<file name>.transcript" next to the source, or in the app's data folder when the
     source's folder is not writable. A default folder that holds another source's project is refused: only an explicit
     `out_dir` may replace it."""
     if out_dir is not None:
-        return Path(os.path.abspath(out_dir))
+        folder = Path(os.path.abspath(out_dir))
+        check_length(source, folder)
+        return folder
     name = source.name + ".transcript"  # talk.mp3 and talk.wav must not share a project
     folder = source.parent / name
+    check_length(source, folder)
     if not writable(folder):
         folder = paths.data_dir() / "projects" / name
+        check_length(source, folder)
         report(f"{source.parent} is not writable: the project goes to {folder}")
     recorded = _project_source(folder)
     if recorded == {} or (recorded is not None and _is_source(recorded, source)):

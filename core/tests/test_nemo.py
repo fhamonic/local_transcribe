@@ -6,7 +6,7 @@ import re
 import signal
 import subprocess
 import sys
-import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -620,8 +620,10 @@ def test_on_windows_a_models_copy_or_link_is_removed_when_nemo_speech_is_never_s
                 raise error
             return write_text(path, *args, **kwargs)
         monkeypatch.setattr(Path, "write_text", full)
-    with pytest.raises(type(error)):
+    # A full disk is an engine that cannot run: the transcription is done, and its subtitles must come
+    with pytest.raises(proc.EngineError if error is FULL else KeyboardInterrupt) as e:
         project.run(project.ladder("cpu")[0], model=model)
+    assert not isinstance(e.value, nemo.Fault) and (error is not FULL or "No space left on device" in str(e.value))
     assert list(project.attempt_dir.glob("nemotron.*.gguf")) == [] and model.is_file()
     assert project.diarized() == []
 
@@ -716,59 +718,89 @@ def test_on_windows_nemo_speech_starts_in_the_folders_short_path_when_its_own_ho
     assert nemo.working_folder(kanji, windows=True) is None
 
 
+def test_on_windows_a_model_linked_into_the_working_folder_needs_an_ascii_path_to_it(monkeypatch):
+    monkeypatch.setattr(nemo, "_in_ansi", lambda text: "\u65e5" not in text)
+    monkeypatch.setattr(nemo, "_short_path", str)  # a disk without short names
+    accented = Path("/videos/\u00e9t\u00e9")
+    assert nemo.working_folder(accented, linked_model=False, windows=True) == accented
+    assert nemo.working_folder(accented, linked_model=True, windows=True) is None
+    assert nemo.working_folder(Path("/videos"), linked_model=True, windows=True) == Path("/videos")
+    monkeypatch.setattr(nemo, "sys", SimpleNamespace(platform="win32"))
+    assert nemo._needs_link(Path("/mod\u00e8les/m.gguf")) and not nemo._needs_link(Path("/models/m.gguf"))
+
+
+MODEL = Path("/models/m.gguf")
+
+
 @pytest.fixture
 def no_path(tmp_path, monkeypatch):
     """A project that nemo-speech can take no path to, as on a Windows disk without short names: (the project's folder,
-    its attempt's, the folder of temporary files)."""
-    folder, attempt, temp = tmp_path / "project", tmp_path / "project/attempt0", tmp_path / "temp"
+    its attempt's, the folder where it runs aside)."""
+    folder, attempt = tmp_path / "project", tmp_path / "project/attempt0"
     attempt.mkdir(parents=True)
-    temp.mkdir()
     (folder / "audio.wav").write_bytes(b"RIFF")
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setattr(nemo, "working_folder", lambda path: None if path == folder else path)
-    return folder, attempt, temp
+    monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(nemo, "working_folder", lambda path, linked: None if path == folder else path)
+    return folder, attempt, tmp_path / "data/engines/nemo/aside"
 
 
-@pytest.mark.parametrize("links", [True, False])
-def test_a_project_nemo_speech_can_take_no_path_to_is_run_aside(no_path, monkeypatch, links):
-    folder, attempt, temp = no_path
-    if not links:  # another volume
-        monkeypatch.setattr(nemo.os, "link", lambda src, dst: (_ for _ in ()).throw(OSError(18, "another volume")))
-    with nemo._workplace(folder, attempt, "audio.wav") as (root, work, cwd):
-        assert root == work == cwd and root.parent == temp
+def test_a_project_nemo_speech_can_take_no_path_to_is_run_aside_on_a_copy_of_the_sound(no_path):
+    folder, attempt, asides = no_path
+    with nemo._workplace(folder, attempt, "audio.wav", MODEL) as (root, work, cwd):
+        assert root == work == cwd and root.parent == asides
         assert [p.name for p in root.iterdir()] == ["audio.wav"] and (root / "audio.wav").read_bytes() == b"RIFF"
-        assert (root / "audio.wav").samefile(folder / "audio.wav") == links
+        assert not (root / "audio.wav").samefile(folder / "audio.wav")
         (work / nemo.CONFIG).write_text("settings")
         (work / nemo.OUTPUT).write_text("turns")
     assert (attempt / nemo.CONFIG).read_text() == "settings" and (attempt / nemo.OUTPUT).read_text() == "turns"
-    assert not list(temp.iterdir()) and (folder / "audio.wav").read_bytes() == b"RIFF"
+    assert not list(asides.iterdir()) and (folder / "audio.wav").read_bytes() == b"RIFF"
 
 
 def test_no_folder_aside_is_an_install_error_and_leaves_nothing(no_path, monkeypatch):
-    folder, attempt, temp = no_path
+    folder, attempt, asides = no_path
 
     def full(src, dst):
         Path(dst).write_bytes(Path(src).read_bytes()[:2])
         raise OSError(28, "No space left on device")
     with monkeypatch.context() as m:
-        m.setattr(nemo.os, "link", full)
         m.setattr(nemo.shutil, "copyfile", full)
-        with pytest.raises(proc.EngineError, match="audio.wav cannot be copied to .*: No space left on device$") as e:
-            with nemo._workplace(folder, attempt, "audio.wav"):
+        with pytest.raises(proc.EngineError, match="audio.wav cannot be copied to .*: No space left on device; give "
+                                                   "the project a folder whose path has plain letters only") as e:
+            with nemo._workplace(folder, attempt, "audio.wav", MODEL):
                 pass
-    assert not isinstance(e.value, nemo.Fault) and not list(temp.iterdir())
-    monkeypatch.setattr(nemo, "working_folder", lambda path: None)
-    with pytest.raises(proc.EngineError, match="neither in .*; give the project a folder without them"):
-        with nemo._workplace(folder, attempt, "audio.wav"):
+    assert not isinstance(e.value, nemo.Fault) and not list(asides.iterdir())
+    monkeypatch.setattr(nemo, "working_folder", lambda path, linked: None)
+    with pytest.raises(proc.EngineError, match="neither the path of .*; give the project a folder whose path"):
+        with nemo._workplace(folder, attempt, "audio.wav", MODEL):
             pass
-    assert not list(temp.iterdir()) and not list(attempt.iterdir())
+    assert not list(asides.iterdir()) and not list(attempt.iterdir())
+
+
+def test_the_folder_aside_is_removed_once_nothing_holds_it(no_path, monkeypatch):
+    folder, attempt, asides = no_path
+    remove, waits = nemo.shutil.rmtree, []
+    monkeypatch.setattr(nemo.time, "sleep", waits.append)
+    monkeypatch.setattr(nemo.shutil, "rmtree", lambda path, **kwargs: len(waits) > 2 and remove(path, **kwargs))
+    with nemo._workplace(folder, attempt, "audio.wav", MODEL):
+        pass
+    assert not list(asides.iterdir()) and waits == [0, *proc.REPLACE_WAITS_S[:2]]
+
+
+def test_what_a_killed_run_left_aside_is_removed_a_day_later(no_path, tmp_path):
+    folder, attempt, asides = no_path
+    old, recent = asides / "old", asides / "recent"
+    for left in (old, recent):
+        left.mkdir(parents=True)
+        (left / "audio.wav").touch()
+    os.utime(old, (time.time() - nemo.ASIDE_KEPT_S - 60,) * 2)
+    with nemo._workplace(tmp_path, attempt, "audio.wav", MODEL) as (root, _, _):
+        assert root == tmp_path  # a run that has its own path removes it too
+    assert list(asides.iterdir()) == [recent]
 
 
 @pytest.mark.parametrize("fault", ["", "cpu=exit1"], ids=["a result", "a failure"])
-def test_a_run_aside_gives_what_a_run_in_the_project_gives(project, tmp_path, monkeypatch, fault):
-    (tmp_path / "temp").mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
-    monkeypatch.setattr(nemo, "working_folder", lambda path: None if path == project.folder else path)
+def test_a_run_aside_gives_what_a_run_in_the_project_gives(project, monkeypatch, fault):
+    monkeypatch.setattr(nemo, "working_folder", lambda path, linked: None if path == project.folder else path)
     monkeypatch.setenv("FAKE_NEMO_FAULTS", fault)
     if fault:
         with pytest.raises(nemo.Fault, match="^runtime_error: "):
@@ -778,4 +810,4 @@ def test_a_run_aside_gives_what_a_run_in_the_project_gives(project, tmp_path, mo
     argv = project.diarized()[0]["argv"]
     assert "audio.wav" in argv and nemo.CONFIG in argv and nemo.OUTPUT in argv
     assert project.leftovers() == ([] if fault else [nemo.OUTPUT]) and (project.attempt_dir / nemo.CONFIG).is_file()
-    assert not list((tmp_path / "temp").iterdir())
+    assert not list((nemo.paths.nemo_dir() / "aside").iterdir())
