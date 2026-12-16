@@ -13,21 +13,23 @@ files in licences\microsoft\TERMS.txt. If you do not accept them, do not use thi
 
 WHAT YOU NEED
 
-- A graphics card, with a current driver from its maker. Without one it runs on the processor, more slowly;
+- A graphics card, with a current driver from its maker. Without one it should run on the processor, more slowly;
   without any graphics driver, it cannot tell who speaks.
   Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
 - Disk space: 0.3 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
 
 Version 0.2.0 was tried on one computer, with Windows 11 (25H2) and an AMD Radeon RX 7900 GRE, on sound files. Not
-tried: a video, Windows 10, an NVIDIA or Intel card, a computer without a graphics card or where Microsoft's Visual C++
-runtime is not installed (this package holds its own copy), and a zip downloaded by a browser, with the warning below.
+tried: the download of the models, a video, Windows 10, an NVIDIA or Intel card, a computer without a graphics card,
+without its driver or without Microsoft's Visual C++ runtime (this package holds its own copy), and a zip downloaded by
+a browser, with the warning below.
 
 
 STARTING IT
 
-1. Extract the whole zip first: right-click it, Properties, tick Unblock if that is there, OK; then right-click it,
-   Extract All. It does not run from inside the zip.
-2. Drop a video on local-transcribe.exe, one at a time. A window shows the progress and waits for Enter at the end.
+1. Extract the whole zip first: right-click it, Properties, tick Unblock at the bottom if it is there, OK; then
+   right-click it, Extract All. It does not run from inside the zip.
+2. Open the new folder, then the one inside it, and drop a video on local-transcribe.exe, one at a time. A window shows
+   the progress and waits for Enter at the end.
 3. The subtitles and the text are in a folder next to the video, named after it: talk.mp4.transcript. Where nothing can
    be written next to the video, that folder is in %LOCALAPPDATA%\local-transcribe\projects.
 

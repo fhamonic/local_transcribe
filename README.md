@@ -22,8 +22,9 @@ English, and translates nothing. It was tried mostly on French. Nobody has count
   that page holds only a part that the install lines below fetch: you need not download it yourself.
 - **On Windows, wait for the package.** It is built, and was tried on one computer, with Windows 11 and the card below.
   It will not be signed, so Windows may warn you when you start it.
-- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Others, NVIDIA's and Intel's
-  too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
+- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and, on Linux only, on the processor alone. Other cards,
+  NVIDIA's and Intel's too, should work, but nobody has tried:
+  [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
 ## What you need
 
