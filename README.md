@@ -15,21 +15,25 @@ My fellow Americans, this day has brought terrible news and great sadness to our
 ```
 
 It is an early version, for people who do not mind a terminal: there is no window to click in. It knows French and
-English, and translates nothing. It was tried mostly on French. Nobody has counted its mistakes yet, in either language.
+English, and translates nothing. It was tried mostly on French. Nobody has counted the words it gets wrong yet.
 
-- **On Linux, you can install it from its source today**, as shown below. Ready-made packages for Linux and Windows,
-  version 0.2.0, will come on the [Releases page](https://github.com/fhamonic/local_transcribe/releases). Until then,
-  that page holds only a part that the install lines below fetch: you need not download it yourself.
-- **On Windows, wait for the package.** It is built, and was tried on one computer, with Windows 11 and the card below.
-  It will not be signed, so Windows may warn you when you start it.
-- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and, on Linux only, on the processor alone. Other cards,
-  NVIDIA's and Intel's too, should work, but nobody has tried:
-  [tell us](https://github.com/fhamonic/local_transcribe/issues).
+- **On Linux, you can install it from its source today**, [as shown below](#install-it-on-linux).
+- **On Windows, you need the zip of version 0.2.0**, to use [as shown below](#install-it-on-windows). If the
+  [Releases page](https://github.com/fhamonic/local_transcribe/releases) does not list that version, it is not out yet:
+  nothing else there is for you to download. It will have a package for Linux too. The zip was tried on sound files
+  only: on a Windows 11 PC with the card below, and on two Windows servers without a card.
+- It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Other cards, NVIDIA's and
+  Intel's too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
 ## What you need
 
-A PC with an Intel or AMD processor, and Linux. It was tried on Ubuntu 22.04 with the card above and, without a card, on
-Ubuntu 24.04 and 26.04, Debian 13 and Fedora 45. Debian 12 and Fedora 36 or later should work. A card is not needed:
+A PC with an Intel or AMD processor, and one of these systems:
+
+- Windows 11. Windows 10 (22H2) should work, but nobody has tried.
+- Linux. It was tried on Ubuntu 22.04 with the card above and, without a card, on Ubuntu 24.04 and 26.04, Debian 13 and
+  Fedora 45. Debian 12 and Fedora 36 or later should work.
+
+A card is not needed. These figures were measured on Linux; with the card, Windows was no slower:
 
 | | With a graphics card | Without |
 |---|---|---|
@@ -38,7 +42,40 @@ Ubuntu 24.04 and 26.04, Debian 13 and Fedora 45. Debian 12 and Fedora 36 or late
 | Download, at the first run | 3.2 GB | 1 GB |
 
 Finding who speaks also takes memory of the computer: under 1 GB for most videos, about 8 GB for one of several hours.
-On the disk, the program takes 0.4 GB, and the results of an hour of video about 115 MB, for a copy of its sound.
+On the disk, besides the models, the program takes 0.4 GB at most, and the results of an hour of video about 115 MB, for
+a copy of its sound.
+
+## Install it on Windows
+
+You need only a recent graphics driver, from AMD, NVIDIA or Intel. Without it, even on a PC that has no card, the
+program cannot tell who speaks. The zip holds the rest, except the models, which the first run downloads.
+
+1. Once version 0.2.0 is on the [Releases page](https://github.com/fhamonic/local_transcribe/releases), download
+   `local-transcribe-0.2.0-windows-x64.zip` from it.
+2. Right-click the zip, **Properties**, tick **Unblock** at the bottom if it is there, then **OK**. Right-click it
+   again, **Extract All**. It does not run from inside the zip.
+3. Open the new folder, then the one inside it. Drop a video on `local-transcribe.exe`, one at a time. A window shows
+   the progress, and waits for Enter at the end.
+
+The program is not signed, so Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
+Where Smart App Control is on, it cannot run.
+
+The other things it does are commands, typed in a terminal. In the folder of `local-transcribe.exe`, hold Shift,
+right-click an empty place, and choose **Open in Terminal** or **Open PowerShell window here**. For example:
+
+```powershell
+.\local-transcribe.exe C:\Videos\talk.mp4 --language fr              # when it takes the wrong language
+.\local-transcribe.exe name C:\Videos\talk.mp4.transcript B Quibbix  # writes Quibbix for Speaker B
+```
+
+The commands below are written for Linux. On Windows, write `.\local-transcribe.exe` in place of `local-transcribe`,
+and paths like those above in place of `~/Videos/talk.mp4`.
+
+To update it, extract the new version's zip, and delete the old folder: your models, voices and settings are elsewhere.
+
+local-transcribe's own code is under the Apache License 2.0. The zip also holds files of Microsoft's Visual C++ runtime,
+which are not: by using that zip, or by passing it on, you accept the terms for those files in its
+`licences\microsoft\TERMS.txt`. If you do not accept them, do not use it.
 
 ## Install it on Linux
 
@@ -74,8 +111,11 @@ about `onnxruntime`: the program works, but cannot recognise people by their voi
 
 ## Your first subtitles
 
-In the same terminal, try it on the test file above. In the list that `devices` prints, `discrete` marks a graphics card
-that it will use. The first run downloads the models; if it is cut, the same command goes on from there.
+On Windows, drop a video on the program, as said above. The first run downloads the models; if it is cut, drop the video
+again, and it goes on from there.
+
+On Linux, in the same terminal, try it on the test file above. In the list that `devices` prints, `discrete` marks a
+graphics card that it will use. The first run downloads the models; if it is cut, the same command goes on from there.
 
 ```sh
 local-transcribe devices
@@ -84,9 +124,10 @@ local-transcribe two_voices.mp3
 cat two_voices.mp3.transcript/two_voices.srt
 ```
 
-Then on a video of yours, from any terminal: `local-transcribe ~/Videos/talk.mp4`. The results are in a new folder next
-to it, `talk.mp4.transcript`: the subtitles in `talk.srt`, the text in `talk.txt`. Given again, the same command does
-again only what changed.
+Then on a video of yours, from any terminal: `local-transcribe ~/Videos/talk.mp4`.
+
+The results are in a new folder next to the video, `talk.mp4.transcript`: the subtitles in `talk.srt`, the text in
+`talk.txt`. The same command, or the same video dropped again, does again only what changed.
 
 Read the subtitles before you publish them: it makes mistakes, in the words and in who says them. It never writes over
 your corrections. But name the speakers first, as shown below: once you have corrected `talk.srt`, new names go to a
@@ -122,11 +163,37 @@ model that writes down the words, skip from 1 to 20% of them. It can also write 
 else was said, and nothing warns of that. So give names, not sentences, and not the most important one first: Whisper
 may ignore the first. Do without a prompt when every word matters.
 
+## The AI models it uses
+
+Four open models share the work, all on your computer. They were trained by others, and do not learn from your files.
+The program downloads each one when it first needs it, and checks that it is the right file.
+
+| Model | What it does here | Download | Licence |
+|---|---|---|---|
+| [Whisper](https://github.com/openai/whisper), by OpenAI | writes down the words, and when each is said | 3.1 GB for `large-v3`, 0.9 GB for `large-v3-turbo-q8_0` | MIT |
+| [Silero VAD](https://github.com/snakers4/silero-vad), by Silero | finds where somebody speaks, so that Whisper skips the rest | 1 MB | MIT |
+| [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization), by NVIDIA | finds who speaks when, for up to 8 speakers | 107 MB | [OpenMDW 1.1](https://openmdw.ai/license/1-1/) |
+| [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), by the WeSpeaker project | recognises a voice in your next videos. Needed only if you register one | 27 MB | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+By default, Whisper is `large-v3` on a graphics card, and `large-v3-turbo-q8_0`, smaller and faster, on the processor.
+`--model` [changes that](docs/cli.md#transcribe). What to expect of the models:
+
+- Whisper sometimes writes words that nobody said, or repeats itself. Its authors say so, and that it does not do as
+  well with every accent.
+- Nemotron can miss somebody who speaks little, and give their words to another. Counting only the
+  people who have 2% of the speech or more, it found the right number in 15 of 20 French videos. With more than 8
+  people, some share a letter.
+- WeSpeaker can take one voice for another: check the names it gives.
+
+[models.json](core/src/local_transcribe/models.json) says exactly which files they are, and where they come from.
+
 ## If something goes wrong
 
 | It says | What to do |
 |---|---|
-| `command not found`, `whisper-server not found`, or `nemo-speech is not installed` | The install did not finish. Open a new terminal, paste the `apt` line, then the other lines again. `git` may then say that `local_transcribe` already exists: that is fine |
+| On Linux, `command not found`, `whisper-server not found`, or `nemo-speech is not installed` | The install did not finish. Open a new terminal, paste the `apt` line, then the other lines again. `git` may then say that `local_transcribe` already exists: that is fine |
+| On Windows, `not found: local-transcribe.exe runs only from its whole folder` | You opened it inside the zip, or moved it out of its folder. Extract the whole zip, and leave the program in its folder |
+| On Windows, `characters, and Windows allows 259` | The video's name or folder is too long. Give the video a shorter name, or move it to a folder nearer the disk's root, such as `C:\Videos` |
 | `no discrete GPU` | It found no separate graphics card, and uses the processor. If you have one, install its driver and run `local-transcribe devices` again |
 | `no GPU works` | It goes on with the processor, more slowly. If your card has less than 5 GB of memory, try `--model large-v3-turbo-q8_0` |
 | `is neither a file nor a command`, after the path of your video | There is no file there: check the path. A name with spaces goes in quotes: `~/Videos/"my talk.mp4"` |
@@ -140,9 +207,15 @@ what was said. Never send the `voices` folder: voices identify people.
 
 ## Remove it
 
-Your `.transcript` folders stay next to your videos. Where nothing could be written there, they are in
-`~/.local/share/local-transcribe/projects`: take them out first. These lines remove the rest, voices and models too, if
-you installed it in your home folder. The programs that `apt` installed stay.
+Your `.transcript` folders stay next to your videos. Where nothing could be written there, they are in the `projects`
+folder of `%LOCALAPPDATA%\local-transcribe` on Windows, of `~/.local/share/local-transcribe` on Linux: take them out
+first.
+
+On Windows, delete the program's folder. Then paste `%LOCALAPPDATA%` in Explorer's address bar, and delete the folder
+`local-transcribe` there: it holds the models, the voices and the settings.
+
+On Linux, these lines remove it all, voices and models too, if you installed it in your home folder. The programs that
+`apt` installed stay.
 
 ```sh
 sudo rm /usr/local/bin/local-transcribe
