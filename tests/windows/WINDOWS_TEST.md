@@ -18,7 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\
 
 `-ExecutionPolicy Bypass` lets this one run go: Windows' default refuses scripts, and nothing in the system changes. Do not use the computer while it runs: windows open and close by themselves. Each step prints its name, then a line `OK`, `CHECK` (a value to look at, with what was expected) or `FAILED` (with why); the lines gather in `C:\m0\out\summary.txt`. A step that fails does not stop the others.
 
-- The checks done by hand below are done by the script, once the engine works: `whisper-server` transcribing, or `nemo-speech` started. In the runs of 2026-12-11, 2026-12-15 and 2026-12-16, the script acted too early on `whisper-server`, which still looked for speech, before the graphics card transcribed: those runs say nothing of a stop during that work. By hand, on 2026-12-09 and 2026-12-11, the window closed while the card transcribed left no `whisper-server`.
+- The checks done by hand below are done by the script, once the engine works: `whisper-server` transcribing, or `nemo-speech` started. In the runs of 2026-12-11, 2026-12-15 and 2026-12-16, the script stopped `whisper-server` too early, before any progress of the transcription: it still looked for speech or, in `ctrlc` on 2026-12-16, had just finished that. Those runs say nothing of a stop while the graphics card transcribes. By hand, the window closed during that work left no `whisper-server` on 2026-12-09 and 2026-12-11, nor did Ctrl+C on 2026-12-11.
   - Closing: the core runs in a pseudo console of the script's own (Windows' ConPTY, which Windows Terminal is built on), with no window, and the script closes it as closing a Windows Terminal tab does. The core then gets the close event a window's X button sends. On 2026-12-11 a window of its own did not work: Windows gave the consoles to Windows Terminal, and the check found no window to close. If the script says `not run` for it, close the window by hand as in section 7's 8.1.
   - Killing: it stops the engine's parent process, the core.
   - Ctrl+C: the core runs in a console window, and a helper process sends Ctrl+C to that console.
@@ -401,7 +401,7 @@ reusing diarization.json: same audio, nemo-speech, model and preset (<N> speaker
 
 ```powershell
 Start-Process powershell "-NoExit -Command & '$LT' transcribe '$M0\audio\sample12.wav' -o '$M0\out\core_close'"
-# once the new window shows "transcribing:", close it with its X button, then:
+# once the new window shows "transcribing:" with a number above 0%, close it with its X button, then:
 Start-Sleep 5; "whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_close_check.txt"
 ```
 
@@ -409,7 +409,7 @@ Expected: `whisper-server left: 0`. No `whisper-server.exe` is left. This passes
 
 ```powershell
 Start-Process powershell "-NoExit -Command & '$LT' transcribe '$M0\audio\sample12.wav' -o '$M0\out\core_kill'"
-# once the new window shows "transcribing:", back in this window:
+# once the new window shows "transcribing:" with a number above 0%, back in this window:
 $core = (Get-CimInstance Win32_Process -Filter "Name = 'whisper-server.exe'").ParentProcessId
 Stop-Process -Id $core -Force; Start-Sleep 2
 "whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_kill_check.txt"
@@ -417,14 +417,14 @@ Stop-Process -Id $core -Force; Start-Sleep 2
 
 Expected: `whisper-server left: 0` again; then close the new window. Any other number means the job object did not hold it: run `Stop-Process -Name whisper-server`.
 
-8.2. Ctrl+C. Run the first line alone, press Ctrl+C once `transcribing:` shows, then run the second line.
+8.2. Ctrl+C. Run the first line alone, press Ctrl+C once `transcribing:` shows a number above 0%, then run the second line. At 0%, the graphics card may not have begun; where the number does not climb in this window (step 7), wait 10 seconds.
 
 ```powershell
 $global:LASTEXITCODE = -1; & $LT transcribe "$M0\audio\sample12.wav" -o "$M0\out\core_ctrlc"
 "exit code $LASTEXITCODE, whisper-server left: $(@(Get-Process whisper-server -ErrorAction SilentlyContinue).Count)" | Tee-Object "$M0\out\core_ctrlc_check.txt"
 ```
 
-Expected: `cancelled` within a few seconds, then `exit code 130, whisper-server left: 0`. Untested: whether PowerShell records the exit code of a command stopped by Ctrl+C. `exit code -1` means it did not: note that.
+Expected: `cancelled` within a few seconds, then `exit code 130, whisper-server left: 0`, as on 2026-12-09 and 2026-12-11. `exit code -1` would mean that PowerShell did not record the exit code: note that.
 
 8.3. Models folders with an accented name. `whisper-server.exe` receives its arguments in the ANSI code page, and whisper.cpp reads a model path as UTF-8, so a full path with any non-ASCII letter stops it while it loads. The core therefore starts it in the models folder with bare file names. Both folders test this: `è`, as in a French user name under `%LOCALAPPDATA%`, and `Ω`. The first line records the ANSI code page. With 65001 (the option "Use Unicode UTF-8 for worldwide language support"), full paths work too, and this check proves less.
 
@@ -905,29 +905,29 @@ To run some steps alone, add `-Only` and their names, as in section 0. The bundl
 - W11: the bundle's programs loaded 13 copies of Microsoft's DLLs, each from its own folder: 14.52.37029 for Python and whisper-server, 14.44.35211 for nemo-speech, 14.40.33810 for numpy.
 - `unit` and `engine`: the counts of section 7. `sample`: 76.0 s in all, 69.1 s of it for the transcription. Its subtitles, text and `transcript.json` are, byte for byte, those that the core installed from its source made on 2026-12-15.
 - W12: the window waited for Enter in the terminal that Windows chose and in Windows Console Host.
-- W14: exit code 149, and nothing left running. Here, and in `close`, `kill` and `ctrlc`, `whisper-server` still looked for speech (section 0).
+- W14: exit code 149, and nothing left running. Here, and in `close` and `kill`, `whisper-server` still looked for speech; in `ctrlc` it had just finished that (section 0).
 - W17: the `.m4a` file's samples were the same too.
 
-To do at the next session, with the corrected script: the command above with `-Only close,kill,ctrlc,w14,copy`, or the whole run where `C:\m0\bundle` was deleted or the zip is another one.
+To do at the next session, with the corrected script copied to the shared folder: the command above with `-Only close,kill,ctrlc,w14,byhand,copy`, then section 8.12. Where `C:\m0\bundle` was deleted, or for another zip, do the whole run instead.
 
-**8.12. The Windows bundle, by hand (W12 again, W19 to W22).** After the script, in this order: the first is worth the most. It takes about an hour. Write what you see in `byhand.txt`, in the shared folder's `results`. When you paste a window's words there, look at what you pasted.
+**8.12. The Windows bundle, by hand (W12 again, W19 to W22).** After the script, in this order: the first is worth the most. It takes more than an hour: 64 minutes on 2026-12-16, with some checks left out. Write what you see in `byhand.txt`, in the shared folder's `results`. To copy a window's words, select them with the mouse, then right-click; do not press Enter, which may close the window. Look at what you pasted.
 
-Everything is in `C:\m0\byhand`: the zip, marked as a browser marks a download, and three sound files to drop. **Take this zip, not the one in the shared folder.** That disk is exFAT, which keeps no such mark: with its zip, neither Windows' warning nor the box Unblock can be tried. Put a short video of yours in `C:\m0\byhand` too, with its sound in stereo at 48 kHz, as most videos have. The sound files are at 16 kHz in mono already, so they do not try all of ffmpeg's work.
+Everything is in `C:\m0\byhand`: the zip, marked as a browser marks a download, and three sound files to drop. Start from a fresh folder: if it holds a `.transcript` folder or `checked` already, run the command of section 8.11 with `-Only byhand` at its end, which empties it and makes it again. **Take this zip, not the one in the shared folder.** That disk is exFAT, which keeps no such mark: with its zip, neither Windows' warning nor the box Unblock can be tried. Then put a copy of a short video of yours there too, with its sound in stereo at 48 kHz, as most videos have: a copy, since the script and the cleaning delete this folder. The sound files are at 16 kHz in mono already, so they do not try all of ffmpeg's work.
 
 **W19. A user's first minutes.** In Explorer, in `C:\m0\byhand`:
 
 | Do | Expected, and what to write down |
 |---|---|
-| Right-click the zip, Properties. | A box Unblock at the bottom. Leave it unticked, and close. If there is none, it is the wrong zip: do not go on with it. |
+| Right-click the zip, Properties. | A box Unblock is expected at the bottom; nobody has seen it here yet. Leave it unticked, and close. If there is none, check that you are in `C:\m0\byhand`, write it down, and go on. |
 | Right-click the zip, Extract All, and take the folder it proposes. | Any error about a path. |
-| In the new folder, drop the file whose name starts with `réunion` on `local-transcribe.exe`. | Windows may say "Windows protected your PC": copy its words, then More info, Run anyway. Write down whether the file is then transcribed, or only the help shows, and whether a second dialog comes. At the end the window says `Press Enter to close this window.` Copy its last three lines. |
+| Open the new folder, then the one inside it: the program is there. Drop the file whose name starts with `réunion` on `local-transcribe.exe`. | Windows may say "Windows protected your PC": copy its words, then More info, Run anyway. Write down whether the file is then transcribed, or only the help shows, and whether a second dialog comes. If Windows says nothing, write that down, and whether "Check apps and files" is on (Windows Security, App & browser control, Reputation-based protection settings). At the end the window says `Press Enter to close this window.` Copy its last three lines. |
 | Drop it again. | No dialog. Three lines start with `reusing`. |
 | Drop your video. | Subtitles that say what is said in it. Write down yes or no, and nothing of the video. |
 | Select two of the files, and drop them together. | `error: one video at a time`, and the window stays. |
 | Open the zip itself with a double-click, go into its folder, double-click `local-transcribe.exe` there, and choose Run if Windows asks. | `local-transcribe.exe runs only from its whole folder`, and the window stays. |
-| In the extracted folder, rename `runtime\python\python312.dll`; double-click `local-transcribe.exe`; then give the file its name back. | Windows' own box names `python312.dll`: close it. The program's window should then say `Extract the zip again`. Write down whether it does. |
+| Beside the extracted program, rename `runtime\python\python312.dll`; double-click `local-transcribe.exe`; then give the file its name back. | Windows' own box names `python312.dll`: close it. The program's window should then say `Extract the zip again`. Write down whether it does. |
 | Right-click the extracted folder, Scan with Microsoft Defender. Then look at the Protection history. | No threat, or the name and the file. Write down what the history says, or that it is empty. |
-| The way that the release's text gives. Make a folder `C:\m0\byhand\checked`, and copy there the zip and `SHA256SUMS` of `C:\m0\byhand`. In PowerShell, run the two lines below this table. Then right-click that zip, Properties, tick Unblock, OK; Extract All; drop `second.mp3` on the program. | The second line prints one line that ends with the zip's name. Windows shows no dialog when the program starts. |
+| The way that the release's text gives. Make a folder `C:\m0\byhand\checked`, and copy there the zip and `SHA256SUMS` of `C:\m0\byhand`; the list has no `.txt` at its end. In PowerShell, run the two lines below this table. Then right-click that new zip, Properties, tick Unblock, OK; Extract All. Look at the Properties of the `local-transcribe.exe` extracted there, then drop `second.mp3` on it. | The second line prints one line that ends with the zip's name. Red words mean that a file is not there under that name, not that the zip is damaged. The program's Properties show no box Unblock, and Windows shows no dialog when it starts. |
 
 ```powershell
 cd C:\m0\byhand\checked
@@ -939,8 +939,8 @@ Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256S
 **W12 again, in the other terminal.** Windows shows a program's window in "Windows Console Host" or in "Windows Terminal", and the launcher must wait for Enter in both.
 
 1. In Settings, System, For developers (in later versions, Advanced), Terminal, write down what is chosen.
-2. Choose Windows Console Host, also when Let Windows decide was chosen: on this computer, that means Windows Terminal. Only when Windows Console Host was chosen already, choose Windows Terminal.
-3. Run the step again, with the command below.
+2. Choose Windows Console Host. Do it also when Let Windows decide is chosen: that setting may open Windows Terminal, as Windows did on this computer on 2026-12-11. Only when Windows Console Host is chosen already, choose Windows Terminal.
+3. Run the step again, with the command below and the shared folder's drive letter.
 4. Drop the `réunion` file once more by hand. The window waits for Enter.
 5. Do W20 once more.
 6. Choose again what you wrote down.
@@ -949,7 +949,7 @@ Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256S
 powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
 ```
 
-**W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste these three lines. The first two keep the invented voice out of your own voice library:
+**W21. A command pasted in cmd.exe.** Open "Command Prompt", and paste these three lines, the first two as well: they keep the invented voice out of your own voice library.
 
 ```
 set LT_DATA_DIR=C:\m0\byhand\data
@@ -959,14 +959,26 @@ C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe voices add 
 
 The last line starts with `to name it there:`. Paste what follows these words, in the same window. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
 
-**W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing` with a number above 0%, sign out of Windows, then in again. Open Task Manager, Details, and sort by name. Expected: no line `whisper-server.exe`, and the next drop works.
+**W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing` with a number above 0%, write the number down, sign out of Windows, then in again. Open Task Manager, Details, and sort by name. Expected: no line `whisper-server.exe`, and the next drop works.
 
-**A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
+**The download of the models.** No run on Windows has done it: the models were always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
+
+```powershell
+$env:LT_DATA_DIR = 'C:\m0\byhand\first'
+C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
+```
+
+Expected: `downloading` with a number that climbs to 100%, for `silero-v6.2.0`, `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. Close that window at the end: the first line holds for it alone.
+
+**A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe-0.2.0-windows-x64\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
 
 **On 2026-12-16** these checks were done on the same computer, with the zip of the shared folder and not the marked one.
-- As expected: the file dropped, then dropped again; two files together; the program opened inside the zip; no threat for Defender; the release's command, which printed the zip's line; W21; W22.
+- As expected: the file dropped, then dropped again; two files together; the program opened inside the zip; no threat for Defender, whose history is not noted. Extract All took 41 seconds, and put the program two folders deep.
+- The release's command printed the zip's line, with `SHA256SUMS.txt`, the shared folder's list, in place of `SHA256SUMS`.
+- W21: no error. Whether its two `set` lines were pasted is not written down.
+- W22: after signing in again, no `whisper-server.exe` was seen, and the next drop worked. How far the run was at signing out is not written down.
 - Without `python312.dll`, Windows' box named it. Whether the program's window then said what to do was not written down.
-- Not done: Windows' warning and the box Unblock, which that zip could not show; W20; W12 again; a video; the shortcut. No text may say that Windows gives no warning.
+- Not done: Windows' warning and the box Unblock, which that zip could not show; W20; W12 again; a video; the download of the models; the shortcut. No text may say that Windows gives no warning.
 
 **Cleaning up.** Give the terminal its first setting back, if you have not. Then, in PowerShell:
 
