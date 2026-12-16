@@ -284,9 +284,9 @@ def check_transcription(b: Bundle) -> None:
 def check_voiceprint(b: Bundle) -> None:
     """A voiceprint of the transcription's first speaker, made in the core's own process by onnxruntime."""
     if LOADER:  # without it, no speaker
-        said = b.run(b.launcher, "voices", "add", "Ada", "--project",
+        said = b.run(b.launcher, "voices", "add", "Zorblat", "--project",
                      str(b.work / "vidéo & 日本/two_voices.mp3.transcript"), "--speaker", "A")
-        check("Ada" in b.run(b.launcher, "voices", "list"), "a voiceprint is made and kept", said)
+        check("Zorblat" in b.run(b.launcher, "voices", "list"), "a voiceprint is made and kept", said)
 
 
 @contextlib.contextmanager
