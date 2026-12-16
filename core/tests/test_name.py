@@ -545,6 +545,25 @@ def test_subtitles_edited_by_hand_are_kept_and_the_names_go_beside_them(made, ca
     assert command(capsys, "name", made)[0] == 0 and state(made) == before
 
 
+def test_where_the_project_moved_too_deep_for_windows_name_says_so_before_it_writes(made, capsys, monkeypatch):
+    needed = len(str(made / "talk.srt.part"))
+    before = state(made)
+    monkeypatch.setattr(layout, "path_limit", lambda: needed - 1)
+    assert command(capsys, "name", made, "A", "Trellum") == (1, [
+        f"error: the path of the subtitles would have {needed} characters, and Windows allows {needed - 1}: move {made} "
+        "to a folder nearer the disk's root"])
+    assert state(made) == before
+    # Room for the subtitles, but not beside those edited by hand
+    monkeypatch.setattr(layout, "path_limit", lambda: needed)
+    (made / "talk.srt").write_text("edited", encoding="utf-8")
+    code, err = command(capsys, "name", made, "A", "Trellum")
+    assert code == 0 and read(made / "talk.srt") == "edited" and not (made / "talk.speakers.srt").exists()
+    assert err[0] == ("warning: talk.srt was edited since it was written: kept as it is; this run's subtitles, with the "
+                      "speakers, are not written, since the path of talk.speakers.srt would have "
+                      f"{needed + len('.speakers')} characters, and Windows allows {needed}")
+    assert "Trellum" in read(made / "talk.txt")
+
+
 def test_a_person_the_library_does_not_know_keeps_the_name_written_and_one_removed_from_it_loses_it(made, capsys,
                                                                                                     tmp_path,
                                                                                                     monkeypatch):

@@ -61,6 +61,7 @@ def transcribe_video(source: Path, out_dir: Path | None, server_bin: Path, model
     for line in profiles.told(chosen):
         report(line)
     values, asked = chosen.settings, chosen.settings.transcribe
+    layout.check_lengths(source, folder, speakers=asked.speakers and nemo_bin is not None)
     held = edits.read(folder)  # for the refusals alone: the decisions are read again before they are carried
     for path in layout.outputs(source, folder):
         if layout.same_file(source, path):

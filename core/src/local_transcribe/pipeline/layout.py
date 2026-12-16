@@ -106,8 +106,10 @@ def writable(folder: Path) -> bool:
         raise
 
 
-# The longest path a run writes in a project folder besides the exports: nemo-speech's output, as it writes it
-DEEPEST = "logs/diarize/attempt10/diarization.nemo.json.tmp"
+# The longest paths that the engines have in a project folder: whisper-server's log, and nemo-speech's unfinished output
+WHISPER_DEEPEST = "logs/attempt10/whisper-server.log"
+NEMO_DEEPEST = "logs/diarize/attempt10/diarization.nemo.json.tmp"
+FOLDER_ROOM = "x" * 11  # Windows makes a folder only where its path leaves room for this much more
 
 
 def path_limit() -> int | None:
@@ -122,18 +124,30 @@ def path_limit() -> int | None:
     return 259
 
 
-def check_length(source: Path, folder: Path) -> None:
-    """Raises ValueError when a file of the project `folder` would have a longer path than Windows allows: found at
-    the end only, when the subtitles are written, it would waste the whole run."""
-    limit = path_limit()
-    if limit is None:
-        return
-    written = [folder / DEEPEST, *(p.with_name(p.name + ".part") for p in outputs(source, folder))]
-    longest = max(len(str(p).encode("utf-16-le", "surrogatepass")) // 2 for p in written)  # as Windows counts
-    if longest > limit:
-        raise ValueError(f"the path of this video's subtitles would have {longest} characters, and Windows allows "
-                         f"{limit}: give the video a shorter name, or move it to a folder nearer the disk's root (or "
-                         "choose a shorter project folder with -o)")
+def too_long(path: Path) -> str | None:
+    """What is wrong with the length of `path`, for a message that names it, when Windows allows no such path; else
+    None. The subtitles have the longest one, and are written last: found only then, it wastes the whole run."""
+    limit, text = path_limit(), str(path)
+    if limit is None or text.startswith("\\\\?\\"):  # the form that has no limit
+        return None
+    length = len(text.encode("utf-16-le", "surrogatepass")) // 2  # as Windows counts
+    return f"would have {length} characters, and Windows allows {limit}" if length > limit else None
+
+
+def check_export(path: Path, advice: str) -> None:
+    """Raises ValueError, which ends with `advice`, when the subtitles `path` cannot be written for its length."""
+    if wrong := too_long(path.with_name(path.name + ".part")):  # fileio.write_text()'s name for it
+        raise ValueError(f"the path of the subtitles {wrong}: {advice}")
+
+
+def check_lengths(source: Path, folder: Path, speakers: bool) -> None:
+    """Raises ValueError when a file that a run writes in the project `folder`, with or without `speakers`, would have
+    too long a path."""
+    check_export(folder / f"{source.stem}.srt", "give the video a shorter name, or move it to a folder nearer the "
+                 "disk's root (or choose a shorter project folder with -o)")
+    if wrong := too_long(folder / (NEMO_DEEPEST if speakers else WHISPER_DEEPEST)):
+        raise ValueError(f"the project folder {folder} is too deep: the path of a file in it {wrong}; move the video "
+                         "nearer the disk's root, or choose a shorter project folder with -o")
 
 
 def project_folder(source: Path, out_dir: Path | None = None, report=print) -> Path:
@@ -141,15 +155,12 @@ def project_folder(source: Path, out_dir: Path | None = None, report=print) -> P
     source's folder is not writable. A default folder that holds another source's project is refused: only an explicit
     `out_dir` may replace it."""
     if out_dir is not None:
-        folder = Path(os.path.abspath(out_dir))
-        check_length(source, folder)
-        return folder
+        return Path(os.path.abspath(out_dir))
     name = source.name + ".transcript"  # talk.mp3 and talk.wav must not share a project
     folder = source.parent / name
-    check_length(source, folder)
-    if not writable(folder):
+    # A folder whose own path is too long cannot be made: what says that it may be written is then the source's
+    if not writable(source.parent if too_long(folder / FOLDER_ROOM) else folder):
         folder = paths.data_dir() / "projects" / name
-        check_length(source, folder)
         report(f"{source.parent} is not writable: the project goes to {folder}")
     recorded = _project_source(folder)
     if recorded == {} or (recorded is not None and _is_source(recorded, source)):

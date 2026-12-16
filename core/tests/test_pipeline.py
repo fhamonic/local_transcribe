@@ -522,26 +522,69 @@ def test_a_read_only_project_folder_is_left_for_the_data_folder(run):
     assert list(folder.iterdir()) == []
 
 
-def test_a_path_too_long_for_windows_is_refused_before_anything_runs(run, monkeypatch):
-    source = run.source.rename(run.source.with_name("\u65e5" * 40 + "\U0001f600.mp3"))  # an emoji counts as two there
+def length(path: Path) -> int:
+    return len(str(path))
+
+
+def test_subtitles_whose_path_is_too_long_for_windows_are_refused_before_anything_runs(run, monkeypatch):
+    source = run.source.rename(run.source.with_name("\u65e5" * 60 + "\U0001f600.mp3"))  # an emoji counts as two there
     folder = source.parent / f"{source.name}.transcript"
-    longest = len(str(folder / f"{source.stem}.speakers.srt.part")) + 2
-    monkeypatch.setattr(layout, "path_limit", lambda: longest - 1)
-    with pytest.raises(ValueError, match=f"^the path of this video's subtitles would have {longest} characters, and "
-                                         f"Windows allows {longest - 1}: give the video a shorter name"):
+    needed = length(folder / f"{source.stem}.srt.part") + 2
+    monkeypatch.setattr(layout, "path_limit", lambda: needed - 1)
+    with pytest.raises(ValueError, match=f"^the path of the subtitles would have {needed} characters, and Windows "
+                                         f"allows {needed - 1}: give the video a shorter name"):
         run(source=source)
     assert not folder.exists() and not (run.tmp / "data/projects").exists()
-    out = run.tmp / "o"  # shorter, but for what nemo-speech writes
-    monkeypatch.setattr(layout, "path_limit", lambda: len(str(out / layout.DEEPEST)) - 1)
-    with pytest.raises(ValueError, match="or choose a shorter project folder with -o"):
-        run(source=source, out=out)
-    monkeypatch.setattr(layout, "path_limit", lambda: longest)
+    monkeypatch.setattr(layout, "path_limit", lambda: needed)
     assert run(source=source) == folder
 
 
-def test_the_longest_path_is_windows_own_limit_unless_it_allows_more():
+@pytest.mark.parametrize("speakers, deepest", [(True, layout.NEMO_DEEPEST), (False, layout.WHISPER_DEEPEST)])
+def test_a_project_folder_too_deep_for_the_engines_files_is_refused(run, monkeypatch, speakers, deepest):
+    out = run.tmp / "o"
+    monkeypatch.setattr(layout, "path_limit", lambda: length(out / deepest) - 1)
+    with pytest.raises(ValueError, match=f"^the project folder .*/o is too deep: the path of a file in it would have "
+                                         f"{length(out / deepest)} characters"):
+        run(out=out, speakers=speakers)
+    assert not out.exists()
+    monkeypatch.setattr(layout, "path_limit", lambda: length(out / deepest))
+    assert run(out=out, speakers=speakers) == out
+
+
+def test_a_video_that_nothing_can_be_written_next_to_may_have_any_length(run, read_only, monkeypatch):
+    source = read_only[0].parent / ("x" * 200 + ".mp3")
+    source.parent.chmod(0o755)
+    read_only[0].rename(source)
+    folder = run.tmp / "data/projects" / f"{source.name}.transcript"
+    monkeypatch.setattr(layout, "too_long", lambda path: "is too long" if source.parent in path.parents else None)
+    writable = layout.writable
+
+    def as_on_windows(path):
+        if source.parent in path.parents:  # a folder whose path is too long
+            raise FileNotFoundError(2, "No such file or directory")
+        return writable(path)
+    monkeypatch.setattr(layout, "writable", as_on_windows)
+    with pytest.raises(ValueError, match="^the path of the subtitles is too long: "):
+        run(source=source)  # writable: the project would go there
+    source.parent.chmod(0o555)
+    assert run(source=source) == folder
+
+
+def test_a_disk_full_while_the_speakers_are_looked_for_costs_the_speakers_not_the_subtitles(run, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(nemo, "run", full)
+    folder = run()
+    assert project(folder)["warnings"] == ["no speakers: [Errno 28] No space left on device"]
+    assert (folder / "talk.srt").read_text(encoding="utf-8") == M1_SRT
+
+
+def test_windows_limit_is_its_own_unless_it_allows_more_or_the_path_has_the_form_without_one(monkeypatch):
     assert layout.path_limit() in ((None, 259) if sys.platform == "win32" else (None,))
-    assert layout.DEEPEST.endswith(f"/{nemo.OUTPUT}.tmp")
+    assert layout.NEMO_DEEPEST.endswith(f"/{nemo.OUTPUT}.tmp")
+    monkeypatch.setattr(layout, "path_limit", lambda: 5)
+    assert layout.too_long(Path("123456")) == "would have 6 characters, and Windows allows 5"
+    assert layout.too_long(Path("12345")) is None and layout.too_long("\\\\?\\C:\\123456") is None
 
 
 def test_whether_a_folder_can_be_written_is_tried_once_and_leaves_no_trace(tmp_path, monkeypatch):

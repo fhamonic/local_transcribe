@@ -248,9 +248,9 @@ def working_folder(folder: Path, linked_model: bool = False, windows: bool = sys
 ASIDE_KEPT_S = 24 * 3600
 
 
-def _sweep_aside() -> None:
+def sweep_aside() -> None:
     """Removes what runs that were killed left in aside/, each with a copy of what was said. Those of a day or less may
-    be of a run that goes on in another window."""
+    be of a run that goes on in another window. Every run that looks for speakers calls it, even to reuse them."""
     with contextlib.suppress(OSError):
         for left in (paths.nemo_dir() / "aside").iterdir():
             if time.time() - left.stat().st_mtime > ASIDE_KEPT_S:
@@ -263,7 +263,6 @@ def _workplace(folder: Path, attempt_dir: Path, wav_name: str, model: Path):
     output, the path to start in). The project folder and `attempt_dir`, or, when nemo-speech can take no path to the
     project, a folder of the data folder that holds a copy of the sound. At the end, that one is removed, and the
     settings file and the output go to `attempt_dir`."""
-    _sweep_aside()
     linked = _needs_link(model)
     cwd = working_folder(folder, linked)
     if cwd is not None:
@@ -271,7 +270,7 @@ def _workplace(folder: Path, attempt_dir: Path, wav_name: str, model: Path):
         return
     elsewhere = "give the project a folder whose path has plain letters only (-o)"
     # Not tempfile's: on Windows it takes a refusal for a name already taken, and tries two billion others
-    aside = paths.nemo_dir() / "aside" / secrets.token_hex(8)
+    aside = Path(os.path.abspath(paths.nemo_dir())) / "aside" / secrets.token_hex(8)
     try:
         try:
             aside.mkdir(parents=True)
@@ -281,8 +280,8 @@ def _workplace(folder: Path, attempt_dir: Path, wav_name: str, model: Path):
                               f"{aside}: {e.strerror or e}; {elsewhere}") from e
         cwd = working_folder(aside, linked)
         if cwd is None:
-            raise EngineError(f"nemo-speech can take neither the path of {folder} nor that of {aside}, for their "
-                              f"letters; {elsewhere}" + (", or the models one (--models-dir)" if linked else ""))
+            raise EngineError(f"nemo-speech cannot read some characters of the paths {folder} and {aside}; {elsewhere}"
+                              + (", or the models one (--models-dir)" if linked else ""))
         yield aside, aside, cwd
     finally:
         try:
@@ -293,7 +292,7 @@ def _workplace(folder: Path, attempt_dir: Path, wav_name: str, model: Path):
             for wait in (0, *proc.REPLACE_WAITS_S):  # an antivirus may be reading a file just written
                 time.sleep(wait)
                 shutil.rmtree(aside, ignore_errors=True)
-                if not aside.exists():
+                if not os.path.exists(aside):  # Path.exists() may raise, and lose the run's result
                     break
 
 

@@ -46,6 +46,7 @@ def name_project(folder: Path, change: Change | None = None, report=print, model
         if not layout.plain_name(name):
             raise ValueError(f"{json.dumps(name, ensure_ascii=False)}, named after the video, is not a file name in "
                              f"{folder} on this system: transcribe its video again on this system")
+    layout.check_export(folder / f"{source.stem}.srt", f"move {folder} to a folder nearer the disk's root")
     chosen = profiles.in_effect(folder, p)
     values = chosen.settings
     for line in profiles.told(chosen, transcribing=False):

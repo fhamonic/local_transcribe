@@ -3,7 +3,7 @@ diarization.json when its record has this run's key; diarization.json written, a
 An engine that is missing or fails leaves the run without speakers, with a warning."""
 from pathlib import Path
 
-from local_transcribe import diarize, fileio, steps
+from local_transcribe import diarize, fileio, nemo, steps
 from local_transcribe.pipeline import logfiles
 from local_transcribe.proc import EngineError
 
@@ -15,6 +15,7 @@ def find_speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: st
     when it failed). An engine that is missing or fails leaves the run without speakers and with a warning;
     diarization.json is written when the run made a result, and when a reused one's turns are not those its
     engine_output gives under this code."""
+    nemo.sweep_aside()
     if binary is None:
         reason = diarize.not_installed()
         warn(f"no speakers: {reason}")
@@ -28,7 +29,7 @@ def find_speakers(binary: Path | None, folder: Path, pcm_sha256: str, device: st
                                clear_logs=lambda: logfiles.clear_logs(logs, keep), whisper_gpus=whisper_gpus)
     try:
         data, record, made = step.run()
-    except EngineError as e:
+    except (EngineError, OSError) as e:  # a full disk too: the transcription is done, and its subtitles must come
         warn(f"no speakers: {e}")
         return {"failures": step.failures, "error": str(e)}, None, False, [], None
     if made:

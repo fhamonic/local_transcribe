@@ -87,7 +87,10 @@ def write_exports(subtitles: Path, speakers_srt: Path, text_path: Path, srt_text
     told, holds = kept, None if kept else subtitles
     # Kept, the subtitles were edited: they miss this run's names unless this run's subtitles are those recorded
     if kept and named and fileio.text_sha256(srt_text) not in _hashes(known[subtitles.name]):
-        if export(speakers_srt, srt_text, ours_only=True) is None:
+        if wrong := layout.too_long(speakers_srt.with_name(speakers_srt.name + ".part")):
+            told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
+                    f"speakers, are not written, since the path of {speakers_srt.name} {wrong}")
+        elif export(speakers_srt, srt_text, ours_only=True) is None:
             holds = speakers_srt
             told = (f"{subtitles.name} was edited since it was written: kept as it is; this run's subtitles, with the "
                     f"speakers, are in {speakers_srt.name}; to have {subtitles.name} written again, delete it and run "

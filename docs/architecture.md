@@ -51,7 +51,7 @@ What the commands share:
   new diarization (`carried_edits`).
 - **protected_exports.py**: `write_exports` and `_export`: the subtitles and the text written without overwriting a hand's
   edits.
-- **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, `check_length` (Windows' limit
+- **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, `check_lengths` (Windows' limit
   on a path's length), and how a recorded source path and the names taken from it are read.
 - **wording.py**: what a run says in words: `told`, `unlabelled_warning`, the counts and scores of the messages, and
   for the commands it prints, `shell_word` and `this_program`, which in a bundle gives the launcher's path.

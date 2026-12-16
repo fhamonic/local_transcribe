@@ -770,7 +770,7 @@ def test_no_folder_aside_is_an_install_error_and_leaves_nothing(no_path, monkeyp
                 pass
     assert not isinstance(e.value, nemo.Fault) and not list(asides.iterdir())
     monkeypatch.setattr(nemo, "working_folder", lambda path, linked: None)
-    with pytest.raises(proc.EngineError, match="neither the path of .*; give the project a folder whose path"):
+    with pytest.raises(proc.EngineError, match="nemo-speech cannot read some characters of .*; give the project a "):
         with nemo._workplace(folder, attempt, "audio.wav", MODEL):
             pass
     assert not list(asides.iterdir()) and not list(attempt.iterdir())
@@ -779,6 +779,10 @@ def test_no_folder_aside_is_an_install_error_and_leaves_nothing(no_path, monkeyp
 def test_the_folder_aside_is_removed_once_nothing_holds_it(no_path, monkeypatch):
     folder, attempt, asides = no_path
     remove, waits = nemo.shutil.rmtree, []
+
+    def refused(path):  # as Python 3.12 may, where False was expected
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(Path, "exists", refused)
     monkeypatch.setattr(nemo.time, "sleep", waits.append)
     monkeypatch.setattr(nemo.shutil, "rmtree", lambda path, **kwargs: len(waits) > 2 and remove(path, **kwargs))
     with nemo._workplace(folder, attempt, "audio.wav", MODEL):
@@ -786,15 +790,15 @@ def test_the_folder_aside_is_removed_once_nothing_holds_it(no_path, monkeypatch)
     assert not list(asides.iterdir()) and waits == [0, *proc.REPLACE_WAITS_S[:2]]
 
 
-def test_what_a_killed_run_left_aside_is_removed_a_day_later(no_path, tmp_path):
-    folder, attempt, asides = no_path
+def test_what_a_killed_run_left_aside_is_removed_a_day_later(no_path):
+    asides = no_path[2]
+    nemo.sweep_aside()  # no folder yet
     old, recent = asides / "old", asides / "recent"
     for left in (old, recent):
         left.mkdir(parents=True)
         (left / "audio.wav").touch()
     os.utime(old, (time.time() - nemo.ASIDE_KEPT_S - 60,) * 2)
-    with nemo._workplace(tmp_path, attempt, "audio.wav", MODEL) as (root, _, _):
-        assert root == tmp_path  # a run that has its own path removes it too
+    nemo.sweep_aside()
     assert list(asides.iterdir()) == [recent]
 
 
