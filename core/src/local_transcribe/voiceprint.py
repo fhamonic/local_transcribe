@@ -33,7 +33,8 @@ PACKAGES = (("numpy", "numpy"), ("kaldi_native_fbank", "kaldi-native-fbank"), ("
 # existed (pip install -e, then a newer checkout) would answer that it has no such extra, and install nothing
 REQUIREMENTS = ("numpy>=2,<3", "onnxruntime>=1.23,<1.24", "kaldi-native-fbank>=1.23")
 NOT_INSTALLED = ("the voices extra is not installed ({}): install its packages with pip install "
-                 + " ".join(f'"{requirement}"' for requirement in REQUIREMENTS))
+                 + " ".join(f'"{requirement}"' for requirement in REQUIREMENTS)
+                 + " (onnxruntime 1.23 exists for Python 3.10 to 3.13 only)")
 
 
 class VoicesUnavailable(RuntimeError):

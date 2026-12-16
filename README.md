@@ -128,7 +128,7 @@ may ignore the first. Do without a prompt when every word matters.
 | `command not found`, `whisper-server not found`, or `nemo-speech is not installed` | The install did not finish. Open a new terminal, paste the `apt` line, then the other lines again. `git` may then say that `local_transcribe` already exists: that is fine |
 | `no discrete GPU` | It found no separate graphics card, and uses the processor. If you have one, install its driver and run `local-transcribe devices` again |
 | `no GPU works` | It goes on with the processor, more slowly. If your card has less than 5 GB of memory, try `--model large-v3-turbo-q8_0` |
-| `invalid choice`, then the path of your video | There is no file there: check the path. A name with spaces goes in quotes: `~/Videos/"my talk.mp4"` |
+| `is neither a file nor a command`, after the path of your video | There is no file there: check the path. A name with spaces goes in quotes: `~/Videos/"my talk.mp4"` |
 
 For the rest, [open an issue](https://github.com/fhamonic/local_transcribe/issues). Send what
 `local-transcribe --version` and `local-transcribe devices` print, the last lines on the screen, and

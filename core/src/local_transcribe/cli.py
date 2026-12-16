@@ -239,6 +239,9 @@ def main(argv=None) -> int:
         if not_one_file:
             console.report("error: one video at a time: drop or give a single file, not several and not a folder")
             return 2
+        if argv[0] not in COMMANDS and not argv[0].startswith("-"):  # not argparse's invalid choice: often a path
+            p.error(f"{argv[0] or 'an empty argument'} is neither a file nor a command. A path with spaces goes in "
+                    "quotes; --help lists the commands")
         args = p.parse_args(argv)
         check(p, args)
         with startup.signals_end_the_run():

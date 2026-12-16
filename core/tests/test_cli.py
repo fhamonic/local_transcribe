@@ -184,8 +184,6 @@ def test_a_file_alone_is_transcribed(stub, tmp_path, monkeypatch):
     video = FIXTURES / "jfk.mp3"
     assert cli.main([str(video)]) == 0 and stub.calls[-1].source == video
     assert cli.main(["devices"]) == 0 and len(stub.calls) == 1  # a command wins over a file of that name
-    with pytest.raises(SystemExit):
-        cli.main([str(tmp_path / "missing.mp4")])
     # With transcribe's options too, even one that names something that exists
     assert cli.main([str(video), "--model", "large-v3-turbo-q8_0", "-o", str(tmp_path)]) == 0
     assert (stub.calls[-1].source, stub.calls[-1].model, stub.calls[-1].out) == (video, "large-v3-turbo-q8_0", tmp_path)
@@ -199,6 +197,16 @@ def test_an_argument_that_can_be_no_files_name_is_no_dropped_file(stub, capsys):
             cli.main(argv)
         assert e.value.code == 2 and "one video at a time" not in capsys.readouterr().err
     assert len(stub.calls) == 1
+
+
+@pytest.mark.parametrize("argument, named", [("/videos/my", "/videos/my"), ("transcrib", "transcrib"),
+                                             ("", "an empty argument")])
+def test_a_first_argument_that_is_no_file_and_no_command_is_said_to_be_neither(stub, capsys, argument, named):
+    with pytest.raises(SystemExit) as e:
+        cli.main([argument, "talk.mp4"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and not stub.calls and "invalid choice" not in err
+    assert f"error: {named} is neither a file nor a command. A path with spaces goes in quotes" in err
 
 
 def test_several_files_or_a_folder_dropped_are_refused_in_words(stub, tmp_path, capsys):

@@ -190,7 +190,6 @@ its sha256. [models.json](../core/src/local_transcribe/models.json) lists them w
 | `LT_WHISPER_SERVER` | the `whisper-server` binary, when `--whisper-server` is not given |
 | `LT_NEMO_SPEECH` | the `nemo-speech` binary, when `--nemo-speech` is not given |
 | `LT_FFMPEG_DIR` | the folder holding `ffmpeg` and `ffprobe` (default: the Windows package's own, else the PATH) |
-| `LT_APP_DIR` | the folder of an unpacked package, whose engines are then used. A package finds its own folder without it |
 
 The tests have [two more](development.md#tests).
 

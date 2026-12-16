@@ -37,8 +37,9 @@ A package holds its engines. The core installed from source does not install the
   `--whisper-server` or `LT_WHISPER_SERVER`.
   - On Linux, take the archive of this repository's release `engines-140136e`, as the README does.
   - On Windows, no build is published by itself. [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml) makes
-    one, and Linux's too: run it by hand in the Actions of your own copy of this repository. The Windows build needs
-    Microsoft's Visual C++ runtime, as the voices extra does: install <https://aka.ms/vc14/vc_redist.x64.exe>.
+    one, and Linux's too: put this code in a private repository of yours, and run it by hand in its Actions. In a public
+    one, a fork included, it does not keep the Windows build. That build needs Microsoft's Visual C++ runtime, as the
+    voices extra does: install <https://aka.ms/vc14/vc_redist.x64.exe>.
 - **nemo-speech** (for the speakers; without it a run has none): NeMo-Speech.cpp 0.3.1's Vulkan release, whose address
   and sha256 for each system are in [bundle.lock.toml](../packaging/bundle.lock.toml). Put its `bin/` and `lib/` in the
   data folder's `engines/nemo/` (on Windows, the exe and its DLLs in `bin/`), or give the binary with `--nemo-speech` or

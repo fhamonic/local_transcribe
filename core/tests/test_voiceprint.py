@@ -25,7 +25,8 @@ from test_pipeline import (diarization_json, project, run, stand_in_embedder, st
 
 REAL_EMBEDDER = voiceprint.Embedder  # before any test stands in for it
 # How a missing package of the voices extra is told to be installed
-HINT = 'install its packages with pip install "numpy>=2,<3" "onnxruntime>=1.23,<1.24" "kaldi-native-fbank>=1.23"'
+HINT = ('install its packages with pip install "numpy>=2,<3" "onnxruntime>=1.23,<1.24" "kaldi-native-fbank>=1.23" '
+        '(onnxruntime 1.23 exists for Python 3.10 to 3.13 only)')
 WESPEAKER_SHA256 = "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068"
 
 
