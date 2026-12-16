@@ -104,7 +104,8 @@ language = "en"
 name = "Intervenant {letter}"
 ```
 
-Prompts and profiles have run on Linux only so far.
+Prompts and profiles have run on Linux, and on one computer with Windows 11. What a prompt gains and costs, below, was
+measured on Linux only.
 
 ### Names spelt right
 

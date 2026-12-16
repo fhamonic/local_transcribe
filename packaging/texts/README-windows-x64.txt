@@ -18,7 +18,9 @@ WHAT YOU NEED
   Video memory: about 4.7 GB. With less, take a smaller model, for 1.4 GB, as COMMANDS shows.
 - Disk space: 0.3 GB for this folder, and up to 3.5 GB for the models, which are downloaded at the first run.
 
-This version has not been tried on Windows itself yet, only on Linux with Wine, which stands in for Windows.
+Version 0.2.0 was tried on one computer, with Windows 11 (25H2) and an AMD Radeon RX 7900 GRE, on sound files. Not
+tried: a video, Windows 10, an NVIDIA or Intel card, a computer without a graphics card or where Microsoft's Visual C++
+runtime is not installed (this package holds its own copy), and a zip downloaded by a browser, with the warning below.
 
 
 STARTING IT

@@ -3,10 +3,12 @@ computer. It is an early version, for people who do not mind a terminal.
 
 **Windows 10 (22H2) and 11, on x64**
 1. Download `local-transcribe-{version}-windows-x64.zip`.
-2. Right-click it, Properties, tick **Unblock**, OK. Then right-click it, **Extract All**.
+2. Right-click it, Properties, tick **Unblock** if that is there, OK. Then right-click it, **Extract All**.
 3. Drop a video on `local-transcribe.exe`.
 
-This version has not been tried on Windows itself yet, only on Linux with Wine, which stands in for Windows.
+Version 0.2.0 was tried on one computer, with Windows 11 (25H2) and an AMD Radeon RX 7900 GRE, on sound files. Not
+tried: a video, Windows 10, an NVIDIA or Intel card, a computer without a graphics card or where Microsoft's Visual C++
+runtime is not installed (the zip holds its own copy), and a zip downloaded by a browser, with the warning below.
 
 To check the zip before step 2, download `SHA256SUMS` into the same folder. There, hold Shift, right-click an empty
 place, choose **Open PowerShell window here** or **Open in Terminal**, and paste this line. It shows the zip's name when

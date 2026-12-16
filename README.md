@@ -20,8 +20,8 @@ English, and translates nothing. It was tried mostly on French. Nobody has count
 - **On Linux, you can install it from its source today**, as shown below. Ready-made packages for Linux and Windows,
   version 0.2.0, will come on the [Releases page](https://github.com/fhamonic/local_transcribe/releases). Until then,
   that page holds only a part that the install lines below fetch: you need not download it yourself.
-- **On Windows, wait for the package.** It is built, but was tried only on Linux with Wine, which stands in for Windows.
-  It will not be signed, so Windows will warn you when you start it.
+- **On Windows, wait for the package.** It is built, and was tried on one computer, with Windows 11 and the card below.
+  It will not be signed, so Windows may warn you when you start it.
 - It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Others, NVIDIA's and Intel's
   too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
