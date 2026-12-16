@@ -46,9 +46,9 @@ VIDEO is the path of a video, PROJECT that of its .transcript folder. From this 
   local-transcribe voices list            the people it knows by voice
   local-transcribe COMMAND --help         every option of a command
 
-To write Alice in the subtitles and the text for the speaker they call B:
+To write Quibbix in the subtitles and the text for the speaker they call B:
 
-  ./local-transcribe name talk.mp4.transcript B Alice
+  ./local-transcribe name talk.mp4.transcript B Quibbix
 
 
 REPORTING A PROBLEM

@@ -48,10 +48,10 @@ In a terminal (PowerShell), from this folder. VIDEO is the path of a video, PROJ
   .\local-transcribe.exe voices list            the people it knows by voice
   .\local-transcribe.exe COMMAND --help         every option of a command
 
-With less than 4.7 GB of video memory; then, to write Alice for the speaker that the subtitles call B:
+With less than 4.7 GB of video memory; then, to write Quibbix for the speaker that the subtitles call B:
 
   .\local-transcribe.exe transcribe C:\Videos\talk.mp4 --model large-v3-turbo-q8_0
-  .\local-transcribe.exe name C:\Videos\talk.mp4.transcript B Alice
+  .\local-transcribe.exe name C:\Videos\talk.mp4.transcript B Quibbix
 
 
 REPORTING A PROBLEM

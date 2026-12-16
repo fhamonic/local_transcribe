@@ -96,16 +96,16 @@ memory, add `--model large-v3-turbo-q8_0`: three times faster on the card above,
 
 ## Give the speakers their names
 
-The subtitles call them Speaker A, Speaker B and so on. To write Alice for speaker B:
+The subtitles call them Speaker A, Speaker B and so on. To write Quibbix for speaker B:
 
 ```sh
-local-transcribe name ~/Videos/talk.mp4.transcript B Alice
+local-transcribe name ~/Videos/talk.mp4.transcript B Quibbix
 ```
 
-With `--register` at the end, it also remembers Alice's voice, on your computer: in your next videos where several
-people speak, it writes her name by itself or, when it is not sure, prints a question with the commands that answer it.
-A voice identifies a person, like a fingerprint: ask them first. `local-transcribe voices remove Alice` deletes her
-voice. Subtitles already written keep her name until you run `local-transcribe name` on their folder.
+With `--register` at the end, it also remembers Quibbix's voice, on your computer: in your next videos where several
+people speak, it writes this name by itself or, when it is not sure, prints a question with the commands that answer it.
+A voice identifies a person, like a fingerprint: ask them first. `local-transcribe voices remove Quibbix` deletes this
+voice. Subtitles already written keep the name until you run `local-transcribe name` on their folder.
 
 ## Settings, and names spelt right
 
