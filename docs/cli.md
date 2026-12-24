@@ -51,6 +51,7 @@ When it hears no speech, the subtitles and the text are empty, and the run ends 
 | `--redo` | does every step again. Needed when another file took the video's place with the same name, size and date |
 | `--whisper-server FILE`, `--nemo-speech FILE` | another engine than the one installed |
 | `--models-dir FOLDER` | another folder for the models |
+| `--events jsonl` | for a program that starts this one: the run told as [events](#events) |
 
 `--language`, `--model`, `--prompt` and `--speakers` count for that run alone. To keep a choice, write it in a settings
 file or a profile.
@@ -139,6 +140,7 @@ The subtitles call the speakers A, B and so on: A speaks the longest.
 
 It needs neither the video nor the engines. Your decisions are kept when the video is transcribed again. A sample that
 does not sound like the person's others is refused, unless you add `--same-person`: two people may share a name.
+`--events jsonl` tells the run as [events](#events), as it does for `transcribe`.
 
 ## voices
 
@@ -198,6 +200,30 @@ its sha256. [models.json](../core/src/local_transcribe/models.json) lists them w
 | `LT_FFMPEG_DIR` | the folder holding `ffmpeg` and `ffprobe` (default: the Windows package's own, else the PATH) |
 
 The tests have [two more](development.md#tests).
+
+## Events
+
+A program that starts `transcribe` or `name` and shows the run itself adds `--events jsonl`. Each message, the progress
+and the result are then one JSON object a line on the standard output, in ASCII, and nothing waits for Enter at the
+end. The window of [gui/](../gui/README.md) reads them.
+
+| `event` | Its other keys | When |
+|---|---|---|
+| `message` | `text` | a line that the command prints without the option |
+| `warning` | `text` | a line that it prints as `warning: ...` |
+| `error` | `text` | a line that it prints as `error: ...`: the run ends with 1 |
+| `progress` | `what`, `percent` | what runs, `transcribing` or `downloading` and a model's name, and how far it is, from 0 to 100 |
+| `cancelled` | | Ctrl+C stopped the run: it ends with 130 |
+| `done` | `project`, and after `transcribe` `subtitles` | the run ends with 0: the paths of the project folder and of the subtitles |
+
+```json
+{"event": "message", "text": "extracting the audio (12.0 min)"}
+{"event": "progress", "what": "transcribing", "percent": 41.5}
+{"event": "done", "project": "/videos/talk.mp4.transcript", "subtitles": "/videos/talk.mp4.transcript/talk.srt"}
+```
+
+A usage error stays a text on the error output, with the exit code 2. So do the words of Python itself when the
+program fails in a way it did not foresee: a line that is no JSON object is no event.
 
 ## Exit codes
 

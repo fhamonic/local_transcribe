@@ -7,7 +7,7 @@ patches working when code moves. [PLAN.md](../PLAN.md) section 8 gives the layou
 
 ## The facade
 
-`local_transcribe.pipeline` defines nothing. It imports the nine names its `__all__` lists from the modules that
+`local_transcribe.pipeline` defines nothing. It imports the ten names its `__all__` lists from the modules that
 define them, and front ends call them there, as `pipeline.transcribe_video(...)`. Today the command line, cli.py, is
 the only module that imports it; the local API of M3 will be the second.
 
@@ -22,6 +22,7 @@ the only module that imports it; the local API of M3 will be the second.
 | `rename_person` | voices_cmd.py | `voices rename OLD NEW` |
 | `whisper_models` | models.py | the manifest's Whisper models, which `--model` takes besides `auto` |
 | `video_settings` | transcribe_cmd.py | a video's project folder and its settings, which `settings VIDEO` shows |
+| `open_project` | open_cmd.py | a finished project as a front end shows it: its speakers, their turns, its sentences |
 
 A new command is defined in its own module and added to the facade's imports and `__all__`. A private name never goes
 there.
@@ -36,6 +37,8 @@ The commands:
 - **name_cmd.py**: `Change` and `name_project`, with `_changed`, `_register_all`, and `to_add` and `report_added`,
   which voices_cmd also calls.
 - **voices_cmd.py**: `add_from_project`, `add_from_file`, `remove_person` and `rename_person`.
+- **open_cmd.py**: `open_project`, which reads a finished project folder into an `Opened`, with its `Speaker`s and
+  `Sentence`s, and writes nothing. It gives no voiceprint.
 
 What the commands share:
 - **project_view.py**: `Project` and `opened`: a finished project folder as `name` and `voices add` read it.

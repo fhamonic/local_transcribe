@@ -563,3 +563,34 @@ def test_a_word_longer_than_the_layouts_longest_cue_is_cut_short():
     words = [Word(" Bonjour.", 0, 3000, 0.9)]
     cues = srt.cues(words, transcript.sentences(words), layout=replace(settings.DEFAULTS.subtitles, max_cue_ms=1000))
     assert [(c.start_ms, c.end_ms) for c in cues] == [(0, 1000)]
+
+
+def test_set_in_writes_every_kind_of_value_so_that_a_file_reads_it_back(tmp_path):
+    values = {"transcribe": {"language": "fr", "prompt": 'Zorblat "the Quick", Trellum Ézquiv, C:\\Quibbix',
+                             "speakers": False},
+              "speakers": {"name": 'Voix "{letter}"', "unlabelled_warn_share": 0.5},
+              "subtitles": {"max_line": 80}, "voices": {"name_min_lead": 0, "twin_max_overlap_share": 1.0}}
+    template = settings.template(settings.EVERY)
+    text = settings.set_in(template, settings.profile("p", values).values)
+    chosen = settings.load(write(tmp_path / "settings.toml", text))
+    assert {name: chosen.origins[name] for name in chosen.origins} == {
+        f"{section}.{key}": tmp_path / "settings.toml" for section, table in values.items() for key in table}
+    assert [(name, value) for name, value, _ in chosen.changed()] == [
+        (f"{section}.{key}", value) for section, table in values.items() for key, value in table.items()]
+    # A setting written, then left out, is back at the default the template shows; and so is the file
+    assert settings.set_in(text, {}) == template
+    assert settings.set_in(template, {}) == template
+
+
+def test_set_in_gives_none_for_a_file_that_would_not_read_back_as_the_values():
+    wanted = settings.profile("p", {"subtitles": {"max_line": 40}}).values
+    assert settings.set_in("[subtitles]\n# max_line = 42\n", wanted) == "[subtitles]\nmax_line = 40\n"
+    # A setting on two lines is written on the first, and the other is commented out
+    assert settings.set_in("[subtitles]\n# max_line = 42\nmax_line = 50\n", wanted) == (
+        "[subtitles]\nmax_line = 40\n# max_line = 42\n")
+    for text in ("", "[text]\n# max_line = 42\n", "# max_line = 42\n", "[subtitles\n",
+                 '[subtitles]\n# max_line = 42\n[transcribe]\nprompt = """\nZorblat"""\n'):
+        assert settings.set_in(text, wanted) is None, text
+    # Checked first, a whole number given where any number goes is written as the settings hold it
+    lead = settings.profile("p", {"voices": {"name_min_lead": 0}}).values
+    assert settings.set_in("[voices]\n# name_min_lead = 0.1\n", lead) == "[voices]\nname_min_lead = 0.0\n"

@@ -17,7 +17,7 @@ SKIP_FIXTURES = {"run": None,  # test_pipeline's, also imported by other files
                  "engines": "tests/test_cli.py",
                  "speakers": "tests/test_diarize.py",
                  "project": "tests/test_nemo.py",
-                 "prebuilt": "tests/test_name.py"}  # also behind made and stand_in
+                 "prebuilt": None}  # test_name's, also behind made, and imported by test_open
 WIN_SKIPIF = {"no SIGHUP", "POSIX signals, and the fake's shebang", "stand-in engines are shell scripts",
               "PR_SET_PDEATHSIG is Linux's", "the Linux archive's links", "a file name that is not UTF-8",
               "a backslash is a separator there", "a read-only folder that root writes into",

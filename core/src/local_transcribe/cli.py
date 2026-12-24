@@ -3,6 +3,7 @@
 and `local-transcribe VIDEO`, with transcribe's options or none, which is what a video dropped on the executable
 gives."""
 import argparse
+import json
 import os
 import platform
 import re
@@ -14,6 +15,9 @@ from local_transcribe import (__version__, device_info, diarize, fileio, library
 from local_transcribe.proc import EngineError
 
 COMMANDS = ("transcribe", "devices", "settings", "profiles", "name", "voices")
+CANCELLED = "cancelled"  # what a run stopped by Ctrl+C says, and the event it gives
+EVENTS_HELP = ("for a program that starts this one: jsonl gives each message, the progress and the result as one JSON "
+               "object a line on stdout, and no pause at the end")
 
 
 class Console:
@@ -35,6 +39,36 @@ class Console:
         if self.open:
             print(file=self.stream, flush=True)
             self.open = False
+
+    def done(self, **result) -> None:
+        """A command's result: the messages have said it already."""
+
+
+class Events(Console):
+    """`--events jsonl`, for a program that starts this one and shows the run itself: what Console prints, as one JSON
+    object a line on stdout, `event` saying which. In ASCII, every other character escaped: the pipe's code page then
+    changes nothing."""
+
+    def __init__(self):
+        super().__init__()
+        self.stream = sys.stdout
+
+    def _send(self, event: str, **data) -> None:
+        print(json.dumps({"event": event, **data}), file=self.stream, flush=True)
+
+    def report(self, message: str = "") -> None:
+        for event in ("warning", "error"):
+            if message.startswith(f"{event}: "):
+                return self._send(event, text=message[len(event) + 2:])
+        if message == CANCELLED:
+            return self._send(CANCELLED)
+        self._send("message", text=message)
+
+    def progress(self, what: str, percent: float) -> None:
+        self._send("progress", what=what, percent=round(percent, 1))
+
+    def done(self, **result) -> None:
+        self._send("done", **result)
 
 
 def device(text: str) -> str:
@@ -131,6 +165,7 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--whisper-server", help="path of the whisper-server binary")
     t.add_argument("--nemo-speech", help="path of the nemo-speech binary, which finds the speakers")
     t.add_argument("--models-dir", type=Path, help="where models are kept (default: the app's data folder)")
+    t.add_argument("--events", choices=["jsonl"], help=EVENTS_HELP)
     t.add_argument("--redo", action="store_true", help="extract, transcribe and find the speakers again, even when "
                                                        "the project folder holds a result of the same audio, engine, "
                                                        "model and settings (on the CPU with --model auto, also one of "
@@ -170,6 +205,7 @@ def parser() -> argparse.ArgumentParser:
                                                        "(the people refused with --not stay refused)")
     n.add_argument("--models-dir", type=Path, help="where models are kept, for the voiceprints naming needs (default: "
                                                    "the app's data folder)")
+    n.add_argument("--events", choices=["jsonl"], help=EVENTS_HELP)
     v = sub.add_parser("voices", help="the voice library: the people whose voices name the speakers")
     actions = v.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="each person, with their samples")
@@ -244,10 +280,12 @@ def main(argv=None) -> int:
                     "quotes; --help lists the commands")
         args = p.parse_args(argv)
         check(p, args)
+        if getattr(args, "events", None):
+            console = Events()
         with startup.signals_end_the_run():
             return run(args, console)
     except KeyboardInterrupt:
-        console.report("cancelled")
+        console.report(CANCELLED)
         return 130
     # OSError: a full disk, a read-only folder, a file another program holds open (requests' errors are OSErrors too)
     except (OSError, ValueError, RuntimeError) as e:
@@ -255,7 +293,8 @@ def main(argv=None) -> int:
         return 1
     finally:
         console.end_line()
-        if startup.own_console():
+        # Never for a program that started this one: it shows the run itself, and may hold stdin open
+        if not isinstance(console, Events) and startup.own_console():
             try:
                 input("Press Enter to close this window.")
             except (EOFError, OSError, KeyboardInterrupt):
@@ -388,6 +427,7 @@ def run(args, console: Console) -> int:
             args.speaker, args.person, args.register, args.same_person, args.refuse, args.unnamed, args.auto)
         pipeline.name_project(args.project, change, console.report, args.models_dir or paths.models_dir(),
                               console.progress)
+        console.done(project=os.path.abspath(args.project))
         return 0
     if args.command == "voices":
         return voices(args, console)
@@ -405,8 +445,10 @@ def run(args, console: Console) -> int:
         speaker_devices(nemo_bin, gpus, console)
         print(voiceprints_line())
         return 0
-    pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(), args.model,
-                              args.language, args.device, report=console.report, progress=console.progress,
-                              redo=args.redo, nemo_bin=nemo_bin, speakers=args.speakers, prompt=args.prompt,
-                              profile=profiles.NONE if args.no_profile else args.profile)
+    subtitles = pipeline.transcribe_video(args.source, args.out, server, args.models_dir or paths.models_dir(),
+                                          args.model, args.language, args.device, report=console.report,
+                                          progress=console.progress, redo=args.redo, nemo_bin=nemo_bin,
+                                          speakers=args.speakers, prompt=args.prompt,
+                                          profile=profiles.NONE if args.no_profile else args.profile)
+    console.done(project=str(subtitles.parent), subtitles=str(subtitles))
     return 0

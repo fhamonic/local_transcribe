@@ -441,6 +441,43 @@ def template(which: str) -> str:
         "# " + line if _KEY.match(line) else line for line in body.splitlines(keepends=True))
 
 
+_SECTION = re.compile(r"\[([a-z_]+)\]\s*(#.*)?")
+_SETTING = re.compile(r"(# ?)?([a-z_]+) = ")
+
+
+def profile(name: str, values: dict[str, dict]) -> Profile:
+    """The profile `name` that sets `values` ({section: {key: value}}) and nothing else, before any file holds it: each
+    value checked as a file's is, which raises SettingsError."""
+    return Profile(name, _checked(f"the profile {name}", values))
+
+
+def set_in(text: str, values: dict[str, dict]) -> str | None:
+    """The settings file `text` setting `values` ({section: {key: value}}, checked) and nothing else: the line of each
+    one written with its value, the line of any other setting it sets commented out, at the default as template()
+    writes it, and every other line left as it is, a hand's comments among them. None when the result would not read
+    back as `values`: a setting whose line is not there, or a value a hand wrote over several lines."""
+    section, lines, written, defaults = None, [], set(), asdict(DEFAULTS)
+    for line in text.splitlines(keepends=True):
+        if (header := _SECTION.fullmatch(line.strip())) is not None:
+            section = header[1]
+        elif (found := _SETTING.match(line)) is not None and found[2] in SECTIONS.get(section, {}):
+            commented, key, end = found[1] is not None, found[2], line[len(line.rstrip("\r\n")):]
+            if key in values.get(section, {}) and (section, key) not in written:
+                written.add((section, key))
+                line = f"{key} = {shown(values[section][key])}{end}"
+            elif not commented:
+                line = f"# {key} = {shown(defaults[section][key])}{end}"
+        lines.append(line)
+    new = "".join(lines)
+    try:
+        # Compared as written: 1 and true are equal in Python
+        same = {s: {k: shown(v) for k, v in t.items()} for s, t in _checked("", tomllib.loads(new)).items()} == {
+            s: {k: shown(v) for k, v in t.items()} for s, t in values.items() if t}
+    except (tomllib.TOMLDecodeError, SettingsError):
+        same = False
+    return new if same else None
+
+
 def create(path: Path, which: str) -> bool:
     """Writes template(which) to `path`, and the folders above it, unless a file is there already; whether it was
     written."""

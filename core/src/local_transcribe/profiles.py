@@ -4,7 +4,7 @@ each time, a name added to a profile's prompt would transcribe again every video
 import unicodedata
 from pathlib import Path
 
-from local_transcribe import library, paths, settings
+from local_transcribe import fileio, library, paths, settings
 
 NONE = ""  # in_effect()'s and transcribe_video()'s `name` for no profile: text, so that the app can send it
 
@@ -83,6 +83,38 @@ def to_edit(name: str) -> Path:
     if error is not None:
         raise ValueError(f"{settings.brief(name)} cannot name a profile: {error}")
     return folder() / f"{name}.toml"
+
+
+def write(name: str, values: dict[str, dict]) -> Path:
+    """Makes the profile `name` set `values` ({section: {key: value}}) and nothing else, in its file, which is
+    returned: there already, its other lines stay as they are (settings.set_in()), unless it cannot be changed that
+    way, and is then written anew as a new one is, from the template. Nothing is written when the name cannot be a
+    profile's (ValueError), or when a value, or the values together over the data folder's settings.toml, cannot be
+    used (settings.SettingsError). The projects made with the profile keep their copy of it."""
+    path = to_edit(name)
+    profile = settings.profile(unicodedata.normalize("NFC", path.stem), values)
+    settings.load(paths.data_dir() / settings.FILE, profile=profile)
+    text = None
+    try:
+        text = settings.set_in(path.read_bytes().decode("utf-8-sig"), profile.values)
+    except (FileNotFoundError, UnicodeDecodeError):
+        pass
+    if text is None:
+        text = settings.set_in(settings.template(settings.PROFILE), profile.values)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fileio.write_text(path, text)
+    return path
+
+
+def remove(name: str) -> Path:
+    """Deletes the file of the profile `name`, which is returned. The projects made with it keep their copy, and their
+    later runs take it still. Raises ValueError when no file, or more than one, has that name."""
+    files = _files().get(library.key(name))
+    if not files:
+        raise ValueError(f"no profile {name} in {folder()}")
+    path = _only(files)
+    path.unlink()
+    return path
 
 
 def in_effect(project_folder: Path, project: dict, name: str | None = None,

@@ -61,6 +61,53 @@ def test_bad_options_are_usage_errors(stub, capsys, option, message):
     assert e.value.code == 2 and message in capsys.readouterr().err and not stub.calls
 
 
+def events(capsys) -> list[dict]:
+    """The events of a run with --events jsonl, which writes nothing else, and nothing but ASCII."""
+    out, err = capsys.readouterr()
+    assert err == "" and out.isascii()
+    return [json.loads(line) for line in out.splitlines()]
+
+
+def test_events_give_each_message_the_progress_and_the_result_as_a_json_object_a_line(stub, monkeypatch, capsys):
+    folder = Path("videos/talk.mp3.transcript")
+
+    def transcribe_video(source, out, server_bin, models_dir, model, language, device, report, progress, **options):
+        report("extracting the audio")
+        report("warning: Whisper hears french (0.61) in the audio")
+        progress("transcribing", 12.345)
+        report("named by voice: A Trellum \u00c9zquiv (0.71), B \u65e5\u672c (0.66)")
+        return folder / "talk.srt"
+    monkeypatch.setattr(pipeline, "transcribe_video", transcribe_video)
+    assert cli.main(["transcribe", "talk.mp3", "--events", "jsonl"]) == 0
+    assert events(capsys) == [
+        {"event": "message", "text": "extracting the audio"},
+        {"event": "warning", "text": "Whisper hears french (0.61) in the audio"},
+        {"event": "progress", "what": "transcribing", "percent": 12.3},
+        {"event": "message", "text": "named by voice: A Trellum \u00c9zquiv (0.71), B \u65e5\u672c (0.66)"},
+        {"event": "done", "project": str(folder), "subtitles": str(folder / "talk.srt")}]
+
+
+@pytest.mark.parametrize("raised, code, event", [
+    (ValueError("talk.mp3 has no audio stream"), 1, {"event": "error", "text": "talk.mp3 has no audio stream"}),
+    (KeyboardInterrupt(), 130, {"event": "cancelled"}),
+])
+def test_events_give_an_error_and_a_stop_as_an_event_with_the_exit_code_of_each(stub, capsys, raised, code, event):
+    def body(progress):
+        raise raised
+    stub.body = body
+    assert cli.main(["transcribe", "talk.mp3", "--events", "jsonl"]) == code
+    assert events(capsys) == [event]
+
+
+def test_only_a_run_on_a_console_of_its_own_and_without_events_waits_for_enter(stub, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(startup, "own_console", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt))
+    assert cli.main(["transcribe", "talk.mp3"]) == 0 and asked == ["Press Enter to close this window."]
+    assert cli.main(["transcribe", "talk.mp3", "--events", "jsonl"]) == 0 and len(asked) == 1
+    assert events(capsys) == [{"event": "done", "project": ".", "subtitles": "x.srt"}]
+
+
 def test_a_double_click_shows_what_to_do(stub, capsys):
     assert cli.main([]) == 2
     err = capsys.readouterr().err

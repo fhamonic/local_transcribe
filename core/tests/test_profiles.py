@@ -434,3 +434,65 @@ def test_what_settings_shows_for_a_video_is_what_transcribe_uses(run, podcast, c
         "transcribe.speakers = false  (from the kept profile podcast)",
         "subtitles.max_line = 34  (from the kept profile podcast)",
         f"subtitles.min_cue_ms = 700  (from {folder / 'settings.toml'})"]
+
+
+def test_a_profile_written_sets_its_values_alone_in_a_file_like_the_one_to_edit(data):
+    path = profiles.write("podcast", VALUES)
+    assert path == data / "profiles/podcast.toml" and settings.read_profile(path).values == VALUES
+    text = path.read_text(encoding="utf-8")
+    assert 'language = "en"\n' in text and 'prompt = "Zorblat, Quibbix"\n' in text and "\nmax_line = 34\n" in text
+    # Every other line is the template's, which `settings --profile NAME` writes: nothing else is set
+    template = settings.template(settings.PROFILE).splitlines()
+    assert [line for line in text.splitlines() if line not in template] == [
+        'language = "en"', 'prompt = "Zorblat, Quibbix"', "max_line = 34"]
+    assert profiles.find("Podcast").values == VALUES
+    # A name in another form of its accents, or of other capitals, is the same profile
+    assert profiles.write("PODCAST", {"text": {"paragraph_max_ms": 15000}}) == path
+    assert [p.values for p in profiles.listing()] == [{"text": {"paragraph_max_ms": 15000}}]
+    assert path.read_text(encoding="utf-8").replace("paragraph_max_ms = 15000", "# paragraph_max_ms = 60000") == (
+        settings.template(settings.PROFILE))
+
+
+def test_writing_a_profile_again_keeps_the_other_lines_of_its_file(data):
+    path = write(data / "profiles/podcast.toml", "# For the Zorblat show.\n[transcribe]\n# Their own words:\n"
+                 'prompt = "Zorblat"\n\n[subtitles]\nmax_line = 34  # narrow\n# min_cue_ms = 1000\n')
+    assert profiles.write("podcast", {"transcribe": {"prompt": "Zorblat, Quibbix"}, "subtitles": {
+        "min_cue_ms": 1200}}) == path
+    assert path.read_text(encoding="utf-8") == (
+        "# For the Zorblat show.\n[transcribe]\n# Their own words:\n"
+        'prompt = "Zorblat, Quibbix"\n\n[subtitles]\n# max_line = 42\nmin_cue_ms = 1200\n')
+    assert not list(path.parent.glob("*.part"))
+
+
+@pytest.mark.parametrize("by_hand", [
+    '[transcribe]\nprompt = """\nZorblat,\nQuibbix"""\n',  # a value over several lines
+    "[subtitles]\nmax_line = 34\n",  # no line of the setting to write
+    "max_line = 34\n",  # which no run takes
+])
+def test_a_file_that_cannot_be_changed_line_by_line_is_written_anew(data, by_hand):
+    path = write(data / "profiles/podcast.toml", by_hand)
+    profiles.write("podcast", {"transcribe": {"prompt": "Trellum"}})
+    assert path.read_text(encoding="utf-8") == settings.template(settings.PROFILE).replace(
+        '# prompt = ""', 'prompt = "Trellum"')
+
+
+@pytest.mark.parametrize("name, values, error", [
+    ("my show", {}, "^\"my show\" cannot name a profile: use letters, digits, - and _"),
+    ("podcast", {"subtitles": {"max_line": 20}}, "^the profile podcast: subtitles.max_line = 20: a whole number from "
+                                                   "33 to 80 is wanted$"),
+    ("podcast", {"subtitles": {"width": 40}}, "^the profile podcast: unknown setting width in \\[subtitles\\]"),
+    ("podcast", {"subtitles": {"min_cue_ms": 8000}}, "subtitles.min_cue_ms = 8000 is more than subtitles.max_cue_ms"),
+])
+def test_a_profile_that_no_run_could_take_is_not_written(data, name, values, error):
+    with pytest.raises(ValueError, match=error):
+        profiles.write(name, values)
+    assert not data.exists()
+
+
+def test_a_profile_removed_is_gone_but_for_the_copies_that_projects_keep(data, tmp_path):
+    path = profiles.write("podcast", VALUES)
+    assert profiles.remove("Podcast") == path and not path.exists() and profiles.listing() == []
+    with pytest.raises(ValueError, match=f"^no profile podcast in {re.escape(str(path.parent))}$"):
+        profiles.remove("podcast")
+    kept = profiles.in_effect(tmp_path / "talk.mp3.transcript", {"profile": {"name": "podcast", "settings": VALUES}})
+    assert kept.settings.subtitles.max_line == 34 and kept.profile.name == "podcast"
