@@ -13,7 +13,16 @@ from local_transcribe import proc
 from local_transcribe_gui import window_settings
 from local_transcribe_gui.texts import t
 
-CORE = [sys.executable, "-m", "local_transcribe"]  # the Python of the window runs the core too
+
+def core(flags=sys.flags) -> list[str]:
+    """The command that starts the core: the window's own Python, run as the window itself is. A package starts its
+    Python apart from the user's own packages and Python variables (-I), and so that it writes nothing beside its
+    files (-B): the core it starts must run the same way."""
+    options = [option for option, on in (("-I", flags.isolated), ("-B", flags.dont_write_bytecode)) if on]
+    return [sys.executable, *options, "-m", "local_transcribe"]
+
+
+CORE = core()
 
 
 def transcribe(video: Path, profile: list[str]) -> list[str]:

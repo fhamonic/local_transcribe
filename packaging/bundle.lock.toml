@@ -18,6 +18,7 @@
 #   cabinet_files     for an installer of Microsoft's, which is unpacked and never run: name, in whichever of its
 #                     cabinets; sha256; to, the paths in the bundle
 #   attach            for the source of something in a bundle, handed out beside it in the release: its name there
+#   source_of         with attach: the folder of licences/ whose SOURCES.txt names this archive, its size and sha256
 #   licence           its SPDX name; its texts are listed under [[licences]], at the end
 
 format = 1
@@ -131,7 +132,8 @@ licence = "Apache-2.0"
 # Microsoft's Visual C++ runtime, from its public package. Who hands out a bundle that holds these files needs a licence
 # of Visual Studio of their own (README.md). This address keeps its file, unlike https://aka.ms/vc14/vc_redist.x64.exe,
 # which moves from version to version. The version must be at least that of the newest toolset that linked a file which
-# loads them: whisper-server's and charset-normalizer's is 14.52. nemo-speech has its own copies.
+# loads them: whisper-server's and charset-normalizer's is 14.52. nemo-speech has its own copies. Qt's files, linked by
+# 14.44, load those beside python.exe: msvcp140_2.dll is there for Qt's Gui library alone.
 [[input]]
 name = "visual-cpp-runtime"
 version = "14.52.37029"
@@ -150,6 +152,11 @@ to = ["engines/whisper/msvcp140.dll", "runtime/python/msvcp140.dll"]
 name = "msvcp140_1.dll_amd64"
 sha256 = "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9"
 to = ["runtime/python/msvcp140_1.dll"]
+
+[[input.cabinet_files]]
+name = "msvcp140_2.dll_amd64"
+sha256 = "56318c983acc3914f8523be61f6b1f1c91e6c1ae4b6c531169882aa59baaec6b"
+to = ["runtime/python/msvcp140_2.dll"]
 
 [[input.cabinet_files]]
 name = "vcruntime140.dll_amd64"
@@ -190,6 +197,7 @@ url = "https://github.com/FFmpeg/FFmpeg/archive/7f29bba21bd3630cef69bb74ee5e5eda
 sha256 = "924640a1ec6ce871d74f0866179cbf8a167b72be0e72daf712d1927808bbbaba"
 bytes = 18039978
 attach = "FFmpeg-7f29bba21bd3630cef69bb74ee5e5eda4450410d.tar.gz"
+source_of = "ffmpeg"
 
 [[input]]
 name = "soxr-source"
@@ -199,6 +207,7 @@ url = "https://downloads.sourceforge.net/project/soxr/soxr-0.1.3-Source.tar.xz"
 sha256 = "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
 bytes = 94384
 attach = "soxr-0.1.3-Source.tar.xz"
+source_of = "ffmpeg"
 
 [[input]]
 name = "zlib-source"
@@ -208,6 +217,7 @@ url = "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
 sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
 bytes = 1502830
 attach = "zlib-1.3.2.tar.gz"
+source_of = "ffmpeg"
 
 # The compiler's runtime, parts of which are in every file of this ffmpeg: the source of Debian's package mingw-w64
 # 12.0.0-5, which the recipe's image has, and Debian's changes to it. Not compiled here.
@@ -219,6 +229,7 @@ url = "https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/m/m
 sha256 = "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
 bytes = 10474283
 attach = "mingw-w64_12.0.0.orig.tar.bz2"
+source_of = "ffmpeg"
 
 [[input]]
 name = "mingw-w64-debian"
@@ -228,6 +239,114 @@ url = "https://snapshot.debian.org/archive/debian/20261123T000000Z/pool/main/m/m
 sha256 = "27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba"
 bytes = 162596
 attach = "mingw-w64_12.0.0-5.debian.tar.xz"
+source_of = "ffmpeg"
+
+# The source of what the bundles hold of Qt and of Qt for Python, and of the FFmpeg inside Qt's package, as their
+# licences ask: licences/qt/SOURCES.txt. Nothing here is compiled from them. packaging/qt/notices.py reads the notices
+# of licences/qt/ in them.
+[[input]]
+name = "qtbase-source"
+version = "6.12.1"
+target = "any"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz"
+sha256 = "cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53"
+bytes = 51507200
+attach = "qtbase-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "qtmultimedia-source"
+version = "6.12.1"
+target = "any"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtmultimedia-everywhere-src-6.12.1.tar.xz"
+sha256 = "5a125bc2bede8c6512296e0f3204a9922741fd144fcae7d4a66b3c007bb125e3"
+bytes = 10652900
+attach = "qtmultimedia-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "qttranslations-source"
+version = "6.12.1"
+target = "any"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qttranslations-everywhere-src-6.12.1.tar.xz"
+sha256 = "5d537a0b849df9a0586fb20435ce232bc3e21e95025134f6ea8f5cc19622158a"
+bytes = 1770004
+attach = "qttranslations-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "qtdeclarative-source"
+version = "6.12.1"
+target = "linux-x64"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtdeclarative-everywhere-src-6.12.1.tar.xz"
+sha256 = "91853e52d7ba958bfd85ea46b5efcf4a3b28b02e7bcd0e7c97a7b797ed6d1ecc"
+bytes = 39178196
+attach = "qtdeclarative-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "qtsvg-source"
+version = "6.12.1"
+target = "linux-x64"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtsvg-everywhere-src-6.12.1.tar.xz"
+sha256 = "6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1"
+bytes = 2342960
+attach = "qtsvg-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "qtwayland-source"
+version = "6.12.1"
+target = "linux-x64"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtwayland-everywhere-src-6.12.1.tar.xz"
+sha256 = "226cafcfd3b8c009f178d157d0772f902f6ee693ee39d219aba50eef0473c143"
+bytes = 908124
+attach = "qtwayland-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+[[input]]
+name = "pyside-source"
+version = "6.12.1"
+target = "any"
+url = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz"
+sha256 = "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300"
+bytes = 18260624
+attach = "pyside-setup-everywhere-src-6.12.1.tar.xz"
+source_of = "qt"
+
+# The FFmpeg of Qt's package, by the address and the checksum of Qt's own build scripts
+[[input]]
+name = "qt-ffmpeg-source"
+version = "9.0.2"
+target = "any"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.gz"
+sha256 = "84960df915059e8754fef2cd7c9afeb614062b1b5458ec471eecee619ee04e98"
+bytes = 18129779
+attach = "ffmpeg-9.0.2.tar.gz"
+source_of = "qt"
+
+# The zlib that the Qt Company links into its FFmpeg for Windows
+[[input]]
+name = "qt-ffmpeg-zlib-source"
+version = "1.3.1"
+target = "windows-x64"
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+bytes = 1512791
+attach = "zlib-1.3.1.tar.gz"
+source_of = "qt"
+
+# Qt's build scripts and settings: the repository qt5 at the tag of this Qt, without its modules. GitHub makes this
+# archive when asked: if its bytes ever change, take the copy attached to the last release
+[[input]]
+name = "qt-build-scripts"
+version = "6.12.1"
+target = "any"
+url = "https://github.com/qt/qt5/archive/refs/tags/v6.12.1.tar.gz"
+sha256 = "9e6189575c0763eba3b977bbc458fe04ba6ea7423def9e98194fef6a933c6909"
+bytes = 706863
+attach = "qt5-6.12.1.tar.gz"
+source_of = "qt"
 
 # What is left out of the wheels: no code of the core reaches it, and its paths are too long for Windows' Extract All.
 # drop: paths in site-packages, each of which must match something. drop_named: names of files and folders at any depth
@@ -236,14 +355,79 @@ attach = "mingw-w64_12.0.0-5.debian.tar.xz"
 drop = [
     "onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools", "onnxruntime/datasets",
     "numpy/_core/include",
+    # Lists of what Qt for Python's wheels are made of, whole: the bundle holds a small part of them
+    "pyside6_essentials-*.dist-info/sboms", "pyside6_addons-*.dist-info/sboms", "shiboken6-*.dist-info/sboms",
 ]
 drop_named = { numpy = ["tests", "*.a", "*.lib"] }
 
-# launcher/build.sh makes the Windows launcher with Ubuntu 22.04's gcc-mingw-w64-x86-64 10.3.0-14ubuntu1+24.3. The
-# core's version is written in the program, so each version has its own sha256: the build prints it when it differs.
+# Qt for Python: of its three wheels, 400 MB unpacked, only what the window loads is packed, and no other file of these
+# folders. A list of what is kept, not of what is left out: a newer Qt then brings no library in that nobody has read
+# the licence of. The paths are in the package's folder, and each must match something. For another Qt, make them
+# again as README.md says, and change licences/qt/ with them.
+[wheels.keep_only.linux-x64]
+PySide6 = [
+    "__init__.py", "_config.py", "_git_pyside_version.py", "libpyside6.abi3.so.6.12",
+    # The modules the window imports; QtMultimedia's imports QtNetwork; QtTest is for the window's tests, which
+    # smoke_test.py runs with this very Qt
+    "QtCore.abi3.so", "QtGui.abi3.so", "QtWidgets.abi3.so", "QtNetwork.abi3.so", "QtMultimedia.abi3.so",
+    "QtMultimediaWidgets.abi3.so", "QtTest.abi3.so",
+    # Qt's libraries that these modules and the plugins below ask for when they are loaded, and those that these ask
+    # for. The player's plugin asks for Quick and Qml; the window decoration of GNOME on Wayland for Svg.
+    "Qt/lib/libQt6Core.so.6", "Qt/lib/libQt6Gui.so.6", "Qt/lib/libQt6Widgets.so.6", "Qt/lib/libQt6DBus.so.6",
+    "Qt/lib/libQt6Network.so.6", "Qt/lib/libQt6Concurrent.so.6", "Qt/lib/libQt6OpenGL.so.6",
+    "Qt/lib/libQt6Multimedia.so.6", "Qt/lib/libQt6MultimediaWidgets.so.6", "Qt/lib/libQt6Test.so.6",
+    "Qt/lib/libQt6Qml.so.6", "Qt/lib/libQt6QmlMeta.so.6", "Qt/lib/libQt6QmlModels.so.6",
+    "Qt/lib/libQt6QmlWorkerScript.so.6", "Qt/lib/libQt6Quick.so.6", "Qt/lib/libQt6Svg.so.6",
+    "Qt/lib/libQt6XcbQpa.so.6", "Qt/lib/libQt6WaylandClient.so.6",
+    # ICU, which Qt's core is linked with
+    "Qt/lib/libicudata.so.73", "Qt/lib/libicui18n.so.73", "Qt/lib/libicuuc.so.73",
+    # The FFmpeg that Qt decodes with, under the names its files are asked for by: the wheel holds each a second time
+    # under its full version. And Qt's stand-ins for the system's OpenSSL and VA-API, which this FFmpeg is linked with.
+    "Qt/lib/libavcodec.so.63", "Qt/lib/libavformat.so.63", "Qt/lib/libavutil.so.61", "Qt/lib/libswresample.so.7",
+    "Qt/lib/libswscale.so.10", "Qt/lib/libQt6FFmpegStub-*.so.*",
+    # The plugins: X11 and Wayland, and no screen at all for the tests; OpenGL on X11, for the picture; the desktop's
+    # own file dialog; dead keys and input methods on X11; the player; on Wayland, the window's frame, OpenGL and the
+    # windows' protocol; the icons of a desktop whose icons are SVG
+    "Qt/plugins/platforms/libqxcb.so", "Qt/plugins/platforms/libqwayland.so", "Qt/plugins/platforms/libqoffscreen.so",
+    "Qt/plugins/xcbglintegrations", "Qt/plugins/platformthemes",
+    "Qt/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so",
+    "Qt/plugins/platforminputcontexts/libibusplatforminputcontextplugin.so",
+    "Qt/plugins/multimedia/libffmpegmediaplugin.so",
+    "Qt/plugins/wayland-decoration-client",
+    "Qt/plugins/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so",
+    "Qt/plugins/wayland-shell-integration/libxdg-shell.so",
+    "Qt/plugins/iconengines/libqsvgicon.so", "Qt/plugins/imageformats/libqsvg.so",
+    # Qt's own words, one file for each language of the window but English: the build stops when one is missing
+    "Qt/translations/qtbase_fr.qm",
+]
+shiboken6 = [
+    "__init__.py", "_config.py", "_git_shiboken_module_version.py", "Shiboken.abi3.so", "libshiboken6.abi3.so.6.12",
+]
+
+# On Windows the player's plugin asks for neither Quick nor Qml, and Qt uses the ICU of Windows. Left out with the
+# rest: the wheels' own copies of Microsoft's runtime, older than visual-cpp-runtime's beside python.exe, which these
+# files then load; opengl32sw.dll, a 20 MB OpenGL in software, which Qt does not need to draw with Direct3D; and the
+# style of Windows, since the window draws itself in Qt's Fusion style.
+[wheels.keep_only.windows-x64]
+PySide6 = [
+    "__init__.py", "_config.py", "_git_pyside_version.py", "pyside6.abi3.dll",
+    "QtCore.pyd", "QtGui.pyd", "QtWidgets.pyd", "QtNetwork.pyd", "QtMultimedia.pyd", "QtMultimediaWidgets.pyd",
+    "QtTest.pyd",
+    "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6Multimedia.dll", "Qt6MultimediaWidgets.dll",
+    "Qt6Test.dll",
+    "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swresample-7.dll", "swscale-10.dll",
+    "plugins/platforms/qwindows.dll", "plugins/platforms/qoffscreen.dll", "plugins/multimedia/ffmpegmediaplugin.dll",
+    "translations/qtbase_fr.qm",
+]
+shiboken6 = ["__init__.py", "_config.py", "_git_shiboken_module_version.py", "Shiboken.pyd", "shiboken6.abi3.dll"]
+
+# launcher/build.sh makes the two Windows launchers with Ubuntu 22.04's gcc-mingw-w64-x86-64 10.3.0-14ubuntu1+24.3:
+# local-transcribe.exe (sha256) and local-transcribe-gui.exe (window_sha256). The core's version is written in the
+# programs, so each version has its own two: the build prints them when they differ.
 [launcher]
 version = "0.2.0"
 sha256 = "8b772425a8d728c1803e6c21db9d045564e0af1d1c39d95ab0aeb4235be03056"
+window_sha256 = "186938ab282402ef0d74345fadd16a1ad49e5ca847b346534133cd3d4cc0e449"
 
 # What the files of the Windows bundle are held to
 [windows]
@@ -257,6 +441,12 @@ system = [
     "msimg32.dll", "msvcrt.dll", "ncrypt.dll", "normaliz.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "propsys.dll",
     "rpcrt4.dll", "secur32.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll",
     "usp10.dll", "version.dll", "winmm.dll", "ws2_32.dll",
+    # Those that only Qt's files ask for. icuuc.dll is in Windows 10 from version 1703 on. The three of Media
+    # Foundation (mf, mfplat, mfreadwrite), which the player's plugin asks for, are not in the N editions of Windows
+    # until the Media Feature Pack is installed. What the window does without them was not tried.
+    "authz.dll", "comdlg32.dll", "d3d9.dll", "d3d11.dll", "d3d12.dll", "dwmapi.dll", "dxva2.dll", "icuuc.dll",
+    "imm32.dll", "mf.dll", "mfplat.dll", "mfreadwrite.dll", "mpr.dll", "mscms.dll", "netapi32.dll",
+    "uiautomationcore.dll", "uxtheme.dll", "winhttp.dll", "wtsapi32.dll",
 ]
 # The DLL that comes with the user's graphics driver. The core says when it is missing.
 from_the_user = ["vulkan-1.dll"]
@@ -269,8 +459,8 @@ older_runtime = ["runtime/python/Lib/site-packages/numpy.libs/msvcp140-a4c2229bd
 microsoft = [
     "engines/whisper/msvcp140.dll", "engines/whisper/vcomp140.dll", "engines/whisper/vcruntime140.dll",
     "engines/whisper/vcruntime140_1.dll",
-    "runtime/python/msvcp140.dll", "runtime/python/msvcp140_1.dll", "runtime/python/vcruntime140.dll",
-    "runtime/python/vcruntime140_1.dll",
+    "runtime/python/msvcp140.dll", "runtime/python/msvcp140_1.dll", "runtime/python/msvcp140_2.dll",
+    "runtime/python/vcruntime140.dll", "runtime/python/vcruntime140_1.dll",
     "runtime/python/Lib/site-packages/numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
     "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime.dll",
     "runtime/python/Lib/site-packages/onnxruntime/capi/onnxruntime_providers_shared.dll",
@@ -281,7 +471,8 @@ microsoft = [
 ]
 
 # The licence texts, in licences/<folder>/ of the bundle. Every component needs a folder of its name; of names the
-# component when the folder has another. The build stops when one has none, or when a text is missing. A text is from
+# component when the folder has another, or the components when it holds the texts of several. The build stops when
+# one has none, or when a text is missing. A text is from
 #   a path              the bundle itself
 #   wheels:<path>       its site-packages
 #   packaging:<path>    packaging/licences/, for the texts that no input holds
@@ -344,6 +535,26 @@ texts = ["wheels:certifi-*.dist-info/licenses/LICENSE"]
 folder = "charset-normalizer"
 target = "any"
 texts = ["wheels:charset_normalizer-*.dist-info/licenses/LICENSE"]
+
+# Qt, Qt for Python, and what Qt's packages hold of others: FFmpeg, and ICU on Linux. The two LGPL texts are Qt's own
+# copies; the notices are made by packaging/qt/notices.py, for each system.
+[[licences]]
+folder = "qt"
+of = ["PySide6-Essentials", "PySide6-Addons", "shiboken6"]
+target = "any"
+texts = [
+    "packaging:qt/SOURCES.txt", "packaging:qt/LGPL-3.0.txt", "packaging:GPL-3.0.txt", "packaging:qt/LGPL-2.1.txt",
+]
+
+[[licences]]
+folder = "qt"
+target = "linux-x64"
+texts = ["packaging:qt/linux-x64/NOTICES.txt", "packaging:qt/linux-x64/LICENSE.icu.txt"]
+
+[[licences]]
+folder = "qt"
+target = "windows-x64"
+texts = ["packaging:qt/windows-x64/NOTICES.txt"]
 
 [[licences]]
 folder = "whisper.cpp"

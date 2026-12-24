@@ -25,3 +25,14 @@ certifi==2026.11.20 \
 # charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
 charset-normalizer==3.5.3 \
     --hash=sha256:e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6
+# The window's Qt for Python. Of these three wheels, only the files listed under [wheels.keep_only] of bundle.lock.toml
+# are packed.
+# pyside6_essentials-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl
+PySide6-Essentials==6.12.1 \
+    --hash=sha256:a00502f8690532b30eb5a40fc2b9268cb43448c668030812f29b542c09f5cec2
+# pyside6_addons-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl
+PySide6-Addons==6.12.1 \
+    --hash=sha256:c6a0f5f9a0b20ee3e90f0213ad91502d42d7537e462aa4f60b5ea4cd0c71acd3
+# shiboken6-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl
+shiboken6==6.12.1 \
+    --hash=sha256:d03e14ac31e1c14929ac3962120000165a14d87ffef518c6b06457786c1b6f03

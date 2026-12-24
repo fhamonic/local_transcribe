@@ -1,12 +1,13 @@
 # The window of local-transcribe
 
 A window around the core, made with Qt for Python (PySide6). It is a first version: it has run on one Linux computer,
-from source. It is in no package yet, and nothing of it has run on Windows.
+from source. The packages hold it from version 0.3.0 on, which is not released yet
+([packaging/README.md](../packaging/README.md)). Nothing of it has run on Windows.
 
 ## Starting it
 
-The window is in no package yet: it starts from this repository's code, on Linux. The first time, install it. From
-the repository's root, with Python 3.10 or newer:
+No released package holds the window yet: it starts from this repository's code, on Linux. The first time, install it.
+From the repository's root, with Python 3.10 or newer:
 
 ```sh
 python3 -m venv .venv
@@ -141,6 +142,11 @@ once.
 
 Qt decodes a video with the FFmpeg inside its own package (PySide6-Addons). The core still extracts the sound with
 the `ffmpeg` it finds.
+
+A package holds only the modules of Qt that the window imports, and the plugins it loads. A module of Qt imported for
+the first time is not in the packages, and the window of a package then does not start: add it to the lists of
+[packaging/bundle.lock.toml](../packaging/bundle.lock.toml), as
+[packaging/README.md](../packaging/README.md#qt) says, with its licence read first.
 
 The tests need no screen and no engine. From `gui/`:
 

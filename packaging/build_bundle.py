@@ -1,11 +1,11 @@
-"""Builds the bundles of the command line: one archive for Linux and one for Windows, each with its own Python, the core
-and the engines.
+"""Builds the bundles: one archive for Linux and one for Windows, each with its own Python, the core, the window and
+the engines.
 
     python3 packaging/build_bundle.py --downloads DIR --out DIR
 
 It builds both on x86-64 Linux, with Python 3.11 or newer, git, cabextract and Ubuntu 22.04's mingw-w64 (README.md).
-The core is the one of the commit checked out; everything else is named in bundle.lock.toml and the two requirements
-files, with its sha256. Two builds of a commit give the same bytes: what follows the downloads runs in the lock file's
+The core and the window are those of the commit checked out; everything else is named in bundle.lock.toml and the two
+requirements files, with its sha256. Two builds of a commit give the same bytes: what follows the downloads runs in the lock file's
 own Python, and no date, folder or name of this machine enters an archive."""
 import argparse
 import fnmatch
@@ -42,6 +42,11 @@ LINUX, WINDOWS = "linux-x64", "windows-x64"
 REQUIREMENTS = {LINUX: "requirements-linux.lock", WINDOWS: "requirements-win.lock"}
 LIB = {LINUX: "runtime/python/lib/python3.12", WINDOWS: "runtime/python/Lib"}
 OWN_TESTS = "FOR THE AUTHOR'S OWN TESTS ONLY: do not pass this bundle on."
+# This repository's own parts in a bundle: its folder, then its package and the name of its wheel
+OWN = {"core": ("local_transcribe", "local_transcribe_core"), "gui": ("local_transcribe_gui", "local_transcribe_gui")}
+# What the user starts, the command and the window, each with the key of its .exe's sha256 under [launcher]
+PROGRAMS = {NAME: "sha256", f"{NAME}-gui": "window_sha256"}
+ENGLISH = "en"  # the language that Qt speaks without a file of words
 RECIPE = ("Dockerfile", "build.sh", "sources.sha256")  # in ffmpeg/: part of the source of the Windows bundle's ffmpeg
 
 
@@ -90,19 +95,27 @@ def sources(lock: dict, *targets: str) -> list[dict]:
     return [i for i in inputs(lock, *targets) if "attach" in i]
 
 
-def check_sources(lock: dict) -> None:
-    """The licence of ffmpeg asks for its very source: the lock file attaches each archive that the recipe compiles, and
-    the bundle's text names each one attached."""
-    attached = [f"{i['sha256']}  {i['attach']}" for i in sources(lock, WINDOWS)]
+def check_sources(lock: dict, targets: list[str]) -> None:
+    """The licences of ffmpeg and of Qt ask for their very source: the text of each in the bundle names every archive
+    that the lock file attaches for it, with its size and its sha256. And the lock file attaches each archive that
+    ffmpeg's recipe compiles."""
+    attached = sources(lock, *targets)
+    for folder in sorted({i["source_of"] for i in attached}):
+        text = (HERE / "licences" / folder / "SOURCES.txt").read_text(encoding="utf-8")
+        missing = [n for i in attached if i["source_of"] == folder
+                   for n in (i["attach"], i["sha256"], f"{i['bytes']} bytes") if n not in text]
+        if missing:
+            raise Problem(f"licences/{folder}/SOURCES.txt does not name {', '.join(missing)}, of bundle.lock.toml")
+    if WINDOWS not in targets:
+        return
+    compiled = {f"{i['sha256']}  {i['attach']}" for i in attached if i["source_of"] == "ffmpeg"}
     version = the_input(lock, "ffmpeg", WINDOWS)["version"]
-    lacking = set((HERE / "ffmpeg/sources.sha256").read_text(encoding="utf-8").splitlines()) - set(attached)
+    lacking = set((HERE / "ffmpeg/sources.sha256").read_text(encoding="utf-8").splitlines()) - compiled
     if lacking:
         raise Problem(f"ffmpeg/sources.sha256 names what the lock file does not attach: {', '.join(sorted(lacking))}")
-    recipe, text = (HERE / "ffmpeg/build.sh"), (HERE / "licences/ffmpeg/SOURCES.txt")
-    for file, names in ((recipe, [version]), (text, [version, *" ".join(attached).split()])):
-        missing = [n for n in names if n not in file.read_text(encoding="utf-8")]
-        if missing:
-            raise Problem(f"{file.relative_to(HERE)} does not name {', '.join(missing)}, of bundle.lock.toml")
+    for file in ("ffmpeg/build.sh", "licences/ffmpeg/SOURCES.txt"):
+        if version not in (HERE / file).read_text(encoding="utf-8"):
+            raise Problem(f"{file} does not name {version}, of bundle.lock.toml")
 
 
 def opened(i: dict, url: str):
@@ -336,10 +349,12 @@ class Source:
     def read(self, path: str) -> str:
         return git("show", f"{self.tree}:{path}").decode("utf-8")
 
-    def version(self) -> str:
-        found = re.search(r'^__version__ = "([^"]+)"$', self.read("core/src/local_transcribe/__init__.py"), re.M)
+    def version(self, part: str = "core") -> str:
+        """The bundle's version, which is the core's; or that of another of the repository's own parts."""
+        file = f"{part}/src/{OWN[part][0]}/__init__.py"
+        found = re.search(r'^__version__ = "([^"]+)"$', self.read(file), re.M)
         if not found:
-            raise Problem("core/src/local_transcribe/__init__.py has no __version__")
+            raise Problem(f"{file} has no __version__")
         return found[1]
 
     def licence(self) -> str | None:
@@ -352,7 +367,8 @@ def install_wheels(root: Path, target: str, lock: dict, downloads: Downloads) ->
     """Unpacks the wheels in site-packages, which is all that installing them would do. Returns them as bundle.json's
     components, each with the licence its wheel declares."""
     drop, named, components = lock["wheels"]["drop"], lock["wheels"]["drop_named"], []
-    unused = set(drop)
+    only = lock["wheels"]["keep_only"][target]  # {a folder of site-packages: the only paths packed of it}
+    unused = set(drop) | {f"{top}/{p}" for top, patterns in only.items() for p in patterns}
     for i in inputs(lock, target):
         if i not in lock["packages"]:
             continue
@@ -368,7 +384,16 @@ def install_wheels(root: Path, target: str, lock: dict, downloads: Downloads) ->
             unused.difference_update(found)
             if found or any(fnmatch.fnmatchcase(part, p) for part in below for p in named.get(top, [])):
                 continue
-            put(root, Entry(f"{LIB[target]}/site-packages/{e.path}", e.content, e.link, e.executable))
+            if top in only:
+                kept = matching("/".join(below), only[top])
+                unused.difference_update(f"{top}/{p}" for p in kept)
+                if not kept:
+                    continue
+            path = f"{LIB[target]}/site-packages/{e.path}"
+            # Qt for Python's two wheels each hold their package's first files: the same bytes twice are one file
+            if (root / path).is_file() and (root / path).read_bytes() == e.content:
+                continue
+            put(root, Entry(path, e.content, e.link, e.executable))
         if not licence:
             raise Problem(f"{title(i)}: its wheel declares no licence")
         components.append(component(i, licence))
@@ -397,31 +422,54 @@ build_meta.build_wheel(sys.argv[2])"""
 
 
 def checkout(source: Source, work: Path) -> Path:
-    """git's copy of core/ and packaging/, for whatever is taken by the folder: the files lying about in the working
-    tree, which git ignores without a word, cannot enter a bundle."""
-    files = git("-c", "core.autocrlf=false", "archive", "--format=tar", source.tree, "core", "packaging")
+    """git's copy of core/, gui/ and packaging/, for whatever is taken by the folder: the files lying about in the
+    working tree, which git ignores without a word, cannot enter a bundle."""
+    files = git("-c", "core.autocrlf=false", "archive", "--format=tar", source.tree, *OWN, "packaging")
     with tarfile.open(fileobj=io.BytesIO(files)) as t:
         t.extractall(work / "source", filter="data")
     return work / "source"
 
 
-def core_wheel(source: Source, files: Path, setuptools: Path, work: Path) -> Path:
-    """The core's wheel, built by the lock file's setuptools from `files`, git's copy."""
-    with zipfile.ZipFile(setuptools) as z:
-        z.extractall(work / "setuptools")
-    (work / "wheel").mkdir()
-    run_python("setuptools cannot build the core's wheel", "-c", BUILD_WHEEL, str(work / "setuptools"),
-               str(work / "wheel"), cwd=files / "core", env={**os.environ, "SOURCE_DATE_EPOCH": str(source.date)})
-    wheel = next((work / "wheel").glob("*.whl"))
-    folder = "core/src/"
+def own_wheel(part: str, source: Source, files: Path, setuptools: Path, work: Path) -> Path:
+    """The wheel of the core or of the window, built by the lock file's setuptools, unpacked in `setuptools`, from
+    `files`, git's copy."""
+    package, name = OWN[part]
+    (work / f"wheel-{part}").mkdir()
+    run_python(f"setuptools cannot build the wheel of {part}/", "-c", BUILD_WHEEL, str(setuptools),
+               str(work / f"wheel-{part}"), cwd=files / part,
+               env={**os.environ, "SOURCE_DATE_EPOCH": str(source.date)})
+    wheel = next((work / f"wheel-{part}").glob("*.whl"))
+    folder = f"{part}/src/"
     tracked = {p.removeprefix(folder) for p in
-               git("ls-tree", "-r", "--name-only", source.tree, f"{folder}local_transcribe").decode().splitlines()}
-    info = f"local_transcribe_core-{source.version()}.dist-info/"
+               git("ls-tree", "-r", "--name-only", source.tree, f"{folder}{package}").decode().splitlines()}
+    info = f"{name}-{source.version(part)}.dist-info/"
     packed = {e.path for e in entries(wheel) if not e.path.startswith(info)}
     if packed != tracked:
-        raise Problem("the core's wheel does not hold exactly the package's tracked files and a "
+        raise Problem(f"the wheel of {part}/ does not hold exactly the package's tracked files and a "
                       f"{info} folder; they differ by: {', '.join(sorted(packed ^ tracked))}")
     return wheel
+
+
+def own_wheels(source: Source, files: Path, setuptools: Path, work: Path) -> list[Path]:
+    """The core's wheel and the window's. A bundle has one version, the core's: the window's must be the same."""
+    if source.version("gui") != source.version():
+        raise Problem(f"the window's version is {source.version('gui')} and the core's is {source.version()}: write "
+                      f"the same in gui/src/{OWN['gui'][0]}/__init__.py")
+    with zipfile.ZipFile(setuptools) as z:
+        z.extractall(work / "setuptools")
+    return [own_wheel(part, source, files, work / "setuptools", work) for part in OWN]
+
+
+def check_languages(root: Path, target: str) -> None:
+    """Qt's own words, such as Cancel and those of a file dialog, are in the bundle for each language of the window."""
+    site = root / LIB[target] / "site-packages"
+    words = site / ("PySide6/translations" if target == WINDOWS else "PySide6/Qt/translations")
+    languages = sorted(p.stem for p in (site / OWN["gui"][0] / "languages").glob("*.toml"))
+    missing = [f"qtbase_{code}.qm" for code in languages
+               if code != ENGLISH and not (words / f"qtbase_{code}.qm").is_file()]
+    if missing:
+        raise Problem(f"the window speaks {', '.join(languages)}, and the bundle for {target} lacks Qt's words for "
+                      f"some: add {', '.join(missing)} to [wheels.keep_only.{target}] of bundle.lock.toml")
 
 
 def compile_all(root: Path, target: str) -> None:
@@ -432,18 +480,26 @@ def compile_all(root: Path, target: str) -> None:
                "-s", str(root), str(root / LIB[target]))
 
 
-def launcher(target: str, version: str, lock: dict, work: Path) -> Entry:
+def launchers(target: str, version: str, lock: dict, work: Path) -> list[Entry]:
+    """What the user starts: the command and the window. On Windows, two programs built here, whose bytes must be
+    those the lock file knows."""
     if target == LINUX:
-        return Entry(NAME, (HERE / "launcher/local-transcribe.sh").read_bytes(), None, True)
+        return [Entry(name, (HERE / f"launcher/{name}.sh").read_bytes(), None, True) for name in PROGRAMS]
     tool(MINGW)
-    program = work / "launcher.exe"
-    if subprocess.run(["bash", str(HERE / "launcher/build.sh"), version, str(program)]).returncode != 0:
-        raise Problem("launcher/build.sh failed")
-    if (version, sha256(program)) != (lock["launcher"]["version"], lock["launcher"]["sha256"]):
-        raise Problem(f"the launcher of version {version} has the sha256 {sha256(program)}; bundle.lock.toml gives "
-                      f"{lock['launcher']['sha256']} for version {lock['launcher']['version']}. After a new version or "
-                      "a change in launcher/, write the new one there; otherwise this compiler is not the usual one")
-    return Entry(f"{NAME}.exe", program.read_bytes(), None, True)
+    made, differ = [], []
+    for name, key in PROGRAMS.items():
+        program = work / f"{name}.exe"
+        if subprocess.run(["bash", str(HERE / "launcher/build.sh"), version, name, str(program)]).returncode != 0:
+            raise Problem(f"launcher/build.sh failed for {name}")
+        known = lock["launcher"]
+        if (version, sha256(program)) != (known["version"], known[key]):
+            differ.append(f"{name}.exe of version {version} has the sha256 {sha256(program)}; bundle.lock.toml gives "
+                          f"{key} = {known[key]} for version {known['version']}")
+        made.append(Entry(f"{name}.exe", program.read_bytes(), None, True))
+    if differ:
+        raise Problem("\n".join(differ) + "\nAfter a new version or a change in launcher/, write the new ones under "
+                      "[launcher]; otherwise this compiler is not the usual one")
+    return made
 
 
 # --- The texts -------------------------------------------------------------------------------------------------------
@@ -478,7 +534,8 @@ def fill_licences(root: Path, target: str, lock: dict, components: list[dict], o
     for folder in lock["licences"]:
         if folder["target"] not in (target, "any"):
             continue
-        of.add(folder.get("of", folder["folder"]))
+        named = folder.get("of", folder["folder"])
+        of.update([named] if isinstance(named, str) else named)
         for text in folder["texts"]:
             for name, content in taken(text, root, site, packaging, target).items():
                 if text == "packaging:models/README.txt":
@@ -569,6 +626,9 @@ def check_windows(root: Path, top: str, allowed: dict) -> None:
             folders.append("runtime/python")
         if "/site-packages/numpy/" in path:
             folders.append(f"{LIB[WINDOWS]}/site-packages/numpy.libs")
+        # Qt for Python makes shiboken6's folder one where Windows looks, and puts its own on PATH for Qt's plugins
+        if "/site-packages/PySide6/" in path:
+            folders += [f"{LIB[WINDOWS]}/site-packages/shiboken6", f"{LIB[WINDOWS]}/site-packages/PySide6"]
         carried = {}
         for p in (p for folder in folders for p in (root / folder).iterdir()):
             carried.setdefault(p.name.lower(), p)
@@ -659,10 +719,10 @@ def pack_zip(root: Path, top: str, date: int, archive: Path) -> None:
             z.writestr(i, p.read_bytes(), compresslevel=9)
 
 
-def build(target: str, lock: dict, downloads: Downloads, source: Source, files: Path, wheel: Path, own_tests: bool,
-          work: Path, out: Path) -> Path:
+def build(target: str, lock: dict, downloads: Downloads, source: Source, files: Path, wheels: list[Path],
+          own_tests: bool, work: Path, out: Path) -> Path:
     """Puts together the bundle of `target` in a folder of `work`, and packs it in `out`. `files` is git's copy of the
-    repository, `wheel` the core's."""
+    repository, `wheels` the core's and the window's."""
     version = source.version()
     top = f"{NAME}-{version}-{target}"
     print(f"building {top}", flush=True)
@@ -678,10 +738,13 @@ def build(target: str, lock: dict, downloads: Downloads, source: Source, files: 
             unpack_installer(root, i, downloads.path(i), work)
         components.append(component(i, i["licence"]))
     components += install_wheels(root, target, lock, downloads)
-    for e in entries(wheel):
-        put(root, Entry(f"{LIB[target]}/site-packages/{e.path}", e.content, e.link, e.executable))
+    for wheel in wheels:
+        for e in entries(wheel):
+            put(root, Entry(f"{LIB[target]}/site-packages/{e.path}", e.content, e.link, e.executable))
+    check_languages(root, target)
     compile_all(root, target)
-    put(root, launcher(target, version, lock, work))
+    for program in launchers(target, version, lock, work):
+        put(root, program)
     readme = filled(f"README-{target}.txt", version, own_tests)
     if target == WINDOWS:
         readme = readme.replace("\n", "\r\n")
@@ -704,12 +767,12 @@ def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) 
     downloads = Downloads(args.downloads)
     setuptools = downloads.path(the_input(lock, "setuptools", LINUX))
     files = checkout(source, work)
-    wheel = core_wheel(source, files, setuptools, work)
+    wheels = own_wheels(source, files, setuptools, work)
     args.out.mkdir(parents=True, exist_ok=True)
     # Moved to --out once all are whole: a build that stops leaves no archive there that only looks like one
     with tempfile.TemporaryDirectory(prefix="unfinished-", dir=args.out) as folder:
         made = Path(folder)
-        given = [build(target, lock, downloads, source, files, wheel, args.for_own_tests, work, made)
+        given = [build(target, lock, downloads, source, files, wheels, args.for_own_tests, work, made)
                  for target in targets]
         beside = {i["attach"]: downloads.path(i) for i in sources(lock, *targets)}
         if WINDOWS in targets:
@@ -727,7 +790,7 @@ def build_all(args, lock: dict, source: Source, targets: list[str], work: Path) 
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Builds the bundles of the command line for Linux and Windows.")
+    p = argparse.ArgumentParser(description="Builds the bundles for Linux and Windows.")
     p.add_argument("--downloads", type=Path, help="the folder that keeps the inputs: those it holds, under any name, "
                                                   "are not downloaded again")
     p.add_argument("--out", type=Path, help="where the archives go: a folder that is new or empty")
@@ -760,8 +823,8 @@ def main() -> int:
             raise Problem(f"{args.out} is not empty")
         lock = read_lock()
         targets = [args.target] if args.target else [LINUX, WINDOWS]
-        if WINDOWS in targets:  # before the downloads
-            check_sources(lock)
+        check_sources(lock, targets)  # before the downloads
+        if WINDOWS in targets:
             tool("cabextract")
             tool(MINGW)
         if args.inside:

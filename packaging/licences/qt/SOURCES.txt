@@ -1,0 +1,117 @@
+Qt in this bundle: its licence, and where its source is
+=======================================================
+
+The window of local-transcribe is drawn by Qt, which it uses through Qt for Python (PySide6). This bundle holds a part
+of both: the libraries and plugins that the window loads, and no other. They are in the folders PySide6 and shiboken6:
+on Linux in runtime/python/lib/python3.12/site-packages, on Windows in runtime\python\Lib\site-packages. The file
+bundle.json, at the top of the bundle, lists every file.
+
+They are files of the packages PySide6-Essentials, PySide6-Addons and shiboken6, version 6.12.1, which the Qt Company
+builds and publishes for Python: https://pypi.org/project/PySide6/. This project compiled none of them and changed none
+of them. It only left out the files of these packages that the window does not load.
+
+Their licence
+-------------
+
+Qt and Qt for Python are free software. The Qt Company offers these packages under a choice of three licences: the GNU
+Lesser General Public License version 3, the GNU General Public License version 2, or the GNU General Public License
+version 3. This bundle takes the first: it passes these files on under the GNU Lesser General Public License, version 3.
+Its text is LGPL-3.0.txt, beside this file, with the text it builds on, GPL-3.0.txt. You may copy these files, change
+them and pass them on under its terms. They come without any warranty.
+
+Qt's files also hold code of others, each part under its own licence. NOTICES.txt, beside this file, lists these parts
+with their notices. Two of them are whole libraries:
+
+  FFmpeg 9.0.2, with which Qt plays a video: the libraries avcodec, avformat, avutil, swresample and swscale. The Qt
+  Company built them, without the parts of FFmpeg that are under the GPL. They are under the GNU Lesser General Public
+  License, version 2.1 or later: LGPL-2.1.txt, beside this file. On Windows this is another FFmpeg than the programs of
+  engines\ffmpeg, which read the sound of a video and have a licence folder of their own.
+
+  On Linux, ICU 73.2, three libraries that Qt is linked with, under the licence of Unicode: LICENSE.icu.txt, beside
+  this file.
+
+local-transcribe itself is under another licence, the Apache License 2.0. It holds no part of Qt: it loads Qt's
+libraries, which stay files apart, when the window starts.
+
+Where the source is
+-------------------
+
+The source is on the page that offers this bundle for download, next to the bundle: these archives, exactly as their
+authors published them.
+
+  Qt 6.12.1: the modules from which the files here are built
+    qtbase-everywhere-src-6.12.1.tar.xz, 51507200 bytes
+    sha256 cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53
+    qtmultimedia-everywhere-src-6.12.1.tar.xz, 10652900 bytes
+    sha256 5a125bc2bede8c6512296e0f3204a9922741fd144fcae7d4a66b3c007bb125e3
+    qttranslations-everywhere-src-6.12.1.tar.xz, Qt's own words in other languages, 1770004 bytes
+    sha256 5d537a0b849df9a0586fb20435ce232bc3e21e95025134f6ea8f5cc19622158a
+    https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/
+
+  Qt 6.12.1: three more modules, of which only the bundle for Linux holds files
+    qtdeclarative-everywhere-src-6.12.1.tar.xz, 39178196 bytes
+    sha256 91853e52d7ba958bfd85ea46b5efcf4a3b28b02e7bcd0e7c97a7b797ed6d1ecc
+    qtsvg-everywhere-src-6.12.1.tar.xz, 2342960 bytes
+    sha256 6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1
+    qtwayland-everywhere-src-6.12.1.tar.xz, 908124 bytes
+    sha256 226cafcfd3b8c009f178d157d0772f902f6ee693ee39d219aba50eef0473c143
+    https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/
+
+  Qt for Python 6.12.1: PySide6 and Shiboken
+    pyside-setup-everywhere-src-6.12.1.tar.xz, 18260624 bytes
+    sha256 0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300
+    https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/
+
+  FFmpeg 9.0.2
+    ffmpeg-9.0.2.tar.gz, 18129779 bytes
+    sha256 84960df915059e8754fef2cd7c9afeb614062b1b5458ec471eecee619ee04e98
+    https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.gz
+
+  zlib 1.3.1, which is inside FFmpeg's libraries in the bundle for Windows only
+    zlib-1.3.1.tar.gz, 1512791 bytes
+    sha256 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+    https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+
+  How the Qt Company builds all this: the scripts and the settings of its build machines, at the tag v6.12.1
+    qt5-6.12.1.tar.gz, 706863 bytes
+    sha256 9e6189575c0763eba3b977bbc458fe04ba6ea7423def9e98194fef6a933c6909
+    https://github.com/qt/qt5/archive/refs/tags/v6.12.1.tar.gz
+
+Each module of Qt, and Qt for Python, holds its own build files. In the last archive:
+
+  coin/platform_configs/cmake_platforms.yaml gives the options with which Qt is configured for each system.
+  coin/provisioning/common holds the scripts that build FFmpeg: shared/ffmpeg_config_options.txt, then for Linux
+  unix/ffmpeg-installation-utils.sh, linux/install-ffmpeg-linux.sh and shared/fix_ffmpeg_dependencies.sh, and for
+  Windows windows/install-ffmpeg-common.ps1, windows/install-ffmpeg-msvc.ps1 and windows/zlib.ps1.
+
+These scripts take FFmpeg's archive above, by its checksum, and change none of its source files. The libraries
+themselves give the options they were configured with, which are those of the scripts, with the paths of the folders of
+the machine that built them:
+
+  on Linux    --disable-programs --disable-doc --disable-debug --enable-network --disable-lzma --enable-pic
+              --disable-vulkan --disable-v4l2-m2m --disable-decoder=truemotion1 --disable-avdevice --disable-avfilter
+              --enable-shared --disable-static --enable-openssl
+  on Windows  the first eleven of these, then --enable-zlib --toolchain=msvc --enable-shared --disable-static
+
+On Linux this FFmpeg uses the OpenSSL and the VA-API of your system, if they are there. The script makes its libraries
+ask for them through small libraries of Qt's, libQt6FFmpegStub-*, which are beside them and whose source is in
+qtmultimedia. On Windows the script takes zlib's archive above and changes two lines of it before it compiles it: it
+takes "#include <unistd.h>" out of zconf.h, and the option -base out of win32/Makefile.msc.
+
+What this project has not done is build Qt, Qt for Python or this FFmpeg from these sources.
+
+Putting another Qt in place
+---------------------------
+
+The licence gives you the right to use these programs with a Qt that you changed. Qt's libraries are files apart, which
+the window loads by their names when it starts. To use yours, build Qt 6.12 from the source above, with your changes,
+and put your files in the place of these:
+
+  on Linux    in PySide6/Qt/lib, the files libQt6*.so.6, and the plugins of PySide6/Qt/plugins
+  on Windows  in PySide6, the files Qt6*.dll, and the plugins of PySide6\plugins
+
+FFmpeg's libraries, in the same folders, are replaced the same way, and so are those of Qt for Python, built from its
+source: the other files of PySide6 and of shiboken6. This project has not tried the window with a Qt that it built.
+
+If you pass these files on, pass on this folder with them. The licence also asks you to offer their source: the
+archives above.

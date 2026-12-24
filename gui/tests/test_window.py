@@ -292,7 +292,8 @@ def test_the_ticked_videos_run_one_after_the_other_and_what_a_run_conflicts_with
     projects.of["a.mp4"] = project(tmp_path / "a.mp4.transcript", voice("A"))
     first.on_end(0, None)
     second = started[1]
-    assert second.command[3:5] == ["transcribe", str(c)] and window.status.text() == "c.mp4 (2 of 2): Starting"
+    assert second.command == [*runs.CORE, "transcribe", str(c), "--events", "jsonl"]
+    assert window.status.text() == "c.mp4 (2 of 2): Starting"
     assert rows(window) == [("a.mp4", "done", False), ("b.mp4", "not transcribed", False), ("c.mp4", "running", True)]
     # The voices of the video shown come as soon as its run ends, while the next one runs
     assert window.voices.table.isVisible() and window.voices.table.item(0, NAME).text() == "Speaker A"
@@ -411,7 +412,7 @@ def test_no_run_is_started_on_a_project_that_another_run_writes(window, projects
     window.tree.setCurrentItem(window.tree.topLevelItem(0))
     assert window.running.name == "b.mp4" and window.voices.table.item(0, NAME).flags() & Qt.ItemIsEditable
     window.voices.table.item(0, NAME).setText("Quibbix")
-    assert started[-1].command[3] == "name" and len(started) == 4
+    assert started[-1].command[:len(runs.CORE) + 1] == [*runs.CORE, "name"] and len(started) == 4
 
 
 def test_keeping_a_voice_asks_for_the_agreement_first_and_a_voice_unlike_the_others_asks_again(
@@ -474,11 +475,12 @@ def test_the_profile_chosen_is_that_of_the_ticked_videos_and_a_run_names_it_only
     window._refresh()
     assert box.currentText() == "podcast" and [v.profile for v in window.videos] == ["podcast", "podcast"]
     window.transcribe()
-    assert started[0].command[4:] == [str(tmp_path / "a.mp4"), "--profile", "podcast", "--events", "jsonl"]
+    assert started[0].command == [*runs.CORE, "transcribe", str(tmp_path / "a.mp4"), "--profile", "podcast",
+                                  "--events", "jsonl"]
     projects.kept["a.mp4"], projects.of["a.mp4"] = "podcast", project(tmp_path / "a.mp4.transcript")
     started[0].on_end(0, None)
     # The one that keeps this profile already is run without naming it, which would read its file again
-    assert started[1].command[4:] == [str(tmp_path / "b.mp4"), "--events", "jsonl"]
+    assert started[1].command == [*runs.CORE, "transcribe", str(tmp_path / "b.mp4"), "--events", "jsonl"]
 
 
 def test_the_form_of_a_profile_writes_what_differs_from_the_defaults_and_keeps_the_other_settings(app):

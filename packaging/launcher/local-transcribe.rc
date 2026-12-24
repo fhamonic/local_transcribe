@@ -10,11 +10,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "local-transcribe"
+      VALUE "FileDescription", NAME_TEXT
       VALUE "ProductName", "local-transcribe"
       VALUE "FileVersion", VERSION_TEXT
       VALUE "ProductVersion", VERSION_TEXT
-      VALUE "OriginalFilename", "local-transcribe.exe"
+      VALUE "OriginalFilename", FILE_TEXT
     END
   END
   BLOCK "VarFileInfo"

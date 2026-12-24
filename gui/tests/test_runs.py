@@ -4,14 +4,25 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from local_transcribe_gui import runs, texts
 
 
+def test_the_core_runs_in_the_windows_python_as_the_window_does():
+    assert runs.core(SimpleNamespace(isolated=0, dont_write_bytecode=0)) == [sys.executable, "-m", "local_transcribe"]
+    # In a package: apart from the user's own Python packages and variables, and writing nothing beside its files
+    assert runs.core(SimpleNamespace(isolated=1, dont_write_bytecode=1)) == [
+        sys.executable, "-I", "-B", "-m", "local_transcribe"]
+    assert runs.core(SimpleNamespace(isolated=0, dont_write_bytecode=1)) == [
+        sys.executable, "-B", "-m", "local_transcribe"]
+    assert runs.CORE == runs.core()
+
+
 def test_the_commands_ask_the_core_for_events():
-    core = [sys.executable, "-m", "local_transcribe"]
+    core = runs.CORE
     video, folder = Path("/v/talk.mp4"), Path("/v/talk.mp4.transcript")  # as the system writes them: \v\... on Windows
     assert runs.transcribe(video, ["--profile", "podcast"]) == [
         *core, "transcribe", str(video), "--profile", "podcast", "--events", "jsonl"]
@@ -60,7 +71,9 @@ def test_why_a_run_failed_is_its_error_else_its_last_words_else_its_exit_code():
     assert runs.failure(1, "talk.mp4 has no audio stream", ["noise"]) == "talk.mp4 has no audio stream"
     assert runs.failure(1, None, ["Traceback", "  File x", "", "KeyError: 'id'", " "]) == (
         "Traceback\n  File x\nKeyError: 'id'")
-    assert runs.failure(-9, None, []) == "the run ended early (killed by SIGKILL)"
+    # Windows has no signal to name: a run that something ended there has an exit code like any other
+    killed = "exit code -9" if sys.platform == "win32" else "killed by SIGKILL"
+    assert runs.failure(-9, None, []) == f"the run ended early ({killed})"
     assert runs.failure(2, None, []) == "the run ended early (exit code 2)"
 
 

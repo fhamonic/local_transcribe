@@ -89,18 +89,25 @@ jobs:
           enableCrossOsArchive: true
           fail-on-cache-miss: true
 
+      # The bundle, and the sources of Qt that go beside it
       - name: Linux's bundle, built again, is the release's
         run: |
           python packaging/build_bundle.py --target linux-x64 --downloads "$RUNNER_TEMP/downloads" --out "$RUNNER_TEMP/again"
-          diff "$RUNNER_TEMP/again/SHA256SUMS" <(grep linux-x64 dist/SHA256SUMS)
+          grep linux-x64 "$RUNNER_TEMP/again/SHA256SUMS"
+          other=$(comm -23 <(sort "$RUNNER_TEMP/again/SHA256SUMS") <(sort dist/SHA256SUMS))
+          [ -z "$other" ] || { echo "::error::built again, these are not the release's files"; echo "$other"; exit 1; }
 
-      # What can be tried of the Windows launcher on Linux: how it takes its arguments from the command line
-      - name: Test the launcher's arguments
+      # What can be tried of the Windows launchers on Linux: how each takes its arguments from the command line
+      - name: Test the launchers' arguments
         run: |
-          awk '/^static const wchar_t \*arguments/,/^}/' packaging/launcher/local-transcribe.c > "$RUNNER_TEMP/arguments.inc"
-          gcc -Wall -Wextra -fsanitize=address,undefined -I "$RUNNER_TEMP" -o "$RUNNER_TEMP/test_arguments" \
-            packaging/launcher/test_arguments.c
-          "$RUNNER_TEMP/test_arguments"
+          for launcher in local-transcribe local-transcribe-gui; do
+            awk '/^static const wchar_t \*arguments/,/^}/' "packaging/launcher/$launcher.c" \
+              > "$RUNNER_TEMP/arguments.inc"
+            grep -q GetCommandLineW "$RUNNER_TEMP/arguments.inc"
+            gcc -Wall -Wextra -fsanitize=address,undefined -I "$RUNNER_TEMP" -o "$RUNNER_TEMP/test_arguments" \
+              packaging/launcher/test_arguments.c
+            "$RUNNER_TEMP/test_arguments"
+          done
 
   linux:
     needs: fetch
@@ -140,16 +147,20 @@ jobs:
           key: models-${{ hashFiles('core/src/local_transcribe/models.json') }}
           enableCrossOsArchive: true
 
-      # What README.txt asks of an Ubuntu user
+      # What README.txt asks of an Ubuntu user, for the command and for the window; and a screen that nobody sees
       - name: Install what the bundle takes from the system
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libvulkan1 mesa-vulkan-drivers \
+            libegl1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 \
+            libxcb-xkb1 libxkbcommon-x11-0 xvfb xauth
 
+      # On an X11 screen, so that Qt loads its plugin for X11 and the libraries above, as on a desktop
       - name: Try the bundle
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
-          python packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --models models --work "$RUNNER_TEMP/smoke"
+          xvfb-run -a python packaging/smoke_test.py dist/local-transcribe-*-linux-x64.tar.gz --models models \
+            --work "$RUNNER_TEMP/smoke" --on-screen
 
   windows:
     needs: fetch

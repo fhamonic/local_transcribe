@@ -17,7 +17,7 @@ involves, what must change with it, and where its full procedure is. The procedu
 | Part | Where it is pinned | What its change costs |
 |---|---|---|
 | The core, in Python | [core/](../core/) | the tests; on Windows, a session for what runs differently there |
-| The window, in Qt for Python | [gui/](../gui/), PySide6's version in its `pyproject.toml` | its tests, and a try on a screen; it is in no package yet |
+| The window, in Qt for Python | [gui/](../gui/), PySide6's version in its `pyproject.toml`; for the packages, the two requirements files and [bundle.lock.toml](../packaging/bundle.lock.toml), which lists the files of Qt that are kept | its tests, a try on a screen, and a new build of the packages |
 | whisper-server, built from whisper.cpp | `WHISPER_SHA` in [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml), the archives in [bundle.lock.toml](../packaging/bundle.lock.toml) | every user's projects are transcribed again |
 | nemo-speech, NVIDIA's release | [bundle.lock.toml](../packaging/bundle.lock.toml) | every user's projects find their speakers again |
 | ffmpeg: built here for Windows, the system's on Linux | [bundle.lock.toml](../packaging/bundle.lock.toml), [packaging/ffmpeg/](../packaging/ffmpeg/) | the audio is extracted again; the rest too where its samples differ |
@@ -100,8 +100,8 @@ core.yml checks it.
 
 ### A change to the window
 
-1. Its tests, from `gui/`: `../.venv/bin/python -m pytest`. They need no screen and no engine, and no workflow runs
-   them yet. They are not in the Windows counts.
+1. Its tests, from `gui/`: `../.venv/bin/python -m pytest`. They need no screen and no engine. No workflow runs them
+   at a push: package-cli.yml runs them before a release, with a package's own Qt. They are not in the Windows counts.
 2. The tests stand in for the core's runs and for the screen. A change to the player, to a drop or to what a run shows
    is tried on a screen too, with the engines, and [gui/README.md](../gui/README.md) says what was tried.
 3. The window reads the core through the facade, and a run through its events ([cli.md](cli.md#events)): a change
@@ -116,8 +116,11 @@ core.yml checks it.
 5. A value of the window to tune goes in its
    [window.toml](../gui/src/local_transcribe_gui/window.toml), with what it does and when to change it, and its range
    in `window_settings.py`; [gui/README.md](../gui/README.md#its-settings) lists it.
-6. Nothing of the window has run on Windows. Before a package holds it, PySide6's licence, the LGPL 3.0, asks for
-   terms that are not written yet: ask the maintainer.
+6. Nothing of the window has run on Windows. The packages hold it with the part of Qt that it loads, and no more. A
+   module of Qt that the window newly imports, or a plugin that it newly needs, joins the lists of the lock file, with
+   its licence read first; a new language needs Qt's own words for it there
+   ([packaging/README.md](../packaging/README.md#qt)). Its version is the core's: the build of the packages stops
+   when they differ.
 
 ### A model
 
@@ -141,6 +144,9 @@ and for ffmpeg. What else changes with them:
   The Windows build comes from a run in a private copy of the repository.
 - **nemo-speech:** the lock file, with its list of the DLLs beside it on Windows under `[windows]`, the licences of
   [packaging/licences/](../packaging/licences/), and the install from source in the README and in development.md.
+- **Qt for Python:** the version in `gui/pyproject.toml`, the two requirements files, and in the lock file the lists of
+  what is kept and the archives of its source; then the notices and SOURCES.txt of
+  [packaging/licences/qt/](../packaging/licences/qt/). [packaging/README.md](../packaging/README.md#qt) has the steps.
 - Then `git grep -n` the old version or commit, and read each place: WINDOWS_TEST.md and run_windows_tests.ps1 name the
   engines' files, and the tests' stand-ins, [fake_whisper_server.py](../core/tests/fake_whisper_server.py) and
   [fake_nemo_speech.py](../core/tests/fake_nemo_speech.py), copy what that version does. What says what happened with
@@ -149,7 +155,8 @@ and for ffmpeg. What else changes with them:
 
 ### Before a release
 
-- FFmpeg's security fixes, at <https://ffmpeg.org/security.html>.
+- FFmpeg's security fixes, at <https://ffmpeg.org/security.html>: for the ffmpeg built here, and for the one inside
+  Qt's package, which changes only with Qt's version.
 - A newer package of Microsoft's runtime: winget's public manifests of `Microsoft.VCRedist.2015+.x64`.
 - PLAN.md's section 11: what a release would claim, and nobody has verified.
 
@@ -158,12 +165,13 @@ and for ffmpeg. What else changes with them:
 [packaging/README.md](../packaging/README.md#handing-them-out) gives the commands. In this order:
 
 1. **The version.** It is the core's `__version__`, in
-   [core/src/local_transcribe/\_\_init\_\_.py](../core/src/local_transcribe/__init__.py). `git grep -n` with the old
-   version finds the other places: change those that name the coming version, such as the zip's name in WINDOWS_TEST.md,
-   and leave those that tell what an earlier one did. The golden files record the version: write them again (above).
-   Commit, then build, with every input in the downloads folder: the build stops at the launcher, and gives its new
-   sha256 (packaging/README.md, "A new version"). Write it with the version under `[launcher]` in the lock file, and
-   commit again.
+   [core/src/local_transcribe/\_\_init\_\_.py](../core/src/local_transcribe/__init__.py), and the window's, in
+   [gui/src/local_transcribe_gui/\_\_init\_\_.py](../gui/src/local_transcribe_gui/__init__.py), which must be the
+   same. `git grep -n` with the old version finds the other places: change those that name the coming version, such as
+   the zip's name in WINDOWS_TEST.md, and leave those that tell what an earlier one did. The golden files record the
+   version: write them again (above). Commit, then build, with every input in the downloads folder: the build stops at
+   the launchers, and gives their two new sha256 (packaging/README.md, "A new version"). Write them with the version
+   under `[launcher]` in the lock file, and commit again.
 2. **Build and try.** Push, let core.yml pass, and build from that commit: build_bundle.py refuses changes that are not
    committed, and a release's files must come from a commit that GitHub has. Try Linux's package with smoke_test.py,
    and Windows' on Windows (below). Keep the Windows zip that was tried.
@@ -175,7 +183,8 @@ and for ffmpeg. What else changes with them:
    If what it finds changes the texts, go back to step 3: a draft whose files must change is deleted and made again,
    from the same commit as its packages.
 5. **Publish** the draft on its page. **A published release is never changed:** no file replaced, none deleted. A
-   correction is a new version. The archives of ffmpeg's source stay beside the Windows package as long as it is there.
+   correction is a new version. The archives of ffmpeg's source, and of Qt's, stay beside the packages as long as
+   they are there.
 6. **Then point the README to the new version:** its links, the install of the Linux package, and whatever else names
    the version before, which `git grep -n` finds. Download every file without signing in to GitHub, and check it
    against `SHA256SUMS`.

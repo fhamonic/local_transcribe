@@ -3,13 +3,18 @@
     python3 packaging/smoke_test.py ARCHIVE --models DIR --work DIR
 
 It checks the archive against its bundle.json, unpacks it in a folder with a difficult name and moves it, runs the
-commands, the unit tests with the bundle's own Python, a transcription on the CPU, twice, and a voiceprint. On Windows,
-it says which copies of Microsoft's Visual C++ runtime the bundle's programs loaded, which must be the bundle's. Last,
-it checks that no file of the bundle changed. The first check that fails ends it, with exit code 1. The unit tests come
-from the repository this script is in, which must be at the bundle's commit. It needs git, and Python 3.10.12, 3.11.4 or
-newer, with pip and the standard library only; pytest is downloaded, unless --pytest gives a folder that holds it. The
-system must have what README.txt asks for, on Linux a Vulkan driver too, if only mesa-vulkan-drivers without a graphics
-card.
+commands, the unit tests with the bundle's own Python, a transcription on the CPU, twice, and a voiceprint. Then the
+window, without a screen: its tests with the bundle's own Qt, a video played, a voice named through the core it starts,
+and its launcher. On Windows, it says which copies of Microsoft's Visual C++ runtime the bundle's programs loaded, which
+must be the bundle's. Last, it checks that no file of the bundle changed. The first check that fails ends it, with exit
+code 1. The tests come from the repository this script is in, which must be at the bundle's commit. It needs git, and
+Python 3.10.12, 3.11.4 or newer, with pip and the standard library only; pytest is downloaded, unless --pytest gives a
+folder that holds it. The system must have what README.txt asks for, on Linux a Vulkan driver too, if only
+mesa-vulkan-drivers without a graphics card.
+
+With --on-screen, the window is shown on the screen that is there, as a user's is: on Linux this tries Qt's plugin for
+X11 or for Wayland, and the system's libraries that it asks for. It is for a screen that nobody looks at, such as
+xvfb-run's: the window comes and goes on it. The window's own tests never use a screen.
 
 With --without-vc-runtime, on Windows and as an administrator, all of it runs as on a computer where nobody installed
 Microsoft's runtime: it renames the runtime's DLLs in System32, and puts them back at the end. Only for a machine made
@@ -45,10 +50,71 @@ RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1
 RUNTIME_NAME = re.compile(r"(msvcp|vcruntime|vcomp|concrt)\d", re.IGNORECASE)  # numpy's renamed copy too
 SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 LOADER = not WINDOWS or (SYSTEM32 / "vulkan-1.dll").is_file()  # nemo-speech does not start without it, even for the CPU
+# Qt's player asks for Windows' Media Foundation, which not every Windows has: the N editions lack it until the Media
+# Feature Pack is installed
+PLAYER = not WINDOWS or (SYSTEM32 / "mfplat.dll").is_file()
+PERSON = "Quibbix"
+# Why a test of the window may be skipped on Windows, and nowhere else: what a stop is there, and an ffmpeg on the PATH
+WINDOW_SKIPS = ("a stop is Ctrl+C's signal there", "a stop ends the run at once there",
+                "ffmpeg, to make the clips, is not installed")
 WHERE = """import json
 from local_transcribe import __file__ as core, media, paths
 print(json.dumps({"core": core, "whisper-server": str(paths.whisper_server()), "nemo-speech": str(paths.nemo_speech()),
                   "ffmpeg": media.tool("ffmpeg"), "ffprobe": media.tool("ffprobe")}))"""
+
+
+# The window, built as its launcher builds it, on Qt's platform without a screen: it plays the video of the first
+# argument and, when the second is a transcribed file, gives its first voice the name of the third, as a user who
+# types it in the table. It prints what it saw. A box that waits for a click would wait for ever: a timer ends it.
+WINDOW = """import json, os, sys, time
+from pathlib import Path
+from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtWidgets import QApplication
+from local_transcribe_gui import app as starter, runs, theme, window_settings
+from local_transcribe_gui.main_window import MainWindow
+from local_transcribe_gui.voices_panel import NAME
+
+seen = {"core": runs.CORE}
+
+def end(code):
+    print("SEEN " + json.dumps(seen), flush=True)
+    os._exit(code)
+
+def wait(seconds, done):
+    limit = time.monotonic() + seconds
+    while time.monotonic() < limit and not done():
+        app.processEvents()
+        time.sleep(0.01)
+    return bool(done())
+
+app = QApplication([])
+QTimer.singleShot(240000, lambda: end(3))
+seen["language"] = starter.speak(app, "fr")
+seen["cancel"] = QCoreApplication.translate("QPlatformTheme", "Cancel")
+theme.apply(app)
+window = MainWindow(window_settings.read()[0])
+window.resize(1280, 800)
+window.show()
+window.add([Path(sys.argv[1])])
+media = window.player.media
+wait(30, lambda: media.duration() > 0)
+window.player.toggle()
+wait(30, lambda: media.position() >= 1000)
+frame = window.player.picture.videoSink().videoFrame()
+seen.update(duration=media.duration(), position=media.position(), error=media.errorString(),
+            picture=[frame.width(), frame.height()] if frame.isValid() else None)
+window.player.toggle()
+if sys.argv[2]:
+    window.add([Path(sys.argv[2])])
+    seen["voices"] = window.voices.table.rowCount()
+    if seen["voices"]:
+        window.voices.table.item(0, NAME).setText(sys.argv[3])
+        seen["started"] = wait(10, lambda: window.naming is not None)
+        seen["ended"] = wait(120, lambda: window.naming is None)
+        seen["named"] = window.voices.table.item(0, NAME).text()
+        seen["status"] = window.status.text()
+end(0)
+"""
 
 
 class Failed(Exception):
@@ -108,8 +174,8 @@ def heed_hangup() -> None:
 class Bundle:
     """The bundle unpacked in `work`, and the environment of a user who has set nothing but where data and models go."""
 
-    def __init__(self, archive: Path, top: str, description: dict, work: Path, models: Path):
-        self.description, self.work = description, work
+    def __init__(self, archive: Path, top: str, description: dict, work: Path, models: Path, on_screen: bool = False):
+        self.description, self.work, self.on_screen = description, work, on_screen
         first = work / "unpacked"
         if zipfile.is_zipfile(archive):
             with zipfile.ZipFile(archive) as z:
@@ -128,6 +194,7 @@ class Bundle:
                     raise
                 time.sleep(wait)
         self.launcher = self.root / ("local-transcribe.exe" if WINDOWS else "local-transcribe")
+        self.window = self.root / ("local-transcribe-gui.exe" if WINDOWS else "local-transcribe-gui")
         self.python = self.root / ("runtime/python/python.exe" if WINDOWS else "runtime/python/bin/python3.12")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LT_", "PYTHON", "LD_"))}
         self.env.update(LT_DATA_DIR=str(work / "data"), LT_MODELS_DIR=str(models))
@@ -203,13 +270,16 @@ def check_commands(b: Bundle) -> None:
     check("voiceprints: on the CPU, with onnxruntime" in said, "devices finds the voiceprints' packages", said)
 
 
-def check_unit_tests(b: Bundle, pytest: Path | None) -> None:
+def downloaded_pytest(b: Bundle) -> Path:
+    pytest = b.work / "pytest"
+    b.run(Path(sys.executable), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-deps",
+          "--require-hashes", "--target", str(pytest), "-r", str(REPOSITORY / "packaging/requirements-tests.lock"),
+          env=dict(os.environ))
+    return pytest
+
+
+def check_unit_tests(b: Bundle, pytest: Path) -> None:
     """The suite, with the bundle's Python and core: no other local_transcribe is within its reach."""
-    if pytest is None:
-        pytest = b.work / "pytest"
-        b.run(Path(sys.executable), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-deps",
-              "--require-hashes", "--target", str(pytest), "-r", str(REPOSITORY / "packaging/requirements-tests.lock"),
-              env=dict(os.environ))
     core = b.work / "core"
     shutil.copytree(REPOSITORY / "core/tests", core / "tests", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(REPOSITORY / "core/pyproject.toml", core)
@@ -289,6 +359,108 @@ def check_voiceprint(b: Bundle) -> None:
         check("Zorblat" in b.run(b.launcher, "voices", "list"), "a voiceprint is made and kept", said)
 
 
+def window_env(b: Bundle, data: str, on_screen: bool = False) -> dict:
+    """The user's environment for the window, its data apart. Unless it goes on the screen, nobody sees it: Qt's own
+    platform without a screen."""
+    platform = {} if on_screen else {"QT_QPA_PLATFORM": "offscreen"}
+    return {**b.env, **platform, "LT_DATA_DIR": str(b.work / data)}
+
+
+def check_window_tests(b: Bundle, pytest: Path) -> None:
+    """The window's tests, with the bundle's Python and Qt: what they use of Qt, the bundle holds."""
+    gui = b.work / "gui"
+    shutil.copytree(REPOSITORY / "gui/tests", gui / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(REPOSITORY / "gui/pyproject.toml", gui)
+    env = window_env(b, "window tests' data")
+    env.update(PYTHONPATH=str(pytest), PYTHONDONTWRITEBYTECODE="1")
+    said = b.run(b.python, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", cwd=gui, env=env, minutes=10)
+    last = said.rstrip().splitlines()[-1]
+    skipped = re.findall(r"^SKIPPED \[\d+\] \S+: (.*)$", said, re.M)
+    unexpected = [why for why in skipped if not (WINDOWS and why in WINDOW_SKIPS)]
+    check(re.match(r"\d+ passed(, \d+ skipped)?( in |, \d+ warning)", last) and not unexpected,
+          f"the window's tests: {last}", said[-3000:])
+
+
+def a_video(b: Bundle) -> Path:
+    """Four seconds of grey that grows lighter, with the fixture's sound, made by the ffmpeg the core uses: MPEG-4
+    video and AAC, which any ffmpeg writes."""
+    folder = b.work / "fenêtre & 窓"
+    folder.mkdir()
+    frames, video = folder / "frames.raw", folder / "four seconds.mp4"
+    frames.write_bytes(b"".join(bytes([40 + 2 * n]) * (320 * 240) + bytes([128]) * (320 * 240 // 2)
+                                for n in range(100)))
+    ffmpeg = b.root / "engines/ffmpeg/ffmpeg.exe" if WINDOWS else Path(shutil.which("ffmpeg") or "ffmpeg")
+    b.run(ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-r", "25", "-i",
+          str(frames), "-i", str(REPOSITORY / "core/tests/fixtures/two_voices.mp3"), "-map", "0:v", "-map", "1:a",
+          "-t", "4", "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", str(video))
+    frames.unlink()
+    return video
+
+
+def check_window(b: Bundle) -> None:
+    """The window as the launcher starts it: it speaks French with Qt's own words, plays a video, and names a voice of
+    the transcription above through the core it starts, which must be the bundle's."""
+    transcribed = b.work / "vidéo & 日本/two_voices.mp3"
+    said = b.run(b.python, "-I", "-B", "-c", WINDOW, str(a_video(b)), str(transcribed) if LOADER else "", PERSON,
+                 env=window_env(b, "window's data", b.on_screen))
+    mine = [line[5:] for line in said.splitlines() if line.startswith("SEEN ")]  # Qt and FFmpeg write lines too
+    check(len(mine) == 1, "the window says what it saw", said[-3000:])
+    seen = json.loads(mine[0])
+    check(seen["core"] == [str(b.python), "-I", "-B", "-m", "local_transcribe"],
+          "the window starts the core with the bundle's Python, apart from the user's own", str(seen["core"]))
+    check((seen["language"], seen["cancel"]) == ("fr", "Annuler"), "in French, Qt's own words are French too", said)
+    if not PLAYER:
+        print("NOT TRIED: playing a video, which needs Windows' Media Foundation", flush=True)
+    else:
+        check(seen["duration"] > 3000 and seen["position"] >= 1000 and seen["picture"] == [320, 240],
+              f"it plays a video: {seen['position']} ms of {seen['duration']}, pictures of "
+              f"{seen['picture'] and 'x'.join(map(str, seen['picture']))}", said)
+    if not LOADER:
+        print("NOT TRIED: naming a voice in the window, without speakers", flush=True)
+        return
+    subtitles = (transcribed.parent / "two_voices.mp3.transcript/two_voices.srt").read_text(encoding="utf-8")
+    check(seen.get("voices") == 2 and seen.get("started") and seen.get("ended") and seen.get("named") == PERSON
+          and PERSON in subtitles, f"a name typed in the window's table is in the subtitles: {PERSON}", said)
+
+
+def bundles_files_in(process: subprocess.Popen, root: Path) -> set[str]:
+    """The names of the bundle's files that a process, or on Windows the programs it started, has loaded."""
+    if WINDOWS:
+        return {dll.name.lower() for program, dll in loaded(root) if dll.is_relative_to(root)}
+    try:
+        lines = Path(f"/proc/{process.pid}/maps").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return set()
+    return {line.rsplit("/", 1)[-1] for line in lines if str(root) in line}
+
+
+def check_window_starts(b: Bundle) -> None:
+    """What the user starts: the window's launcher. It is still there after a while, with Qt's plugin for the screen, or
+    for none, loaded from the bundle; then it is ended."""
+    platforms = {"qoffscreen.dll"} if WINDOWS else {"libqoffscreen.so"}
+    if b.on_screen:
+        platforms = {"qwindows.dll"} if WINDOWS else {"libqxcb.so", "libqwayland.so"}
+    process = subprocess.Popen([str(b.window)], env=window_env(b, "window's data", b.on_screen), cwd=b.work,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        limit = time.monotonic() + 120
+        while time.monotonic() < limit and process.poll() is None and not platforms & bundles_files_in(process, b.root):
+            time.sleep(0.5)
+        time.sleep(5)  # what fails once Qt is loaded has failed by now
+        found = platforms & bundles_files_in(process, b.root)
+        check(process.poll() is None and found,
+              f"{b.window.name} starts the window, which stays, with the bundle's Qt: {', '.join(sorted(found))}",
+              f"exit code {process.poll()}; of the bundle, loaded: {sorted(bundles_files_in(process, b.root))}")
+    finally:
+        if WINDOWS:  # the launcher, and the pythonw.exe it waits for
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+        else:
+            process.terminate()
+        said = process.communicate(timeout=60)[0].decode("utf-8", "replace")
+    if said.strip():
+        print(said.rstrip(), flush=True)
+
+
 @contextlib.contextmanager
 def without_runtime(b: Bundle):
     """Microsoft's runtime out of System32, as on a computer where nobody installed it."""
@@ -306,8 +478,8 @@ def without_runtime(b: Bundle):
             (SYSTEM32 / f"{name}.away").rename(SYSTEM32 / name)
 
 
-def loaded_runtimes(root: Path) -> set[tuple[Path, Path]]:
-    """(program, DLL) for each copy of Microsoft's runtime that a program of the bundle has loaded at this moment."""
+def loaded(root: Path) -> set[tuple[Path, Path]]:
+    """(program, DLL) for each DLL that a program of the bundle has loaded at this moment."""
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.OpenProcess.restype = ctypes.c_void_p
     ids, size = (ctypes.c_uint32 * 8192)(), ctypes.c_uint32()
@@ -328,10 +500,14 @@ def loaded_runtimes(root: Path) -> set[tuple[Path, Path]]:
             count = min(size.value, ctypes.sizeof(modules)) // ctypes.sizeof(ctypes.c_void_p)
             program = path(process, modules[0])
             if program.is_relative_to(root):
-                found |= {(program, dll) for dll in (path(process, m) for m in modules[1:count])
-                          if RUNTIME_NAME.match(dll.name)}
+                found |= {(program, path(process, m)) for m in modules[1:count]}
         kernel32.CloseHandle(process)
     return found
+
+
+def loaded_runtimes(root: Path) -> set[tuple[Path, Path]]:
+    """(program, DLL) for each copy of Microsoft's runtime that a program of the bundle has loaded at this moment."""
+    return {(program, dll) for program, dll in loaded(root) if RUNTIME_NAME.match(dll.name)}
 
 
 @contextlib.contextmanager
@@ -358,7 +534,8 @@ def watched_runtimes(b: Bundle):
              if not dll.is_relative_to(b.root) and (program.parent / dll.name).is_file()]
     check(not wrong, "every copy of Microsoft's runtime that the bundle also has was loaded from the bundle",
           "\n".join(wrong))
-    expected = {"python.exe": "msvcp140_1.dll", "whisper-server.exe": "vcomp140.dll"}
+    # pythonw.exe is the window that the launcher starts: only Qt's Gui library asks for msvcp140_2.dll
+    expected = {"python.exe": "msvcp140_1.dll", "whisper-server.exe": "vcomp140.dll", "pythonw.exe": "msvcp140_2.dll"}
     if LOADER:
         expected["nemo-speech.exe"] = "vcomp140.dll"
     names = {(program.name.lower(), dll.name.lower()) for program, dll in seen}
@@ -373,6 +550,8 @@ def main() -> int:
     p.add_argument("--models", type=Path, required=True, help="the models folder; those missing are downloaded (1 GB)")
     p.add_argument("--work", type=Path, required=True, help="a new folder for the test, which is left there")
     p.add_argument("--pytest", type=Path, help="a folder that holds pytest, instead of downloading it")
+    p.add_argument("--on-screen", action="store_true", help="show the window on the screen that is there, one that "
+                                                            "nobody looks at, instead of on none")
     p.add_argument("--without-vc-runtime", action="store_true", help="take Microsoft's Visual C++ runtime out of "
                                                                      "System32 meanwhile (Windows, administrator, on "
                                                                      "a machine to be thrown away)")
@@ -392,14 +571,18 @@ def main() -> int:
         args.work.mkdir(parents=True, exist_ok=True)
         check(not any(args.work.iterdir()), "the work folder is empty", str(args.work))
         args.models.mkdir(parents=True, exist_ok=True)
-        b = Bundle(args.archive, top, description, args.work.resolve(), args.models.resolve())
+        b = Bundle(args.archive, top, description, args.work.resolve(), args.models.resolve(), args.on_screen)
         nothing = contextlib.nullcontext()
         with without_runtime(b) if args.without_vc_runtime else nothing, watched_runtimes(b) if WINDOWS else nothing:
+            pytest = args.pytest.resolve() if args.pytest else downloaded_pytest(b)
             check_engines(b)
             check_commands(b)
-            check_unit_tests(b, args.pytest and args.pytest.resolve())
+            check_unit_tests(b, pytest)
             check_transcription(b)
             check_voiceprint(b)
+            check_window_tests(b, pytest)
+            check_window(b)
+            check_window_starts(b)
         b.check_unchanged()
     except Failed as e:
         print(f"FAILED: {e}", flush=True)

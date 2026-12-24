@@ -10,8 +10,8 @@ those files. If you do not accept them, do not use this package.
 Copyright (c) Microsoft Corporation. All rights reserved.
 
 - engines\whisper: msvcp140.dll, vcomp140.dll, vcruntime140.dll, vcruntime140_1.dll (version 14.52.37029.0)
-- runtime\python: msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll (14.52.37029.0; the last two are
-  here in place of the older ones that Python's own package has)
+- runtime\python: msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, vcruntime140.dll, vcruntime140_1.dll (14.52.37029.0;
+  the last two are here in place of the older ones that Python's own package has)
 - runtime\python\Lib\site-packages\numpy.libs: msvcp140-<letters and digits>.dll (14.40.33810.0, as numpy ships it:
   renamed, its contents unchanged)
 - engines\nemo\bin: concrt140.dll, msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll, msvcp140_atomic_wait.dll,
@@ -50,9 +50,9 @@ liable for any damage. Microsoft does not support local-transcribe.
 5. NOTHING ELSE IS LIMITED
 
 These terms are only for the files in section 1. They take nothing from the rights that the other licences in this
-package give you: the Apache License 2.0 for local-transcribe, and the LGPL for ffmpeg, which you may modify, and
-reverse engineer to debug your changes. onnxruntime, in runtime\python\Lib\site-packages, is Microsoft's too, but it is
-free software, under the MIT licence (licences\onnxruntime).
+package give you: the Apache License 2.0 for local-transcribe, and the LGPL for ffmpeg and for Qt, which you may modify,
+and reverse engineer to debug your changes. onnxruntime, in runtime\python\Lib\site-packages, is Microsoft's too, but it
+is free software, under the MIT licence (licences\onnxruntime).
 
 6. YOUR OWN PROGRAMS
 
