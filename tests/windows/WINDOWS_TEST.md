@@ -858,7 +858,7 @@ Expected:
 **8.11. The Windows bundle, by script (W11 to W18).** The bundle is the zip that a user downloads: the program with its own Python, its own engines, its own ffmpeg, and the DLLs of Microsoft's that they need. The script runs everything through it: the tests, the checks of sections 7 and 8, and those below. What an earlier session installed in `C:\m0` (the venv, the core, the engines, ffmpeg) is neither used nor changed. Only W17 uses it, to compare.
 
 **Before.** In the shared folder, each with its line in `SHA256SUMS.txt`:
-- the bundle's zip, such as `local-transcribe-0.2.0-windows-x64.zip`;
+- the bundle's zip, such as `local-transcribe-0.3.0-windows-x64.zip`;
 - `core.zip`, of the bundle's own commit: here it only gives the tests;
 - `pytest.zip`, if there is one: the program that runs the tests. Without it, the script downloads pytest with the installed Python 3.12 (section 7, step 1);
 - the models and `audio\sample12.wav`, as in section 1. Those already in `C:\m0` are not copied again.
@@ -868,7 +868,7 @@ The script itself, `run_windows_tests.ps1`, is of the same commit, and needs no 
 **The command.** Close the other programs, above all those that use the graphics card. Open "Windows PowerShell" from the Start menu, not as administrator. Paste this line, with the shared folder's drive letter and the zip's name:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.3.0-windows-x64.zip
 ```
 
 It takes about 10 minutes when the models are in `C:\m0` already. Do not touch the computer meanwhile: windows open and close by themselves. The script asks Windows not to go to sleep, and to open no error box for the programs it starts, since a box waits for a click. It goes on after a check that fails. It stops early only when nothing else could work: the zip is absent, damaged or cannot be unpacked, or the disk is full. It then says so in one sentence.
@@ -900,7 +900,7 @@ W11 also prints the version of each of Microsoft's DLLs, in `System32` and in th
 - `never seen at work`: the program ended between two looks, and nothing is known of it. Run the step alone.
 - `10 s after the program ended`: something still held the file that the program's words go to. If one of the bundle's programs is named after it, that program was left running: a fault of the core. If it says `nothing`, run the step alone.
 
-To run some steps alone, add `-Only` and their names, as in section 0. The bundle stays unpacked in `C:\m0\bundle`, so `files` and `setup` are not needed again: `-Bundle local-transcribe-0.2.0-windows-x64.zip -Only w11,copy`.
+To run some steps alone, add `-Only` and their names, as in section 0. The bundle stays unpacked in `C:\m0\bundle`, so `files` and `setup` are not needed again: `-Bundle local-transcribe-0.3.0-windows-x64.zip -Only w11,copy`.
 
 **On 2026-12-16** the bundle of version 0.2.0, of commit `c911998`, ran on the RX 7900 GRE machine: Windows 11 Home 25H2 (build 26200.9974), AMD's driver 32.0.32029.2010, Smart App Control off, Microsoft's DLLs of version 14.51.36247 in `System32`. Every step was `OK`, in 10 minutes.
 - W11: the bundle's programs loaded 13 copies of Microsoft's DLLs, each from its own folder: 14.52.37029 for Python and whisper-server, 14.44.35211 for nemo-speech, 14.40.33810 for numpy.
@@ -935,7 +935,7 @@ Everything is in `C:\m0\byhand`: the zip, marked as a browser marks a download, 
 
 ```powershell
 cd C:\m0\byhand\checked
-Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256SUMS
+Select-String (Get-FileHash local-transcribe-0.3.0-windows-x64.zip).Hash SHA256SUMS
 ```
 
 **W20. The window closed.** Do this one even if you skip the next. Delete the folder `long.wav.transcript` if it is there, since the program would reuse it, and drop `long.wav`. Once the window says `transcribing` with a number above 0%, close it with its X: at 0%, the graphics card may not have begun. Open Task Manager, Details: after 5 seconds, there is no `whisper-server.exe` and no `python.exe` of the bundle's. Drop the file again: it ends without an error.
@@ -950,14 +950,14 @@ Select-String (Get-FileHash local-transcribe-0.2.0-windows-x64.zip).Hash SHA256S
 6. Choose again what you wrote down.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip -Only w12,copy
+powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.3.0-windows-x64.zip -Only w12,copy
 ```
 
 **The download of the models.** In the other checks, the models are always there. In a new PowerShell window, with the network on, run these lines. They download about 1 GB into `C:\m0\byhand\first`:
 
 ```powershell
 $env:LT_DATA_DIR = 'C:\m0\byhand\first'
-C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
+C:\m0\bundle\local-transcribe-0.3.0-windows-x64\local-transcribe.exe transcribe C:\m0\byhand\second.mp3 -o C:\m0\byhand\first\project --model large-v3-turbo-q8_0
 ```
 
 Expected: `downloading` with a number that climbs to 100%, for `large-v3-turbo-q8_0` and `nemotron-3-diarization-q8_0`, and a transcription without an error. `silero-v6.2.0` comes first, but it is small, and the next one's line covers its own at once. Close that window at the end: the first line holds for it alone.
@@ -967,14 +967,14 @@ Expected: `downloading` with a number that climbs to 100%, for `large-v3-turbo-q
 ```
 set LT_DATA_DIR=C:\m0\byhand\data
 set LT_MODELS_DIR=C:\m0\models
-C:\m0\bundle\local-transcribe-0.2.0-windows-x64\local-transcribe.exe voices add Zorblat --project C:\m0\out\w11 --speaker A
+C:\m0\bundle\local-transcribe-0.3.0-windows-x64\local-transcribe.exe voices add Zorblat --project C:\m0\out\w11 --speaker A
 ```
 
 The last line starts with `to name it there:`. Paste what follows these words, in the same window. Expected: a line with the words and the sentences, and no error. From a folder whose name holds a space or an accent, the printed command starts with `& "` and is for PowerShell only: cmd.exe refuses it.
 
 **W22. Signing out.** Delete `long.wav.transcript` and drop `long.wav` once more. Once it says `transcribing` with a number above 0%, write the number down, sign out of Windows, then in again. Open Task Manager, Details, and sort by name. Expected: no line `whisper-server.exe`, and the next drop works.
 
-**A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe-0.2.0-windows-x64\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
+**A profile on a shortcut**, if there is time left. In PowerShell, run `C:\m0\byhand\<the extracted folder>\local-transcribe-0.3.0-windows-x64\local-transcribe.exe settings --profile podcast`. Make a shortcut to that `local-transcribe.exe`, and add ` transcribe --profile podcast` at the end of its target, in its Properties. Drop `second.mp3` on the shortcut. Expected: the first line is `profile podcast, from ...`. This was never tried: no page for users may promise it before.
 
 **On 2026-12-16** these checks were done on the same computer, with the zip of the shared folder and not the marked one.
 - As expected: the file dropped, then dropped again; two files together; the program opened inside the zip; no threat for Defender, whose history is not noted. Extract All took 41 seconds, and put the program two folders deep.

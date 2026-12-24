@@ -56,7 +56,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Only files,setup,unit,engine,w1,copy
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.2.0-windows-x64.zip
+    powershell -NoProfile -ExecutionPolicy Bypass -File E:\local_transcribe_windows\run_windows_tests.ps1 -Bundle local-transcribe-0.3.0-windows-x64.zip
 #>
 param(
     [string]$Share = '',

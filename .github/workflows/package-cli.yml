@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The draft release's tag, such as v0.2.0
+        description: The draft release's tag, such as v0.3.0
         required: true
 
 permissions:

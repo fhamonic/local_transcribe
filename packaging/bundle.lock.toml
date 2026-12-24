@@ -425,9 +425,9 @@ shiboken6 = ["__init__.py", "_config.py", "_git_shiboken_module_version.py", "Sh
 # local-transcribe.exe (sha256) and local-transcribe-gui.exe (window_sha256). The core's version is written in the
 # programs, so each version has its own two: the build prints them when they differ.
 [launcher]
-version = "0.2.0"
-sha256 = "8b772425a8d728c1803e6c21db9d045564e0af1d1c39d95ab0aeb4235be03056"
-window_sha256 = "186938ab282402ef0d74345fadd16a1ad49e5ca847b346534133cd3d4cc0e449"
+version = "0.3.0"
+sha256 = "e32a80c044957f233162ef67d652a8c4a798486cd1c608a1d117c89240070ca4"
+window_sha256 = "620dd0a0ea6d39661b6da88456f81bfdc84500fb7a16a32813f1ea26c4617c91"
 
 # What the files of the Windows bundle are held to
 [windows]
