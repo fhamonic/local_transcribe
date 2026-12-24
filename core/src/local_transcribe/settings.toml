@@ -224,6 +224,32 @@ twin_min_score = 0.6
 # 1, it never does. From 0 to 1.
 twin_max_overlap_share = 0.1
 
+[spellings]
+
+# Names and terms that Whisper writes wrong, each with how to write it: on the left the form the
+# subtitles show, on the right the form they should show, both in double quotes. One entry a line:
+#
+#   "Trellem" = "Trellum"
+#   "le van" = "levain"
+#
+# The subtitles and the text of a video are written with them at its next run, `name` included.
+# Nothing is transcribed again, and an entry taken away brings back what was heard. A form is found
+# as it is written here, capitals included, and only whole: "Trellem" is corrected in "d'Trellem,"
+# and not in "Trellems" or "trellem". A form heard in several words is written here with its
+# spaces. A form written in several words stays on one line of a subtitle: it may have half a line
+# at most (max_line). It ends with no . ? ! or …: the mark after the form heard is kept.
+#
+# Try a prompt first (prompt, under [transcribe]): with a name in it, Whisper may write the name
+# itself. This list corrects what a prompt leaves, and stands in for one where a prompt costs too
+# much speech. It replaces without asking: a run says how many times it wrote each form, so that a
+# common word put here by mistake shows by its count. On a 12-minute French sample transcribed
+# without a prompt, 13 entries, one for each wrong form, were written in 28 places: a name that
+# Whisper wrote five ways and six terms were then right everywhere, and no other word changed.
+#
+# The entries of the data folder's settings.toml, of a profile and of a video's own file add up. A
+# later file changes an entry by giving the same form heard, and takes one back by writing the form
+# as it is heard: "Trellem" = "Trellem". There is no entry by default.
+
 # Not here, on purpose:
 #   - the rest of how Whisper is asked to transcribe, and nemo-speech's preset: some must stay as
 #     they are for the word times, and no measurement calls for another value of the others;

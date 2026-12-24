@@ -177,7 +177,7 @@ def test_a_bom_crlf_line_ends_and_empty_sections_are_read(tmp_path):
     ("colour = 1\n", "colour = 1 is outside a section: it goes under one of [transcribe], [speakers], [subtitles], "
                      "[text] and [voices]"),
     ("[speaker]\nname = \"A {letter}\"\n", "unknown section [speaker]: the sections are [transcribe], [speakers], "
-                                           "[subtitles], [text] and [voices]"),
+                                           "[subtitles], [text], [voices] and [spellings]"),
     ("[subtitles]\nmax_lines = 2\n", "unknown setting max_lines in [subtitles]: the settings of [subtitles] are "
                                      "max_line, min_cue_ms and max_cue_ms"),
     ("[speakers]\nmax_line = 30\n", "unknown setting max_line in [speakers] (max_line goes under [subtitles]): the "
@@ -594,3 +594,162 @@ def test_set_in_gives_none_for_a_file_that_would_not_read_back_as_the_values():
     # Checked first, a whole number given where any number goes is written as the settings hold it
     lead = settings.profile("p", {"voices": {"name_min_lead": 0}}).values
     assert settings.set_in("[voices]\n# name_min_lead = 0.1\n", lead) == "[voices]\nname_min_lead = 0.0\n"
+
+
+LIST = '[spellings]\n"Trellem" = "Trellum"\n"Quibix" = "Quibbix"\n"le van" = "levain"\n'
+
+
+def test_the_spelling_lists_of_the_files_add_up_and_a_later_file_changes_an_entry_or_takes_it_back(tmp_path):
+    chosen = load(tmp_path, user=LIST, project='[subtitles]\nmax_line = 36\n[spellings]\n"Quibix" = "Quibbyx"\n'
+                                               '"Zorblatt" = "Zorblat"\n"le van" = "le van"\n')
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    assert chosen.settings.spellings == {"Trellem": "Trellum", "Quibix": "Quibbyx", "le van": "le van",
+                                         "Zorblatt": "Zorblat"}
+    assert settings.spellings(chosen) == [("Trellem", "Trellum", user), ("Quibix", "Quibbyx", project),
+                                          ("le van", "le van", project), ("Zorblatt", "Zorblat", project)]
+    # The list is no setting: its keys are the user's
+    assert chosen.changed() == [("subtitles.max_line", 36, project)]
+    assert [row.name for row in settings.view(chosen)] == list(settings.flat(settings.DEFAULTS))
+    assert settings.recorded(chosen.settings)["spellings"] == chosen.settings.spellings
+    # Without an entry, a project.json says nothing of it: one made before there was a list stays as it is
+    assert settings.DEFAULTS.spellings == {} and "spellings" not in settings.recorded(settings.DEFAULTS)
+    assert "spellings" not in settings.recorded(load(tmp_path, user="[spellings]\n", project="").settings)
+
+
+def test_a_form_is_read_in_one_form_whatever_its_spaces_and_the_form_of_its_accents(tmp_path):
+    chosen = load(tmp_path, user='[spellings]\n" le  van\\t" = " le\\nvain "\n"e\u0301te\u0301" = "E\u0301te\u0301"\n'
+                                 'Trellem = "Trellum"\n')
+    assert chosen.settings.spellings == {"le van": "le vain", "été": "Été", "Trellem": "Trellum"}
+
+
+@pytest.mark.parametrize("content, message", [
+    ('[spellings]\n"Trellem" = 5\n', '[spellings] "Trellem" = 5: text in double quotes is wanted, the form to write'),
+    ('[spellings]\n"Trellem" = ["Trellum"]\n', '[spellings] "Trellem" = an array: text in double quotes is wanted'),
+    ('[spellings]\nSt.Zorblat = "Saint-Zorblat"\n', '[spellings] St: a form heard with a dot or a space in it goes in '
+                                                    'double quotes, as "St. Zorblat" = "Saint-Zorblat"'),
+    ('[spellings]\nle van = "levain"\n', "(at line 2, column 4); text goes in double quotes, numbers without them"),
+    ('[spellings]\n"" = "Trellum"\n', '[spellings] "" = "Trellum": the form heard: nothing is between the quotes'),
+    ('[spellings]\n"..." = "Trellum"\n', '[spellings] "..." = "Trellum": the form heard: it holds no letter and no '
+                                         "digit"),
+    ('[spellings]\n"Trellem" = " "\n', '[spellings] "Trellem" = "": the form to write: nothing is between the quotes'),
+    ('[spellings]\n"Dr" = "Dr."\n', '[spellings] "Dr" = "Dr.": the form to write may not end with . ? ! or …: the mark '
+                                    "after the form heard is kept as it is"),
+    (f'[spellings]\n"{"x" * 101}" = "Trellum"\n', f'[spellings] "{"x" * 57}..." = "Trellum": the form heard has 101 '
+                                                  "characters: it may have 100 at most"),
+    ('spellings = "Trellum"\n', 'spellings = "Trellum" is outside a section: it goes under one of [transcribe]'),
+])
+def test_a_spelling_list_that_cannot_be_used_is_refused_with_its_path_and_its_entry(tmp_path, content, message):
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, project=content)
+    assert str(e.value).startswith(f"{tmp_path / 'project/settings.toml'}: ")
+    assert message in str(e.value)
+
+
+def test_a_form_to_write_takes_half_a_line_at_most_unless_it_takes_an_entry_back(tmp_path):
+    user, project = tmp_path / "data/settings.toml", tmp_path / "project/settings.toml"
+    half, more = "Trellum-Zorblat-Quibb", "Trellum-Zorblat-Quibbi"  # 21 characters, half of 42, and 22
+    assert load(tmp_path, user=f'[spellings]\n"TZQ" = "{half}"\n').settings.spellings == {"TZQ": half}
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, user=f'[spellings]\n"TZQ" = "{more}"\n')
+    assert str(e.value) == (f'{user}: [spellings] "TZQ" = "{more}" with subtitles.max_line = 42: the form to write '
+                            "may have 21 characters at most (half a line), it has 22")
+    # A width set by another file: both are named
+    with pytest.raises(SettingsError) as e:
+        load(tmp_path, user=f'[spellings]\n"TZQ" = "{half}"\n', project="[subtitles]\nmax_line = 33\n")
+    assert str(e.value) == (f'{user} and {project}: [spellings] "TZQ" = "{half}" with subtitles.max_line = 33: the '
+                            "form to write may have 16 characters at most (half a line), it has 21")
+    # Written as it is heard, a form is not written at all: it takes back an entry, however long
+    back = load(tmp_path, user=f'[spellings]\n"{more}" = "TZQ"\n', project=f'[spellings]\n"{more}" = "{more}"\n')
+    assert settings.spellings(back) == [(more, more, project)]
+
+
+@pytest.mark.parametrize("which", [settings.EVERY, settings.PROFILE, settings.VIDEO])
+def test_the_template_explains_the_spelling_list_and_holds_no_entry(tmp_path, which):
+    template = settings.template(which)
+    assert load(tmp_path, project=template).settings.spellings == {}
+    explained = template[template.index("\n[spellings]\n"):]
+    assert '\n#   "Trellem" = "Trellum"\n' in explained and "There is no entry by default.\n" in explained
+    # An example with its "#   " taken away is an entry
+    chosen = load(tmp_path, project=template.replace('#   "le van" = "levain"', '"le van" = "levain"'))
+    assert chosen.settings.spellings == {"le van": "levain"} and chosen.changed() == []
+
+
+def test_spelt_writes_an_entry_after_the_explanation_then_after_the_last_one_and_takes_it_out_again():
+    template = settings.template(settings.VIDEO)
+    last = "# as it is heard: \"Trellem\" = \"Trellem\". There is no entry by default.\n"
+    assert template.count(last + "\n# Not here, on purpose:\n") == 1
+    one = settings.spelt(template, "Trellem", "Trellum")
+    assert one == template.replace(last, last + '\n"Trellem" = "Trellum"\n')
+    two = settings.spelt(one, 'le "van"', "C:\\levain")
+    assert two == template.replace(last, last + '\n"Trellem" = "Trellum"\n"le \\"van\\"" = "C:\\\\levain"\n')
+    changed = settings.spelt(two, "Trellem", "Trélum")
+    assert changed == template.replace(last, last + '\n"Trellem" = "Trélum"\n"le \\"van\\"" = "C:\\\\levain"\n')
+    assert settings.spelt(changed, "Trellem", "Trélum") == changed
+    assert settings.spelt(two, 'le "van"', None) == one
+    # The last one taken out, the file is as it was; and so with nothing to take out
+    assert settings.spelt(one, "Trellem", None) == template == settings.spelt(template, "Trellem", None)
+
+
+@pytest.mark.parametrize("text, heard, to_write, new", [
+    ("", "Trellem", "Trellum", '[spellings]\n"Trellem" = "Trellum"\n'),
+    # Notepad leaves the last line without its end
+    ("[subtitles]\nmax_line = 40", "Trellem", "Trellum", '[subtitles]\nmax_line = 40\n\n[spellings]\n"Trellem" = '
+                                                         '"Trellum"\n'),
+    ('[spellings]\r\n"Quibix" = "Quibbix"', "Trellem", "Trellum", '[spellings]\r\n"Quibix" = "Quibbix"\r\n"Trellem" = '
+                                                                  '"Trellum"\r\n'),
+    ("[spellings]", "Trellem", "Trellum", '[spellings]\n"Trellem" = "Trellum"\n'),
+    # Before another section, and under a header that has a comment and no explanation
+    ('[spellings]  # names\n"Quibix" = "Quibbix"\n\n[text]\n', "Trellem", "Trellum",
+     '[spellings]  # names\n"Quibix" = "Quibbix"\n"Trellem" = "Trellum"\n\n[text]\n'),
+    ("[spellings]\n\n[text]\nparagraph_max_ms = 1000\n", "Trellem", "Trellum",
+     '[spellings]\n"Trellem" = "Trellum"\n\n[text]\nparagraph_max_ms = 1000\n'),
+    # The header alone reads as a key of that name
+    ("[spellings]\n", "spellings", "Spellings", '[spellings]\n"spellings" = "Spellings"\n'),
+    # A hand's entry: without quotes, with a comment after it, twice in two forms of its accents
+    ('[spellings]\nTrellem = "Trellum"  # the baker\n"Quibix" = "Quibbix"\n', "Trellem", "Trélum",
+     '[spellings]\n"Trellem" = "Trélum"\n"Quibix" = "Quibbix"\n'),
+    ('[spellings]\n"e\u0301te\u0301" = "x"\n"Quibix" = "Quibbix"\n"été" = "y"\n', "été", "Été",
+     '[spellings]\n"été" = "Été"\n"Quibix" = "Quibbix"\n'),
+    ('[spellings]\n# the bakers\n"Trellem" = "Trellum"\n\n"Quibix" = "Quibbix"\n', "Trellem", None,
+     '[spellings]\n# the bakers\n\n"Quibix" = "Quibbix"\n'),
+    ('[spellings]\n"Trellem" = "Trellum"\n\n"Quibix" = "Quibbix"\n\n[text]\n', "Quibix", None,
+     '[spellings]\n"Trellem" = "Trellum"\n\n[text]\n'),
+    # A value over several lines is left where it is
+    ('[spellings]\n"Quibix" = """\nQuibbix"""\n', "Trellem", "Trellum",
+     '[spellings]\n"Trellem" = "Trellum"\n"Quibix" = """\nQuibbix"""\n'),
+])
+def test_spelt_leaves_every_other_line_as_it_is(tmp_path, text, heard, to_write, new):
+    assert settings.spelt(text, heard, to_write) == new
+    before, after = (load(tmp_path, project=content.encode("utf-8")).settings for content in (text, new))
+    wanted = {**before.spellings, heard: to_write}
+    assert after == replace(before, spellings={h: w for h, w in wanted.items() if w is not None})
+
+
+def test_spelt_gives_none_for_a_list_it_does_not_follow_and_refuses_a_file_that_cannot_be_used():
+    for text in ('[spellings]\n"Trellem" = """\nTrellum"""\n',  # the entry's value is over several lines
+                 '[ spellings ]\n"Quibix" = "Quibbix"\n',  # a header it does not know: a second one is refused
+                 'spellings = {"Quibix" = "Quibbix"}\n'):
+        assert settings.spelt(text, "Trellem", "Trélum") is None, text
+    with pytest.raises(SettingsError, match=r'^FILE: \[spellings\] "Dr" = "Dr\.": the form to write may not end'):
+        settings.spelt('[spellings]\n"Dr" = "Dr."\n', "Trellem", "Trellum", "FILE")
+    with pytest.raises(SettingsError, match="^FILE: .*; text goes in double quotes"):
+        settings.spelt("[spellings\n", "Trellem", "Trellum", "FILE")
+
+
+def test_set_in_makes_the_spelling_list_the_one_given_entry_by_entry(tmp_path):
+    text = '[transcribe]\nprompt = "x"\n\n[spellings]\n# the bakers\n"Trellem" = "Trellum"\n"Quibix" = "Quibbix"\n'
+    same = settings.profile("p", {"transcribe": {"prompt": "x"},
+                                  "spellings": {"Quibix": "Quibbix", "Trellem": "Trellum"}}).values
+    assert settings.set_in(text, same) == text
+    other = settings.profile("p", {"spellings": {"Quibix": "Quibbyx", "le van": "levain"}}).values
+    assert settings.set_in(text, other) == ('[transcribe]\n# prompt = ""\n\n[spellings]\n# the bakers\n'
+                                            '"Quibix" = "Quibbyx"\n"le van" = "levain"\n')
+    assert settings.set_in(text, {}) == '[transcribe]\n# prompt = ""\n\n[spellings]\n# the bakers\n'
+    # In the template, which holds no entry; and out of it again
+    template = settings.template(settings.PROFILE)
+    written = settings.set_in(template, other)
+    chosen = settings.load(write(tmp_path / "settings.toml", written))
+    assert chosen.settings.spellings == {"Quibix": "Quibbyx", "le van": "levain"} and chosen.changed() == []
+    assert settings.set_in(written, {}) == template
+    # A list that spelt() does not follow gives None, as a setting whose line is not there
+    assert settings.set_in('[spellings]\n"Trellem" = """\nTrellum"""\n', other) is None

@@ -26,7 +26,7 @@ def test_a_finished_project_opens_with_its_speakers_their_turns_its_sentences_an
         ("And so, my", 0), ("fellow Americans, ask", 1), ("not what", 0), ("your country can", 1), ("do for", 0),
         ("you.", 1)]
     assert all(0 <= s.start_ms <= s.end_ms for s in o.sentences) and o.sentences[1].start_ms == 2360
-    assert (o.subtitles, o.text) == (made / "talk.srt", made / "talk.txt")
+    assert (o.subtitles, o.text, o.spellings) == (made / "talk.srt", made / "talk.txt", {})
     # A file that is gone is not offered
     (made / "talk.txt").unlink()
     assert pipeline.open_project(made).text is None
@@ -91,3 +91,9 @@ def test_name_with_events_gives_its_lines_then_the_project_as_json(made, capsys)
     assert [json.loads(line) for line in out.splitlines()] == [
         {"event": "message", "text": files_line(made)}, {"event": "done", "project": str(made)}]
     assert err == ""
+
+
+def test_the_forms_the_spelling_list_wrote_open_with_their_counts_whatever_a_hand_wrote_there(made):
+    for written, opened in (({"Trellem": 2, "Quibix": "many", "le van": True}, {"Trellem": 2}), (["Trellem"], {})):
+        fileio.write_json(made / "project.json", {**project(made), "spellings": written})
+        assert pipeline.open_project(made).spellings == opened

@@ -38,7 +38,7 @@ The commands:
   which voices_cmd also calls.
 - **voices_cmd.py**: `add_from_project`, `add_from_file`, `remove_person` and `rename_person`.
 - **open_cmd.py**: `open_project`, which reads a finished project folder into an `Opened`, with its `Speaker`s and
-  `Sentence`s, and writes nothing. It gives no voiceprint.
+  `Sentence`s and the forms the spelling list wrote, and writes nothing. It gives no voiceprint.
 
 What the commands share:
 - **project_view.py**: `Project` and `opened`: a finished project folder as `name` and `voices add` read it.
@@ -50,8 +50,8 @@ What the commands share:
   from the voice library.
 - **model_fetch.py**: `fetcher`: the models a command needs, each fetched once.
 - **render.py**: who says what (`_said`), transcript.json, project.json's speakers and questions, naming's outcomes,
-  and `render`, which writes a project's transcript, subtitles, text and project.json; with the edits carried to a
-  new diarization (`carried_edits`).
+  and `render`, which writes a project's transcript, subtitles, text and project.json, the words first written as
+  the spelling list says (`spelling.apply`); with the edits carried to a new diarization (`carried_edits`).
 - **protected_exports.py**: `write_exports` and `_export`: the subtitles and the text written without overwriting a hand's
   edits.
 - **layout.py**: `project_folder`, `outputs`, whose project a folder holds, `writable`, `check_lengths` (Windows' limit
@@ -67,9 +67,11 @@ What the commands share:
   what `devices` says, as data: the GPUs, where speakers are found for each, whether voiceprints can be made. Only
   front ends import startup.py and device_info.py.
 - **What a project holds:** transcript.py (words and sentences), speakers.py (words to speakers), naming.py (speakers
-  to people), edits.py (the user's decisions, edits.json), settings.py (the settings and their files), profiles.py (the
-  profiles, settings for a kind of video, and the settings in effect for a project folder, with the profile it keeps).
-  Only the commands and front ends import profiles.py, and nothing else reads a project folder's settings.
+  to people), edits.py (the user's decisions, edits.json), spelling.py (the spelling list: which entries can be used,
+  and the words written as it says), settings.py (the settings and their files, the spelling list among them),
+  profiles.py (the profiles, settings for a kind of video, the settings in effect for a project folder, with the
+  profile it keeps, and `set_spelling`, which writes an entry of the list into a settings file). Only the commands and
+  front ends import profiles.py, and nothing else reads a project folder's settings.
 - **The exports:** srt.py (the subtitles) and text.py (the text); cue_units.py, the runs of words a line or cue
   break may not split, which speakers.py takes too.
 - **What is stored:** fileio.py (the writes that leave a file whole, of a project's JSON files and exports and of

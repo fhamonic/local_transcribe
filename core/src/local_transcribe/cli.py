@@ -366,6 +366,8 @@ def show_settings(source: Path | None, out: Path | None, profile: str | None, co
     for row in settings.view(chosen):
         origin = "default" if row.origin is None else f"from {row.origin}"
         print(f"{row.name} = {settings.shown(row.value)}  ({origin})")
+    for heard, written, origin in settings.spellings(chosen):
+        print(f"{settings.SPELLINGS}: {settings.shown(heard)} = {settings.shown(written)}  (from {origin})")
     return 0
 
 
@@ -377,9 +379,11 @@ def show_profiles() -> int:
     else:
         print(f"{profiles.folder()}: no profile yet; settings --profile NAME writes one")
     for p in found:
-        values = ", ".join(f"{section}.{key} = {settings.shown(value)}" for section, table in p.values.items()
-                           for key, value in table.items())
-        print(f"{p.name}: {p.error or values or 'sets nothing yet'}")
+        values = [f"{section}.{key} = {settings.shown(value)}" for section, table in p.values.items()
+                  if section != settings.SPELLINGS for key, value in table.items()]
+        if entries := len(p.values.get(settings.SPELLINGS, {})):  # counted: a channel's list has a line a name
+            values.append(f"{settings.SPELLINGS}: {entries} {'entry' if entries == 1 else 'entries'}")
+        print(f"{p.name}: {p.error or ', '.join(values) or 'sets nothing yet'}")
     return 0
 
 

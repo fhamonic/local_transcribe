@@ -15,9 +15,10 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
-from local_transcribe import models, whisper, whisper_prompt
+from local_transcribe import models, spelling, whisper, whisper_prompt
 
 FILE = "settings.toml"  # the name of the package's file, the data folder's and a project folder's
+SPELLINGS = "spellings"  # the section whose keys are the user's: a form heard, and how to write it (spelling.py)
 EVERY, PROFILE, VIDEO = "every", "profile", "video"  # what a file of the user's is for: every video, a kind, or one
 THIS_RUN = "this run's options"  # where a value given by an option of `transcribe` comes from
 KEPT = "the kept profile"  # where a value of the profile a project keeps comes from, with the profile's name
@@ -115,9 +116,11 @@ class Settings:
     subtitles: Subtitles
     text: Text
     voices: Voices
+    spellings: dict[str, str] = field(default_factory=dict)  # {a form heard: how to write it}; never changed in place
 
 
-SECTIONS = {f.name: {g.name: g for g in fields(f.type)} for f in fields(Settings)}  # {section: {key: its field}}
+# {section: {key: its field}} of the sections whose keys are the program's: all but SPELLINGS
+SECTIONS = {f.name: {g.name: g for g in fields(f.type)} for f in fields(Settings) if f.name != SPELLINGS}
 
 
 @dataclass(frozen=True)
@@ -153,14 +156,24 @@ class Chosen:
 
 
 def flat(settings: Settings) -> dict[str, object]:
-    """{"section.key": value} in the order of the sections and keys."""
-    return {f"{section}.{key}": value for section, values in asdict(settings).items() for key, value in values.items()}
+    """{"section.key": value} in the order of the sections and keys, without the spelling list, whose keys are the
+    user's."""
+    return {f"{section}.{key}": value for section, values in asdict(settings).items() if section in SECTIONS
+            for key, value in values.items()}
 
 
 def recorded(settings: Settings) -> dict:
     """The settings as project.json holds them: without [transcribe]. `name` writes them too, and the words were not
-    made with the prompt it reads; the transcription's step record has the one they were made with."""
-    return {section: values for section, values in asdict(settings).items() if section != "transcribe"}
+    made with the prompt it reads; the transcription's step record has the one they were made with. A spelling list
+    is there only when it has an entry: a project made without one keeps its project.json as it was."""
+    return {section: values for section, values in asdict(settings).items()
+            if section != "transcribe" and (section != SPELLINGS or values)}
+
+
+def spellings(chosen: Chosen) -> list[tuple[str, str, Path | str]]:
+    """(the form heard, how it is written, the file that says so) of each entry of the spelling list in effect."""
+    return [(heard, written, chosen.origins[f"{SPELLINGS}.{heard}"])
+            for heard, written in chosen.settings.spellings.items()]
 
 
 @dataclass(frozen=True)
@@ -263,18 +276,41 @@ def listed(names: list[str], last: str = "and") -> str:
     return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else names[0]
 
 
+def _spellings(origin, table: dict) -> dict[str, str]:
+    """The entries of a parsed [spellings], each checked alone (spelling.error()), in the order of the file."""
+    out = {}
+    for heard, written in table.items():
+        if isinstance(written, dict):
+            # TOML reads a dot in a key without quotes as a table in a table
+            raise SettingsError(f"{origin}: [{SPELLINGS}] {heard}: a form heard with a dot or a space in it goes in "
+                                f"double quotes, as \"St. Zorblat\" = \"Saint-Zorblat\"")
+        if type(written) is not str:
+            raise SettingsError(f"{origin}: [{SPELLINGS}] {shown(heard)} = {brief(written)}: text in double quotes "
+                                "is wanted, the form to write")
+        heard, written = spelling.form(heard), spelling.form(written)
+        if (wrong := spelling.error(heard, written)) is not None:
+            raise SettingsError(f"{origin}: [{SPELLINGS}] {brief(heard)} = {brief(written)}: {wrong}")
+        out[heard] = written
+    return out
+
+
 def _checked(origin, tables: dict) -> dict[str, dict]:
     """The values of a parsed settings file, of a run's options or of a kept profile, by section, each checked alone, in
-    the order of the sections and keys; `origin` says in the messages which."""
-    sections = listed([f"[{s}]" for s in SECTIONS])
+    the order of the sections and keys; `origin` says in the messages which. The spelling list comes last, in the
+    file's order, and is left out when it has no entry."""
+    sections = listed([f"[{s}]" for s in SECTIONS])  # where a setting goes: the spelling list holds none
     out = {}
     for section, table in tables.items():
         if not isinstance(table, dict):  # tomllib takes a key before the first [section] as one outside any
             home = _home(section)
             where = f"under [{home}]" if home else f"under one of {sections}"
             raise SettingsError(f"{origin}: {section} = {brief(table)} is outside a section: it goes {where}")
+        if section == SPELLINGS:
+            out[SPELLINGS] = _spellings(origin, table)
+            continue
         if section not in SECTIONS:
-            raise SettingsError(f"{origin}: unknown section [{section}]: the sections are {sections}")
+            raise SettingsError(f"{origin}: unknown section [{section}]: the sections are "
+                                f"{listed([f'[{s}]' for s in (*SECTIONS, SPELLINGS)])}")
         for key, value in table.items():
             if key not in SECTIONS[section]:
                 home = _home(key)
@@ -282,21 +318,31 @@ def _checked(origin, tables: dict) -> dict[str, dict]:
                 raise SettingsError(f"{origin}: unknown setting {key} in [{section}]{hint}: the settings of "
                                     f"[{section}] are {listed(list(SECTIONS[section]))}")
             out.setdefault(section, {})[key] = _value(origin, section, key, value)
-    return {section: {key: out[section][key] for key in keys if key in out[section]}
-            for section, keys in SECTIONS.items() if section in out}
+    listing = out.pop(SPELLINGS, None)
+    return {**{section: {key: out[section][key] for key in keys if key in out[section]}
+               for section, keys in SECTIONS.items() if section in out},
+            **({SPELLINGS: listing} if listing else {})}
 
 
-def _read(path) -> dict[str, dict] | None:
-    """The checked values of the settings file `path` (a Path, or the package's file); None when there is none."""
+def text_of(path) -> str | None:
+    """The text of the settings file `path` (a Path, or the package's file); None when there is none."""
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         return None
     try:
-        text = data.decode("utf-8-sig")  # Notepad may write a BOM, which tomllib refuses
+        return data.decode("utf-8-sig")  # Notepad may write a BOM, which tomllib refuses
     except UnicodeDecodeError as e:
         line = data[:e.start].count(b"\n") + 1
         raise SettingsError(f"{path}: line {line} is not UTF-8 text: save the file as UTF-8") from None
+
+
+def _read(path, text: str | None = None) -> dict[str, dict] | None:
+    """The checked values of the settings file `path`; None when there is none. With `text`, those it would have with
+    that content: what is about to be written to it."""
+    text = text_of(path) if text is None else text
+    if text is None:
+        return None
     try:
         tables = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -325,7 +371,8 @@ def kept_profile(project: dict, path: Path) -> Profile | None:
 
 def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
     """The settings from all their values, checked together; `origins` tells where those that are set come from."""
-    made = Settings(**{f.name: f.type(**values[f.name]) for f in fields(Settings)})
+    made = Settings(**{f.name: f.type(**values[f.name]) for f in fields(Settings) if f.name in SECTIONS},
+                    spellings=dict(values.get(SPELLINGS, {})))
     s, t = made.speakers, made.subtitles
 
     def files(*names: str) -> str:
@@ -342,6 +389,12 @@ def _made(values: dict[str, dict], origins: dict[str, object]) -> Settings:
         raise SettingsError(f"{files('subtitles.min_cue_ms', 'subtitles.max_cue_ms')}: subtitles.min_cue_ms = "
                             f"{t.min_cue_ms} is more than subtitles.max_cue_ms = {t.max_cue_ms}: it may be "
                             f"{t.max_cue_ms} at most")
+    # A form written is one word to the subtitles, which no line breaks: after a speaker's name it has half a line
+    for heard, written in made.spellings.items():
+        if written != heard and len(written) > t.max_line // 2:  # written as heard, it takes an entry back
+            raise SettingsError(f"{files(f'{SPELLINGS}.{heard}', 'subtitles.max_line')}: [{SPELLINGS}] {brief(heard)} "
+                                f"= {brief(written)} with subtitles.max_line = {t.max_line}: the form to write may "
+                                f"have {t.max_line // 2} characters at most (half a line), it has {len(written)}")
     v = made.voices
     if v.ask_min_score > v.name_min_score:
         raise SettingsError(f"{files('voices.ask_min_score', 'voices.name_min_score')}: voices.ask_min_score = "
@@ -363,17 +416,19 @@ DEFAULTS = _defaults()
 
 
 def load(user: Path | None, project: Path | None = None, profile: Profile | None = None,
-         options: dict | None = None) -> Chosen:
+         options: dict | None = None, about_to_hold: dict | None = None) -> Chosen:
     """The settings in effect, a later one winning: the defaults, then those of the file `user` (the data folder's, for
     every video), then those of `profile`, then those of the file `project` (a project folder's, for its video), then a
     run's `options` ({a key of [transcribe]: its value, or None when it is not given}). A missing file is none; a file
     or an option that cannot be used raises SettingsError. A project folder's file is given by profiles.in_effect()
-    alone, which knows the profile that goes with it."""
-    layers = [] if user is None else [(user, _read(user))]
+    alone, which knows the profile that goes with it. `about_to_hold` ({one of the two files: a text}) gives the
+    settings as they would be with that text in the file: what writes a file checks it so before."""
+    new = about_to_hold or {}
+    layers = [] if user is None else [(user, _read(user, new.get(user)))]
     if profile is not None:
         layers.append((profile.origin, profile.values))
     if project is not None:
-        layers.append((project, _read(project)))
+        layers.append((project, _read(project, new.get(project))))
     given = {key: value for key, value in (options or {}).items() if value is not None}
     layers.append((THIS_RUN, _checked(THIS_RUN, {"transcribe": given})))
     values, origins = asdict(DEFAULTS), {}
@@ -454,8 +509,9 @@ def profile(name: str, values: dict[str, dict]) -> Profile:
 def set_in(text: str, values: dict[str, dict]) -> str | None:
     """The settings file `text` setting `values` ({section: {key: value}}, checked) and nothing else: the line of each
     one written with its value, the line of any other setting it sets commented out, at the default as template()
-    writes it, and every other line left as it is, a hand's comments among them. None when the result would not read
-    back as `values`: a setting whose line is not there, or a value a hand wrote over several lines."""
+    writes it, its spelling list made the one of `values` entry by entry (spelt()), and every other line left as it
+    is, a hand's comments among them. None when the result would not read back as `values`: a setting whose line is
+    not there, or a value a hand wrote over several lines."""
     section, lines, written, defaults = None, [], set(), asdict(DEFAULTS)
     for line in text.splitlines(keepends=True):
         if (header := _SECTION.fullmatch(line.strip())) is not None:
@@ -470,12 +526,81 @@ def set_in(text: str, values: dict[str, dict]) -> str | None:
         lines.append(line)
     new = "".join(lines)
     try:
+        wanted = values.get(SPELLINGS, {})
+        there = _checked("", tomllib.loads(new)).get(SPELLINGS, {})
+        for heard, to_write in [*((h, None) for h in there if h not in wanted),
+                                *((h, w) for h, w in wanted.items() if there.get(h) != w)]:
+            new = spelt(new, heard, to_write)
+            if new is None:
+                return None
         # Compared as written: 1 and true are equal in Python
         same = {s: {k: shown(v) for k, v in t.items()} for s, t in _checked("", tomllib.loads(new)).items()} == {
             s: {k: shown(v) for k, v in t.items()} for s, t in values.items() if t}
     except (tomllib.TOMLDecodeError, SettingsError):
         same = False
     return new if same else None
+
+
+def spelt(text: str, heard: str, written: str | None, origin="the settings") -> str | None:
+    """The settings file `text` with its spelling list writing the form `heard` as `written`, or without an entry for
+    it (None), and every other line left as it is. The entry's line is changed or taken out where it is; a new one
+    goes after the list's last entry, or after the explanation under [spellings] when it is the first; a file without
+    the section gets it at its end. None when the result would not read back so: a list that a hand wrote in a way
+    this does not follow. A `text` that cannot be used raises SettingsError, which names the file as `origin`."""
+    before = _read(origin, text)
+    lines = text.splitlines(keepends=True)
+    end = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    section, header, entries, mine = None, None, [], []  # of [spellings]: its header's line, its entries', heard's
+    for k, line in enumerate(lines):
+        if (found := _SECTION.fullmatch(line.strip())) is not None:
+            section = found[1]
+            header = k if section == SPELLINGS else header
+        if section != SPELLINGS:
+            continue
+        try:
+            ((key, value),) = tomllib.loads(line).items()
+        except (tomllib.TOMLDecodeError, ValueError):
+            continue  # a comment, or what is no entry on one line
+        if isinstance(value, str):  # not the header, which alone reads as a key named spellings
+            entries.append(k)
+            if spelling.form(key) == heard:
+                mine.append(k)
+    entry = None if written is None else f"{shown(heard)} = {shown(written)}{end}"
+
+    def insert(at: int, *new: str) -> None:
+        if at and not lines[at - 1].endswith(("\n", "\r")):  # Notepad leaves the last line without its end
+            lines[at - 1] += end
+        lines[at:at] = new
+
+    if mine:
+        first, between = mine[0], lambda k: k < 0 or k >= len(lines) or not lines[k].strip()
+        # Taken out, an entry alone between two empty lines leaves one of them: a file is then as it was before it
+        alone = entry is None and first and between(first - 1) and between(first + 1)
+        for k in mine[1:]:
+            lines[k] = ""
+        lines[first] = entry or ""
+        if alone:
+            lines[first - 1] = ""
+    elif entry is not None and entries:
+        insert(entries[-1] + 1, entry)
+    elif entry is not None and header is not None:
+        at = start = next((k for k in range(header + 1, len(lines)) if lines[k].strip()), len(lines))
+        while at < len(lines) and lines[at].lstrip().startswith("#"):
+            at += 1
+        # After the explanation and an empty line; right under a header that has none
+        insert(*((at, end, entry) if at > start else (header + 1, entry)))
+    elif entry is not None:
+        insert(len(lines), *([end] if lines else []), f"[{SPELLINGS}]{end}", entry)
+    new = "".join(lines)
+    wanted = {**before.get(SPELLINGS, {}), heard: written}
+    if written is None:
+        del wanted[heard]
+    try:
+        after = _checked("", tomllib.loads(new))
+    except (tomllib.TOMLDecodeError, SettingsError):
+        return None
+    return new if after == {**{s: t for s, t in before.items() if s != SPELLINGS},
+                            **({SPELLINGS: wanted} if wanted else {})} else None
 
 
 def create(path: Path, which: str) -> bool:

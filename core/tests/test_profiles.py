@@ -496,3 +496,174 @@ def test_a_profile_removed_is_gone_but_for_the_copies_that_projects_keep(data, t
         profiles.remove("podcast")
     kept = profiles.in_effect(tmp_path / "talk.mp3.transcript", {"profile": {"name": "podcast", "settings": VALUES}})
     assert kept.settings.subtitles.max_line == 34 and kept.profile.name == "podcast"
+
+
+BAKERS = '[transcribe]\nprompt = "Zorblat"\n\n[spellings]\n# the bakers\n"Trellem" = "Trellum"\n"Quibix" = "Quibbix"\n'
+BAKERS_LIST = {"Trellem": "Trellum", "Quibix": "Quibbix"}
+
+
+def test_a_profiles_spelling_list_stands_between_the_data_folders_and_the_videos(data, tmp_path):
+    every = write(data / "settings.toml", '[spellings]\n"Trellem" = "Trelum"\n"le van" = "levain"\n')
+    podcast = write(data / "profiles/podcast.toml", BAKERS)
+    own = write(tmp_path / "project/settings.toml", '[spellings]\n"Quibix" = "Quibix"\n"Zorblatt" = "Zorblat"\n')
+    chosen = profiles.in_effect(tmp_path / "project", {}, "podcast")
+    assert settings.spellings(chosen) == [("Trellem", "Trellum", podcast), ("le van", "levain", every),
+                                          ("Quibix", "Quibix", own), ("Zorblatt", "Zorblat", own)]
+    # A run says how many entries each file gives, not each entry: a channel's list has a line a name
+    assert profiles.told(chosen) == [
+        f"profile podcast, from {podcast}", f'setting transcribe.prompt = "Zorblat", from {podcast}',
+        f"spellings: 1 entry from {podcast}", f"spellings: 1 entry from {every}", f"spellings: 2 entries from {own}"]
+    assert profiles.told(chosen, transcribing=False)[1:] == profiles.told(chosen)[2:]
+
+
+def test_the_commands_show_each_entry_in_effect_and_count_those_of_a_profile(data, capsys):
+    every = write(data / "settings.toml", '[spellings]\n"le van" = "levain"\n"St. Trellem" = "Saint-Trellum"\n')
+    write(data / "profiles/podcast.toml", BAKERS)
+    write(data / "profiles/guest.toml", '[spellings]\n"Zorblatt" = "Zorblat"\n')
+    assert cli.main(["settings"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"{every}: there already, left as it is", *shown(), f'spellings: "le van" = "levain"  (from {every})',
+        f'spellings: "St. Trellem" = "Saint-Trellum"  (from {every})']
+    assert cli.main(["profiles"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"{data / 'profiles'}: 2 profiles", "guest: spellings: 1 entry",
+        'podcast: transcribe.prompt = "Zorblat", spellings: 2 entries']
+
+
+def test_a_project_keeps_its_profiles_spelling_list_and_writes_its_video_with_it(run, data, capsys):
+    podcast = write(data / "profiles/podcast.toml", '[spellings]\n"Americans" = "Zorblatians"\n')
+    folder = run(profile="podcast")
+    assert run.messages[:2] == [f"profile podcast, from {podcast}", f"spellings: 1 entry from {podcast}"]
+    assert project(folder)["profile"] == {"name": "podcast", "settings": {"spellings": {"Americans": "Zorblatians"}}}
+    assert "Zorblatians, ask" in (folder / "talk.srt").read_text(encoding="utf-8")
+    # The file changed, the project's copy is the one a later run takes, and `settings VIDEO` shows
+    write(podcast, '[spellings]\n"Americans" = "Trellumites"\n')
+    run.messages.clear()
+    run()
+    assert run.messages[:2] == [
+        f"profile podcast, kept by this project; {podcast} has changed since: give --profile again to take it as it "
+        "is now", "spellings: 1 entry from the kept profile podcast"]
+    assert "Zorblatians, ask" in (folder / "talk.srt").read_text(encoding="utf-8")
+    assert cli.main(["settings", str(run.source)]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert len(rows) == 25 and rows[-1] == 'spellings: "Americans" = "Zorblatians"  (from the kept profile podcast)'
+
+
+def test_writing_a_profile_keeps_changes_and_takes_out_the_entries_of_its_spelling_list(data):
+    path = write(data / "profiles/podcast.toml", BAKERS)
+    shown_by_a_form = profiles.find("podcast").values
+    assert shown_by_a_form == {"transcribe": {"prompt": "Zorblat"}, "spellings": BAKERS_LIST}
+    # A form that shows some of the settings sends back the others as it read them: the list stays
+    profiles.write("podcast", {**shown_by_a_form, "subtitles": {"max_line": 34}})
+    assert path.read_text(encoding="utf-8") == settings.template(settings.PROFILE).replace(
+        '# prompt = ""', 'prompt = "Zorblat"').replace("# max_line = 42", "max_line = 34").replace(
+        "There is no entry by default.\n", 'There is no entry by default.\n\n"Trellem" = "Trellum"\n"Quibix" = '
+        '"Quibbix"\n')
+    # With the setting's line there, the file's own lines stay
+    write(path, BAKERS + "\n[subtitles]\n# max_line = 42\n")
+    profiles.write("podcast", {"subtitles": {"max_line": 34}, "spellings": {"Quibix": "Quibbyx", "le van": "levain"}})
+    assert path.read_text(encoding="utf-8") == (
+        '[transcribe]\n# prompt = ""\n\n[spellings]\n# the bakers\n"Quibix" = "Quibbyx"\n"le van" = "levain"\n\n'
+        "[subtitles]\nmax_line = 34\n")
+    profiles.write("podcast", {"subtitles": {"max_line": 34}})
+    assert profiles.find("podcast").values == {"subtitles": {"max_line": 34}}
+    # A list with a form too long for the profile's line is not written
+    with pytest.raises(settings.SettingsError, match="the form to write may have 16 characters at most"):
+        profiles.write("podcast", {"subtitles": {"max_line": 33}, "spellings": {"TZQ": "Trellum-Zorblat-Quibb"}})
+    assert profiles.find("podcast").values == {"subtitles": {"max_line": 34}}
+
+
+def test_set_spelling_writes_an_entry_for_every_video_or_for_one_in_a_file_like_the_one_to_edit(data, tmp_path):
+    folder = tmp_path / "talk.mp3.transcript"
+    last = "There is no entry by default.\n"
+    assert profiles.set_spelling(" Trel  lem ", "Trellum") == data / "settings.toml"
+    assert (data / "settings.toml").read_text(encoding="utf-8") == settings.template(settings.EVERY).replace(
+        last, last + '\n"Trel lem" = "Trellum"\n')
+    assert profiles.set_spelling("Quibix", "Quibbix", folder) == folder / "settings.toml"
+    assert (folder / "settings.toml").read_text(encoding="utf-8") == settings.template(settings.VIDEO).replace(
+        last, last + '\n"Quibix" = "Quibbix"\n')
+    assert settings.spellings(profiles.in_effect(folder, {})) == [
+        ("Trel lem", "Trellum", data / "settings.toml"), ("Quibix", "Quibbix", folder / "settings.toml")]
+    # Changed where it is, and taken out; another file's entry is taken back by the form as it is heard
+    profiles.set_spelling("Quibix", "Quibbyx", folder)
+    profiles.set_spelling("Trel lem", "Trel lem", folder)
+    assert settings.spellings(profiles.in_effect(folder, {})) == [
+        ("Trel lem", "Trel lem", folder / "settings.toml"), ("Quibix", "Quibbyx", folder / "settings.toml")]
+    for heard in ("Quibix", "Trel lem", "Zorblatt"):
+        profiles.set_spelling(heard, None, folder)
+    assert (folder / "settings.toml").read_text(encoding="utf-8") == settings.template(settings.VIDEO)
+    assert profiles.set_spelling("Trel lem", None) == data / "settings.toml"
+    assert (data / "settings.toml").read_text(encoding="utf-8") == settings.template(settings.EVERY)
+    assert not list(data.glob("*.part")) and not list(folder.glob("*.part"))
+
+
+def test_set_spelling_without_write_checks_and_writes_nothing(data, tmp_path):
+    folder = tmp_path / "talk.mp3.transcript"
+    assert profiles.set_spelling("Trellem", "Trellum", folder, write=False) == folder / "settings.toml"
+    assert profiles.set_spelling("Trellem", "Trellum", write=False) == data / "settings.toml"
+    assert not folder.exists() and not data.exists()
+    own = write(folder / "settings.toml", "[subtitles]\nmax_line = 33\n")
+    with pytest.raises(settings.SettingsError, match="the form to write may have 16 characters at most"):
+        profiles.set_spelling("TZQ", "Trellum-Zorblat-Quibb", folder, write=False)
+    profiles.set_spelling("TZQ", "Trellum-Zorblat", folder, write=False)
+    assert own.read_text(encoding="utf-8") == "[subtitles]\nmax_line = 33\n"
+
+
+def test_set_spelling_makes_no_file_to_take_out_an_entry_that_no_file_holds(data, tmp_path):
+    assert profiles.set_spelling("Trellem", None) == data / "settings.toml"
+    assert profiles.set_spelling("Trellem", None, tmp_path / "p") == tmp_path / "p/settings.toml"
+    assert not data.exists() and not (tmp_path / "p").exists()
+
+
+@pytest.mark.parametrize("every, own, heard, to_write, error", [
+    (None, None, "...", "Trellum", r'^\[spellings\] "\.\.\." = "Trellum": the form heard: it holds no letter and no '
+                                   "digit$"),
+    (None, None, "Dr", "Dr.", r'^\[spellings\] "Dr" = "Dr\.": the form to write may not end with'),
+    # With the settings in effect for the video: its line's width comes from the data folder's file
+    ("[subtitles]\nmax_line = 33\n", None, "TZQ", "Trellum-Zorblat-Quibb",
+     r'^<own> and <every>: \[spellings\] "TZQ" = "Trellum-Zorblat-Quibb" with subtitles.max_line = 33: the form to '
+     r"write may have 16 characters at most \(half a line\), it has 21$"),
+    # A file that cannot be read as it is, and a list that a hand wrote in its own way
+    (None, "[spellings\n", "Trellem", "Trellum", "^<own>: .*; text goes in double quotes, numbers without them$"),
+    (None, '[spellings]\n"Trellem" = """\nTrelum"""\n', "Trellem", "Trellum",
+     r"^<own>: its \[spellings\] cannot be changed from here: change it in an editor$"),
+    ("[subtitles]\nmax_line = 20\n", None, "Trellem", "Trellum", "^<every>: subtitles.max_line = 20: a whole number"),
+])
+def test_set_spelling_writes_nothing_when_the_entry_or_a_file_cannot_be_used(data, tmp_path, every, own, heard,
+                                                                              to_write, error):
+    folder = tmp_path / "talk.mp3.transcript"
+    files = {"every": data / "settings.toml", "own": folder / "settings.toml"}
+    for name, text in (("every", every), ("own", own)):
+        if text is not None:
+            write(files[name], text)
+    for name, path in files.items():
+        error = error.replace(f"<{name}>", re.escape(str(path)))
+    with pytest.raises(settings.SettingsError, match=error):
+        profiles.set_spelling(heard, to_write, folder)
+    assert [path.read_text(encoding="utf-8") if path.exists() else None for path in files.values()] == [every, own]
+
+
+def test_set_spelling_takes_out_an_entry_that_stops_the_videos_settings_from_being_used(data, tmp_path):
+    folder = tmp_path / "talk.mp3.transcript"
+    own = write(folder / "settings.toml", '[spellings]\n"TZQ" = "Trellum-Zorblat-Quibb"\n"Quibix" = "Quibbix"\n')
+    write(data / "settings.toml", "[subtitles]\nmax_line = 33\n")  # narrowed after the entry was written
+    with pytest.raises(settings.SettingsError, match="the form to write may have 16 characters at most"):
+        profiles.in_effect(folder, {})
+    with pytest.raises(settings.SettingsError, match="the form to write may have 16 characters at most"):
+        profiles.set_spelling("Quibix", "Quibbyx", folder)
+    profiles.set_spelling("TZQ", None, folder)
+    assert own.read_text(encoding="utf-8") == '[spellings]\n"Quibix" = "Quibbix"\n'
+    assert profiles.in_effect(folder, {}).settings.spellings == {"Quibix": "Quibbix"}
+
+
+def test_set_spelling_checks_a_videos_entry_with_the_profile_its_project_keeps(data, tmp_path):
+    folder = tmp_path / "talk.mp3.transcript"
+    kept = {"profile": {"name": "podcast", "settings": {"subtitles": {"max_line": 33}}}}
+    write(folder / "project.json", json.dumps(kept))
+    # What to change is the entry: nothing is said of transcribing the video again with another profile
+    with pytest.raises(settings.SettingsError, match=r"settings\.toml and the kept profile podcast: \[spellings\] "
+                                                     r".* \(half a line\), it has 21$"):
+        profiles.set_spelling("TZQ", "Trellum-Zorblat-Quibb", folder)
+    assert not (folder / "settings.toml").exists()
+    profiles.set_spelling("TZQ", "Trellum-Zorblat", folder)
+    assert profiles.in_effect(folder, kept).settings.spellings == {"TZQ": "Trellum-Zorblat"}

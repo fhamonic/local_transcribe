@@ -4,7 +4,7 @@ each time, a name added to a profile's prompt would transcribe again every video
 import unicodedata
 from pathlib import Path
 
-from local_transcribe import fileio, library, paths, settings
+from local_transcribe import fileio, library, paths, settings, spelling
 
 NONE = ""  # in_effect()'s and transcribe_video()'s `name` for no profile: text, so that the app can send it
 
@@ -106,6 +106,39 @@ def write(name: str, values: dict[str, dict]) -> Path:
     return path
 
 
+def set_spelling(heard: str, written: str | None, project_folder: Path | None = None, write: bool = True) -> Path:
+    """Makes the spelling list write the form `heard` as `written`, or drops its entry for it (None): in the
+    settings.toml of `project_folder`, for its video, or without one in the data folder's, for every video. The file
+    is returned; it is written from the template when there is none, and its other lines stay as they are
+    (settings.spelt()). Nothing is written, and settings.SettingsError says why, when the entry cannot be used, alone
+    or with the settings in effect there, or when the file cannot be read or changed this way. An entry of another
+    file is not dropped from here: writing the form as it is heard takes it back. Without `write`, the checks alone:
+    whether a video could take the entry, asked before it is written for every video."""
+    heard, written = spelling.form(heard), None if written is None else spelling.form(written)
+    if written is not None and (wrong := spelling.error(heard, written)) is not None:
+        raise settings.SettingsError(f"[{settings.SPELLINGS}] {settings.brief(heard)} = {settings.brief(written)}: "
+                                     f"{wrong}")
+    user = paths.data_dir() / settings.FILE
+    path, which = (user, settings.EVERY) if project_folder is None else (project_folder / settings.FILE,
+                                                                        settings.VIDEO)
+    text = settings.text_of(path)
+    if text is None and written is None:
+        return path
+    new = settings.spelt(settings.template(which) if text is None else text, heard, written, path)
+    if new is None:
+        raise settings.SettingsError(f"{path}: its [{settings.SPELLINGS}] cannot be changed from here: change it in "
+                                     "an editor")
+    # With the settings in effect, before anything is written: a form too long for the subtitles' line is refused
+    if project_folder is None:
+        settings.load(user, about_to_hold={path: new})
+    else:
+        in_effect(project_folder, fileio.read_json(project_folder / "project.json"), about_to_hold={path: new})
+    if write and new != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fileio.write_text(path, new)
+    return path
+
+
 def remove(name: str) -> Path:
     """Deletes the file of the profile `name`, which is returned. The projects made with it keep their copy, and their
     later runs take it still. Raises ValueError when no file, or more than one, has that name."""
@@ -118,7 +151,7 @@ def remove(name: str) -> Path:
 
 
 def in_effect(project_folder: Path, project: dict, name: str | None = None,
-              options: dict | None = None) -> settings.Chosen:
+              options: dict | None = None, about_to_hold: dict | None = None) -> settings.Chosen:
     """The settings in effect for the project in `project_folder`, whose project.json holds `project` ({} when it holds
     none, or another video's): the defaults, the data folder's settings.toml, the profile, the project folder's
     settings.toml, then a run's `options`, as settings.load() takes them. The profile is the one `name` names, or none
@@ -129,10 +162,12 @@ def in_effect(project_folder: Path, project: dict, name: str | None = None,
             profile = settings.kept_profile(project, project_folder / "project.json")
         else:
             profile = find(name) if name != NONE else None
-        return settings.load(paths.data_dir() / settings.FILE, project_folder / settings.FILE, profile, options)
+        return settings.load(paths.data_dir() / settings.FILE, project_folder / settings.FILE, profile, options,
+                             about_to_hold)
     except settings.SettingsError as e:
-        # Correcting the profile's file would not help: the values refused are the copy's
-        if name is None and settings.KEPT in str(e):
+        # Correcting the profile's file would not help: the values refused are the copy's. Not said of a text about
+        # to be written, which is what to change
+        if name is None and about_to_hold is None and settings.KEPT in str(e):
             raise settings.SettingsError(f"{e}; transcribe its video again with --profile NAME "
                                          "or --no-profile") from None
         raise
@@ -183,4 +218,9 @@ def told(chosen: settings.Chosen, transcribing: bool = True) -> list[str]:
             replaced, now = settings.told_apart(of_profile[key], row.value)
             lines.append(f"profile {chosen.profile.name}'s {row.name} = {replaced} gives way to {now}, from "
                          f"{row.origin}")
+    # The spelling list by its files, not by its entries: a channel's has a line a name
+    by_file = {}
+    for _, _, origin in settings.spellings(chosen):
+        by_file[origin] = by_file.get(origin, 0) + 1
+    lines += [f"spellings: {n} {'entry' if n == 1 else 'entries'} from {origin}" for origin, n in by_file.items()]
     return lines

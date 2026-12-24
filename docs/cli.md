@@ -46,7 +46,7 @@ When it hears no speech, the subtitles and the text are empty, and the run ends 
 | `--language auto`, `fr` or `en` | the language spoken. `auto` takes French or English, whichever it hears at the start. Nothing is translated |
 | `--model NAME` | the Whisper model: `large-v3`, `large-v3-turbo`, `large-v3-turbo-q8_0`, or `auto`: `large-v3` on a graphics card, `large-v3-turbo-q8_0` on the processor |
 | `--device auto`, `cpu` or `gpu:N` | where to run. `auto` tries the graphics cards, then the processor. [`devices`](#devices) gives the numbers |
-| `--prompt "NAMES"` | names and terms to spell right, with a cost: see [below](#names-spelt-right). `--prompt=` is for none |
+| `--prompt "NAMES"` | names and terms to spell right, with a cost: see [below](#names-spelt-right). `--prompt=` is for none. [A spelling list](#a-spelling-list) corrects what it leaves |
 | `--speakers`, `--no-speakers` | whether to find who speaks |
 | `--redo` | does every step again. Needed when another file took the video's place with the same name, size and date |
 | `--whisper-server FILE`, `--nemo-speech FILE` | another engine than the one installed |
@@ -73,8 +73,9 @@ it runs only with `--device gpu:N`.
 | `local-transcribe settings --profile NAME` | a profile: `profiles/NAME.toml` in the data folder |
 | `local-transcribe settings VIDEO` | that video's own: `settings.toml` in its project folder. With `-o FOLDER` when `transcribe` had it |
 
-It prints the file's path, then each setting in effect and where it comes from. In the file, each setting is under a
-text that says what it does and what was measured. To change one, remove the `# ` before its line and edit its value.
+It prints the file's path, then each setting in effect and where it comes from, then each entry of
+[the spelling list](#a-spelling-list) and its file. In the file, each setting is under a text that says what it does and
+what was measured. To change one, remove the `# ` before its line and edit its value.
 [settings.toml](../core/src/local_transcribe/settings.toml), in the program, holds the defaults and the same texts.
 
 A video's own file wins over its profile, the profile wins over the file for every video, and an option of `transcribe`
@@ -85,13 +86,15 @@ wins over them all. A misspelt setting, or a value out of range, stops the run b
 A profile holds the settings of a kind of video. `local-transcribe settings --profile podcast` writes a commented file
 and prints its path: uncomment the lines you want. Then `local-transcribe transcribe talk.mp4 --profile podcast`. The
 project keeps the values it took: changing the profile later changes nothing in it until you give `--profile` again.
-`local-transcribe profiles` lists the profiles and what each one sets. None comes with the program; here are three to
-copy, each a file of its own in the data folder's `profiles/`:
+`local-transcribe profiles` lists the profiles, with what each one sets and how many entries its spelling list has. None
+comes with the program; here are three to copy, each a file of its own in the data folder's `profiles/`:
 
 ```toml
-# podcast.toml: a show, with its names
+# podcast.toml: a show, with its names, and a name that Whisper still writes its own way
 [transcribe]
 prompt = "Quibbix, Trellum, Zorblat"
+[spellings]
+"Quibix" = "Quibbix"
 ```
 
 ```toml
@@ -124,6 +127,35 @@ something else was said, and nothing warns of that. So give names, not sentences
 publish them. Whisper may ignore a name put first: put the most important one later. Leave the prompt out when every
 word matters.
 
+### A spelling list
+
+A spelling list corrects the subtitles and the text after the transcription: it says how to write each form that
+Whisper wrote. Use it for what a prompt leaves wrong, or in place of a prompt when every word matters. It goes in a
+settings file, under `[spellings]`: the form the subtitles show, then the form they should show.
+
+```toml
+[spellings]
+"Trellem" = "Trellum"
+"le van" = "levain"
+```
+
+The next run writes the subtitles and the text with it. `local-transcribe name PROJECT` does it at once, without the
+video or the engines: nothing is transcribed again. Take an entry away, and the next run brings back what was heard.
+
+- A form is found as it is written, capitals included, and only whole: `"Trellem"` corrects `d'Trellem,`, and neither
+  `Trellems` nor `trellem`. Give each form that Whisper wrote a line of its own.
+- The lists of the file for every video, of the profile and of the video's own file add up. A later file changes an
+  entry by giving the same form. It takes one back by writing the form as it is heard: `"Trellem" = "Trellem"`.
+- The form to write may be as long as half a line of the subtitles, and ends with no `.`, `?`, `!` or `…`: the mark
+  after the form heard is kept.
+- The list replaces without asking. The run says how many times it wrote each form, so that a common word put there by
+  mistake shows by its count. Read the subtitles before you publish them.
+
+On the 12-minute French sample, transcribed without a prompt, 13 entries were written in 28 places. The name that
+Whisper wrote five ways, never right, was then right 17 times of 17, and the six terms 10 times of 10, from 2. No other
+word changed, no line of the subtitles grew past its width, and `name` took less than a second. With the entries taken
+away, every file was back as it was. The list has run on Linux only.
+
 ## name
 
 The subtitles call the speakers A, B and so on: A speaks the longest.
@@ -135,7 +167,7 @@ The subtitles call the speakers A, B and so on: A speaks the longest.
 | `local-transcribe name PROJECT B --not NAME` | B is never taken for NAME, a person of the voice library |
 | `local-transcribe name PROJECT B --unnamed` | B stays unnamed |
 | `local-transcribe name PROJECT B --auto` | drops your decision: B is named by voice again, but never as a person refused with `--not`. To take a refusal back, name B yourself |
-| `local-transcribe name PROJECT` | names the speakers again with the voice library and your earlier decisions |
+| `local-transcribe name PROJECT` | names the speakers again with the voice library and your earlier decisions, and writes the subtitles and the text again with the settings and [the spelling list](#a-spelling-list) as they are now |
 | `local-transcribe name PROJECT --register` | stores the voice of every speaker named, each under their name |
 
 It needs neither the video nor the engines. Your decisions are kept when the video is transcribed again. A sample that
@@ -167,9 +199,9 @@ For `talk.mp4`, the folder `talk.mp4.transcript` holds:
 | `talk.srt` | the subtitles |
 | `talk.txt` | the text, in paragraphs, with the times and the speakers' names |
 | `transcript.json` | the words and the sentences, with their times and speakers |
-| `project.json` | what ran: the video, the versions, the models, the settings, the warnings |
+| `project.json` | what ran: the video, the versions, the models, the settings, the warnings, and how many times the spelling list wrote each form |
 | `edits.json` | your decisions on the speakers, once there are some |
-| `settings.toml` | this video's own settings, if you wrote some |
+| `settings.toml` | this video's own settings and spelling list, if you wrote some |
 | `audio.wav`, `whisper.json`, `diarization.json` | the audio and the engines' results, which a later run reuses |
 | `logs/` | the engines' messages |
 

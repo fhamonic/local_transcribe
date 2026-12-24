@@ -4,7 +4,9 @@ then transcript.json, the subtitles, the text and project.json written, and the 
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-from local_transcribe import diarize, edits, fileio, library, naming, settings, speakers, srt, steps, text, transcript
+from local_transcribe import (
+    diarize, edits, fileio, library, naming, settings, speakers, spelling, srt, steps, text, transcript,
+)
 from local_transcribe.pipeline import layout, protected_exports, wording
 
 
@@ -101,6 +103,7 @@ class Rendered:
     outcomes: dict[str, naming.Outcome]  # naming's, by label; {} without speakers
     speakers: list[dict]  # project.json's `speakers`
     questions: list[dict]  # project.json's `questions`
+    spellings: dict[str, int]  # {a form heard that the spelling list wrote its other way: how many times}
 
 
 def in_ms(turns: list) -> list[list[int]]:
@@ -128,7 +131,9 @@ def render(source: PurePath, folder: Path, language: str, words: list[transcript
     and which files hold the result. `record(exports)` writes project.json before an export is replaced;
     `final(rendered, exports)` gives the project.json to write at the end. With `always`, transcript.json and
     project.json are written even when they hold that already (a run's result); else only when they change. `took` goes
-    after the counts in the last line."""
+    after the counts in the last line. The words are first written as the spelling list says (spelling.apply()):
+    whisper.json keeps what was heard, and every file written here has the forms of the list."""
+    words, respelt = spelling.apply(words, values.spellings)
     outcomes = outcomes_of(content, values, voices) if content is not None else {}
     said = _said(words, content, values, {label: o.name for label, o in outcomes.items()})
     if said.attachment is not None:
@@ -143,8 +148,10 @@ def render(source: PurePath, folder: Path, language: str, words: list[transcript
     plain = text.render(said.sentences, said.names, values.text.paragraph_pause_ms, values.text.paragraph_max_ms)
     exported = protected_exports.write_exports(subtitles, speakers_srt, text_path, srt_text, said.names is not None,
                                                plain, earlier_exports, warn, record)
-    rendered = Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes))
-    write(project_path, final(rendered, exported.entries))
+    rendered = Rendered(said, outcomes, _project_speakers(said, outcomes), _questions(said, outcomes), respelt)
+    write(project_path, with_spellings(final(rendered, exported.entries), respelt))
+    if (line := spelling.told(respelt, values.spellings)) is not None:
+        report(line)
     if voices.people or voices.decisions:
         for line in wording.told(outcomes, said.letters, folder, values.voices, left_out=voices.left_out):
             report(line)
@@ -154,6 +161,13 @@ def render(source: PurePath, folder: Path, language: str, words: list[transcript
                                                ("text", exported.text, text_path)))
     report(f"{wording.how_many(len(words), len(said.sentences))}{took}; {files}")
     return rendered
+
+
+def with_spellings(project: dict, respelt: dict[str, int]) -> dict:
+    """project.json's content `project` with `spellings`, the forms that the spelling list wrote their other way and
+    how many times each; without the key when it wrote none, as a project made before there was a list."""
+    project = {key: value for key, value in project.items() if key != settings.SPELLINGS}
+    return {**project, settings.SPELLINGS: respelt} if respelt else project
 
 
 def turns_sha256(content: dict) -> str:

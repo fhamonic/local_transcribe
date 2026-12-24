@@ -43,6 +43,7 @@ class Opened:
     warnings: list[str]  # the last transcription's
     subtitles: Path | None  # the .srt, when it is there
     text: Path | None  # the .txt, when it is there
+    spellings: dict[str, int]  # {a form heard that the spelling list wrote its other way: how many times}
 
 
 def open_project(folder: Path) -> Opened:
@@ -78,6 +79,7 @@ def open_project(folder: Path) -> Opened:
     if any(s.speaker is not None and not 0 <= s.speaker < len(speakers) for s in sentences):
         raise ValueError(f"{path} is not the transcript project.json names: transcribe its video again")
     kept, media = p.get("profile"), p.get("media")
+    respelt = p.get("spellings") if isinstance(p.get("spellings"), dict) else {}
     stem = layout.recorded_source(p["source"]["path"]).stem
     files = [f if layout.plain_name(f.name) and f.is_file() else None
              for f in (folder / f"{stem}.srt", folder / f"{stem}.txt")]
@@ -86,4 +88,5 @@ def open_project(folder: Path) -> Opened:
                       int, float) else 0.0,
                   p["language"], p.get("model") if isinstance(p.get("model"), str) else None,
                   kept["name"] if isinstance(kept, dict) and isinstance(kept.get("name"), str) else None,
-                  speakers, sentences, [w for w in p.get("warnings") or [] if isinstance(w, str)], *files)
+                  speakers, sentences, [w for w in p.get("warnings") or [] if isinstance(w, str)], *files,
+                  {heard: n for heard, n in respelt.items() if isinstance(heard, str) and type(n) is int})

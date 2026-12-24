@@ -118,6 +118,11 @@ def split_on_punctuation(texts: list[str]) -> list[int]:
     return starts
 
 
+def ends_sentence(text: str) -> bool:
+    """Whether a word of this `text` ends a sentence, as split_on_punctuation() reads it."""
+    return _SENTENCE_END.search(text.strip()) is not None
+
+
 def speaker_starts(texts: list[str], labels: list[str | None]) -> list[int]:
     """The sentence starts of split_on_punctuation() and, when two labels or more have words, every index where a
     word's label differs from the word before it (None counts as a label there): each sentence then has one label, or
