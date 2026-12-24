@@ -12,10 +12,11 @@ from local_transcribe_gui import runs, texts
 
 def test_the_commands_ask_the_core_for_events():
     core = [sys.executable, "-m", "local_transcribe"]
-    assert runs.transcribe(Path("/v/talk.mp4"), ["--profile", "podcast"]) == [
-        *core, "transcribe", "/v/talk.mp4", "--profile", "podcast", "--events", "jsonl"]
-    assert runs.name(Path("/v/talk.mp4.transcript"), "B", "-Zorblat", "--register") == [
-        *core, "name", "--register", "--events", "jsonl", "--", "/v/talk.mp4.transcript", "B", "-Zorblat"]
+    video, folder = Path("/v/talk.mp4"), Path("/v/talk.mp4.transcript")  # as the system writes them: \v\... on Windows
+    assert runs.transcribe(video, ["--profile", "podcast"]) == [
+        *core, "transcribe", str(video), "--profile", "podcast", "--events", "jsonl"]
+    assert runs.name(folder, "B", "-Zorblat", "--register") == [
+        *core, "name", "--register", "--events", "jsonl", "--", str(folder), "B", "-Zorblat"]
     assert runs.name(Path("talk.mp4.transcript"), "A", None, "--not=Quibbix") == [
         *core, "name", "--not=Quibbix", "--events", "jsonl", "--", "talk.mp4.transcript", "A"]
     # No speaker: the text and the subtitles written again as the settings and the spelling list are now
