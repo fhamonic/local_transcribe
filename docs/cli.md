@@ -148,6 +148,9 @@ video or the engines: nothing is transcribed again. Take an entry away, and the 
   entry by giving the same form. It takes one back by writing the form as it is heard: `"Trellem" = "Trellem"`.
 - The form to write may be as long as half a line of the subtitles, and ends with no `.`, `?`, `!` or `…`: the mark
   after the form heard is kept.
+- A setting does not go under `[spellings]`, where a line added at the end of a settings file falls: it is refused,
+  and told its section, as in `max_line is a setting, and goes under [subtitles]`. So the list cannot correct a word
+  that is the name of a setting, such as `name` or `model`.
 - The list replaces without asking. The run says how many times it wrote each form, so that a common word put there by
   mistake shows by its count. Read the subtitles before you publish them.
 

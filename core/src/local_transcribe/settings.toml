@@ -246,6 +246,10 @@ twin_max_overlap_share = 0.1
 # without a prompt, 13 entries, one for each wrong form, were written in 28 places: a name that
 # Whisper wrote five ways and six terms were then right everywhere, and no other word changed.
 #
+# A setting does not go here: this is the last section, so a line added at the end of the file
+# falls in it. Such a line is refused, and told its section. The list therefore cannot correct a
+# word that is the name of a setting, such as "name" or "model".
+#
 # The entries of the data folder's settings.toml, of a profile and of a video's own file add up. A
 # later file changes an entry by giving the same form heard, and takes one back by writing the form
 # as it is heard: "Trellem" = "Trellem". There is no entry by default.

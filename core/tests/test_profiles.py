@@ -619,6 +619,9 @@ def test_set_spelling_makes_no_file_to_take_out_an_entry_that_no_file_holds(data
     (None, None, "...", "Trellum", r'^\[spellings\] "\.\.\." = "Trellum": the form heard: it holds no letter and no '
                                    "digit$"),
     (None, None, "Dr", "Dr.", r'^\[spellings\] "Dr" = "Dr\.": the form to write may not end with'),
+    # A setting's name: a file's reading refuses it, so it is refused before a file is made unreadable with it
+    (None, None, "name", "nom", r'^\[spellings\] "name" = "nom": name is a setting, and goes under \[speakers\]; the '
+                                "spelling list cannot correct the word name$"),
     # With the settings in effect for the video: its line's width comes from the data folder's file
     ("[subtitles]\nmax_line = 33\n", None, "TZQ", "Trellum-Zorblat-Quibb",
      r'^<own> and <every>: \[spellings\] "TZQ" = "Trellum-Zorblat-Quibb" with subtitles.max_line = 33: the form to '

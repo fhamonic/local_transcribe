@@ -276,6 +276,15 @@ def listed(names: list[str], last: str = "and") -> str:
     return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else names[0]
 
 
+def a_setting(heard: str) -> str | None:
+    """Why the form `heard` is no entry of the spelling list when it is the name of a setting; None for another. The
+    template ends with [spellings]: a setting added at the end of the file falls there, and as text it would correct
+    the word "name" or "model" in what was said, and set nothing."""
+    home = _home(heard)
+    return None if home is None else (f"{heard} is a setting, and goes under [{home}]; the spelling list cannot "
+                                      f"correct the word {heard}")
+
+
 def _spellings(origin, table: dict) -> dict[str, str]:
     """The entries of a parsed [spellings], each checked alone (spelling.error()), in the order of the file."""
     out = {}
@@ -284,6 +293,8 @@ def _spellings(origin, table: dict) -> dict[str, str]:
             # TOML reads a dot in a key without quotes as a table in a table
             raise SettingsError(f"{origin}: [{SPELLINGS}] {heard}: a form heard with a dot or a space in it goes in "
                                 f"double quotes, as \"St. Zorblat\" = \"Saint-Zorblat\"")
+        if (wrong := a_setting(heard)) is not None:
+            raise SettingsError(f"{origin}: [{SPELLINGS}] {heard} = {brief(written)}: {wrong}")
         if type(written) is not str:
             raise SettingsError(f"{origin}: [{SPELLINGS}] {shown(heard)} = {brief(written)}: text in double quotes "
                                 "is wanted, the form to write")

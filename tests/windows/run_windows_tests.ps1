@@ -64,7 +64,7 @@ param(
     [string]$Core = 'core.zip',
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
-    [string]$ExpectUnit = '1006 passed, 298 skipped, 15 deselected',
+    [string]$ExpectUnit = '1011 passed, 298 skipped, 15 deselected',
     [string]$ExpectEngine = '15 passed',
     [string]$Bundle = ''
 )
@@ -1481,7 +1481,7 @@ Step 'w6' {
     [void](LT @('transcribe', $Sample, '-o', $f) 'w6_settings.txt' -Append)
     Write-Text 'w6_settings.txt' $facts -Append
     $settings = @($a.Lines | Where-Object { $_ -match '  \((default|from )' }).Count
-    $refused = ($d.Lines -match 'unknown setting max_line in \[voices\] \(max_line goes under \[subtitles\]\)').Count -gt 0
+    $refused = ($d.Lines -match '\[spellings\] max_line = 40: max_line is a setting, and goes under \[subtitles\]').Count -gt 0
     Check 'w6' (($c.Code -eq 0) -and $int -gt 30 -and $spk -eq 0 -and $d.Code -eq 1 -and $untouched -and $refused -and $listed -eq 0 -and $settings -eq 22) "$settings settings listed; $($facts -join '; ')" '22 settings, Intervenant cues only, max_line refused with exit code 1, subtitles untouched, the redirected list exit code 0'
 }
 

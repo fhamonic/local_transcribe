@@ -115,7 +115,7 @@ def set_spelling(heard: str, written: str | None, project_folder: Path | None = 
     file is not dropped from here: writing the form as it is heard takes it back. Without `write`, the checks alone:
     whether a video could take the entry, asked before it is written for every video."""
     heard, written = spelling.form(heard), None if written is None else spelling.form(written)
-    if written is not None and (wrong := spelling.error(heard, written)) is not None:
+    if written is not None and (wrong := spelling.error(heard, written) or settings.a_setting(heard)) is not None:
         raise settings.SettingsError(f"[{settings.SPELLINGS}] {settings.brief(heard)} = {settings.brief(written)}: "
                                      f"{wrong}")
     user = paths.data_dir() / settings.FILE

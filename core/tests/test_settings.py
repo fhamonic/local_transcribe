@@ -637,12 +637,27 @@ def test_a_form_is_read_in_one_form_whatever_its_spaces_and_the_form_of_its_acce
     (f'[spellings]\n"{"x" * 101}" = "Trellum"\n', f'[spellings] "{"x" * 57}..." = "Trellum": the form heard has 101 '
                                                   "characters: it may have 100 at most"),
     ('spellings = "Trellum"\n', 'spellings = "Trellum" is outside a section: it goes under one of [transcribe]'),
+    ('[spellings]\nmax_line = 40\n', "[spellings] max_line = 40: max_line is a setting, and goes under [subtitles]"),
+    ('[spellings]\n"name" = "nom"\n', '[spellings] name = "nom": name is a setting, and goes under [speakers]'),
 ])
 def test_a_spelling_list_that_cannot_be_used_is_refused_with_its_path_and_its_entry(tmp_path, content, message):
     with pytest.raises(SettingsError) as e:
         load(tmp_path, project=content)
     assert str(e.value).startswith(f"{tmp_path / 'project/settings.toml'}: ")
     assert message in str(e.value)
+
+
+@pytest.mark.parametrize("which", [settings.EVERY, settings.VIDEO])
+def test_a_setting_added_at_the_end_of_a_template_is_told_where_it_goes(tmp_path, which):
+    """The template ends with the spelling list, where text is a correction: `name = "..."` there would set nothing, and
+    write the word "name" another way in what was said."""
+    for line, home in (("max_line = 40", "subtitles"), ('name = "Intervenant {letter}"', "speakers"),
+                       ('language = "fr"', "transcribe"), ("speakers = false", "transcribe")):
+        with pytest.raises(SettingsError) as e:
+            load(tmp_path, project=settings.template(which) + line + "\n")
+        key = line.split(" = ")[0]
+        assert str(e.value).endswith(f"[spellings] {line}: {key} is a setting, and goes under [{home}]; the spelling "
+                                     f"list cannot correct the word {key}")
 
 
 def test_a_form_to_write_takes_half_a_line_at_most_unless_it_takes_an_entry_back(tmp_path):
