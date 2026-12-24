@@ -54,3 +54,6 @@ venv*/
 *.so.*
 *.zip
 *.tar.gz
+
+# Claude Code: a maintainer's own instructions, beside CLAUDE.md
+CLAUDE.local.md

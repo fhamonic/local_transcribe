@@ -438,14 +438,16 @@ auto-editor (Unlicense) already writes these timeline formats and reads its own 
 
 ## 8. Repository layout
 
-The repository on 2026-12-16:
+The repository on 2026-12-24:
 
 ```
 README.md            for who wants to use the tool: what it does, what it needs, installing it, a first run, its use
+AGENTS.md            the rules an AI agent follows here; CLAUDE.md loads it for Claude Code
 PLAN.md              this plan
 docs/                cli.md: the commands, the files, the settings, the variables and the exit codes;
                      development.md: installing it to work on it, the engines, the tests and the layout;
                      architecture.md: the core's modules, the rules of their imports and of the tests' patches;
+                     maintenance.md: the recurring jobs, a release among them, and what changes with each;
                      spikes/: the dated probes and evaluation scripts behind section 3, kept as they ran
 core/                the Python package local_transcribe
   pyproject.toml

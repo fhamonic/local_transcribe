@@ -249,5 +249,6 @@ rm -rf ~/local-transcribe-0.2.0-linux-x64 ~/local-transcribe-0.2.0-linux-x64.tar
 
 - [Every command, file and setting](docs/cli.md).
 - [For developers](docs/development.md): the tests, the code, and running it from source on Windows.
+- [For maintainers](docs/maintenance.md): the recurring jobs, a release among them, and working with AI agents.
 - [The plan](PLAN.md): what comes next, and the measurements behind the choices.
 - The code is under the [Apache License 2.0](LICENSE). The engines and the models have their own licences.

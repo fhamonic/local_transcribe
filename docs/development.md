@@ -87,7 +87,8 @@ them out, and what their licences ask.
 - [core/](../core/): the Python package `local_transcribe` ([src/local_transcribe/](../core/src/local_transcribe/)) and
   its tests ([tests/](../core/tests/)).
 - [docs/](../docs/): [cli.md](cli.md), the command reference; this page; [architecture.md](architecture.md), the core's
-  modules, the rules their imports follow and the rule that keeps the tests' patches working.
+  modules, the rules their imports follow and the rule that keeps the tests' patches working;
+  [maintenance.md](maintenance.md), the recurring jobs, and what changes with each.
 - [docs/spikes/](spikes/): the dated probes and evaluation scripts behind [PLAN.md](../PLAN.md) section 3, kept as they
   ran.
 - [packaging/](../packaging/): what builds the ready-made packages, and the texts that go with them.
@@ -96,6 +97,8 @@ them out, and what their licences ask.
   ([core.yml](../.github/workflows/core.yml)), the build of `whisper-server` with Vulkan for Windows and Linux
   ([whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml)), and the trial of a release's packages before it is
   published ([package-cli.yml](../.github/workflows/package-cli.yml)).
+- [AGENTS.md](../AGENTS.md): the rules an AI agent follows here, which [CLAUDE.md](../CLAUDE.md) loads for Claude
+  Code.
 - [PLAN.md](../PLAN.md): the requirements (section 2), the evidence (section 3), the architecture (section 5), the
   repository's layout today and its target (section 8), the milestones (section 9) and the decisions (section 10).
 
