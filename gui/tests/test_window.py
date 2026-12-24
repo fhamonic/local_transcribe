@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QLocale, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QShortcut, QTextCursor, QWheelEvent
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QGuiApplication, QShortcut, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QLineEdit, QPushButton, QTableWidget, QWidget,
@@ -663,6 +663,52 @@ def test_the_timeline_takes_a_click_a_drag_a_double_click_on_a_turn_a_click_on_a
     timeline.show_all()
     assert timeline.scale.fits and timeline.scale.start_ms == 0
     timeline.deleteLater()
+
+
+def test_the_box_that_keeps_a_voice_is_in_the_middle_of_its_column_and_is_ticked_there(app):
+    theme.apply(app)
+    panel = VoicesPanel()
+    panel.resize(460, 300)
+    panel.show_speakers([voice("A", "Zorblat", by="you"), voice("B", "Quibbix", by="voice", sample_of="Quibbix"),
+                         voice("C")], "")
+    kept = []
+    panel.kept.connect(kept.append)
+    panel.show()
+    table = panel.table
+    cells = [table.visualItemRect(table.item(row, KEEP)) for row in range(3)]
+
+    def drawn(row: int) -> tuple[int, int]:
+        """How far the box of this row is from the left and from the right of its cell, on the picture."""
+        image, cell = table.viewport().grab().toImage(), cells[row]
+        ground = image.pixelColor(cell.left() + 1, cell.center().y())
+        box = [x for x in range(cell.left(), cell.right() + 1) if image.pixelColor(x, cell.center().y()) != ground]
+        return box[0] - cell.left(), cell.right() - box[-1]
+
+    for row in range(3):
+        left, right = drawn(row)
+        assert abs(left - right) <= 1 and left > 10
+    # A click counts on the box, where it is drawn, and not where Qt would have put it
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(cells[0].left() + 9, cells[0].center().y()))
+    assert table.item(0, KEEP).checkState() == Qt.Unchecked and kept == []
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, cells[0].center())
+    assert table.item(0, KEEP).checkState() == Qt.Checked and kept == [0]
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, cells[0].center())
+    assert table.item(0, KEEP).checkState() == Qt.Unchecked and kept == [0]
+    table.setCurrentCell(0, KEEP)
+    QTest.keyClick(table, Qt.Key_Space)
+    assert table.item(0, KEEP).checkState() == Qt.Checked and kept == [0, 0]
+    # A voice kept already, and one with no name, are not changed by a click
+    for row, state in ((1, Qt.Checked), (2, Qt.Unchecked)):
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, cells[row].center())
+        assert table.item(row, KEEP).checkState() == state and kept == [0, 0]
+    # Such a cell is not selected with its row: it has the ground of the row all the same, not a hole in its band
+    for row in range(3):
+        table.selectRow(row)
+        image = table.viewport().grab().toImage()
+        beside = table.visualItemRect(table.item(row, KEEP - 1))
+        assert (image.pixelColor(cells[row].left() + 2, cells[row].top() + 3)
+                == image.pixelColor(beside.left() + 2, beside.top() + 3) == QColor(theme.RAISED))
+    panel.deleteLater()
 
 
 def test_what_naming_asks_is_put_in_words():

@@ -1,9 +1,10 @@
 """The voices of the video shown: a table that gives each colour of the timeline its name, with what naming asks
 about them above it. A name typed, a question answered or a tick to keep a voice is a change the window runs."""
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from local_transcribe_gui import theme
 from local_transcribe_gui.texts import t
@@ -31,6 +32,49 @@ def chip_icon(colour: QColor) -> QIcon:
     for mode in (QIcon.Normal, QIcon.Selected, QIcon.Active, QIcon.Disabled):
         icon.addPixmap(pixmap, mode)
     return icon
+
+
+class CentredBox(QStyledItemDelegate):
+    """Draws the box to tick of a cell that holds nothing else in the middle of the cell, under its column's name:
+    Qt puts it at the left. A click counts on the box where it is drawn."""
+
+    def box(self, option: QStyleOptionViewItem) -> QRect:
+        """Where the box is drawn in the cell that `option` describes."""
+        cell = QStyleOptionViewItem(option)
+        cell.features |= QStyleOptionViewItem.HasCheckIndicator  # the style gives no size to a box that is not there
+        size = cell.widget.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, cell, cell.widget).size()
+        return QStyle.alignedRect(option.direction, Qt.AlignCenter, size, option.rect)
+
+    def paint(self, painter, option, index):
+        cell = QStyleOptionViewItem(option)
+        self.initStyleOption(cell, index)
+        style = cell.widget.style()
+        ticked = cell.checkState == Qt.Checked
+        # The cell's ground, without the box. A cell that cannot be ticked is not selected with its row, which
+        # would leave a hole in the row's band: it takes the ground of the row
+        ground = QStyleOptionViewItem(cell)
+        ground.features &= ~QStyleOptionViewItem.HasCheckIndicator
+        if cell.widget.selectionModel().isRowSelected(index.row(), index.parent()):
+            ground.state |= QStyle.State_Selected | QStyle.State_Enabled
+        style.drawControl(QStyle.CE_ItemViewItem, ground, painter, cell.widget)
+        cell.rect = self.box(option)
+        cell.state &= ~(QStyle.State_HasFocus | QStyle.State_On | QStyle.State_Off)
+        cell.state |= QStyle.State_On if ticked else QStyle.State_Off
+        style.drawPrimitive(QStyle.PE_IndicatorItemViewItemCheck, cell, painter, cell.widget)
+
+    def editorEvent(self, event, model, option, index):
+        flags = index.flags()
+        if not (flags & Qt.ItemIsUserCheckable and flags & Qt.ItemIsEnabled):
+            return False
+        if event.type() in (QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
+            if event.button() != Qt.LeftButton or not self.box(option).contains(event.position().toPoint()):
+                return False
+            if event.type() == QEvent.MouseButtonDblClick:
+                return True  # its two clicks have each ticked or unticked the box
+        elif event.type() != QEvent.KeyPress or event.key() not in (Qt.Key_Space, Qt.Key_Select):
+            return False
+        ticked = Qt.CheckState(index.data(Qt.CheckStateRole)) == Qt.Checked
+        return model.setData(index, Qt.Unchecked if ticked else Qt.Checked, Qt.CheckStateRole)
 
 
 def question(ask: dict, letter: str) -> str:
@@ -70,6 +114,7 @@ class VoicesPanel(QWidget):
         self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
                                    | QAbstractItemView.SelectedClicked)
         self.table.setIconSize(QSize(12, 12))
+        self.table.setItemDelegateForColumn(KEEP, CentredBox(self.table))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(NAME, QHeaderView.Stretch)
         for column in (SPEECH, WORDS, KEEP, HEAR):

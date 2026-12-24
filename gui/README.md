@@ -169,6 +169,8 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
   voices, and its boxes to rename and to remove one; the agreement box; **Another voice?**; the boxes that say that a
   voice was not changed and that no video was found; the question asked when the window closes during a run. Qt's own
   buttons were in French. A column's name was cut in the voice library, and is whole since.
+- The box that keeps a voice, in the middle of its column on the owner's asking: read on pictures made without a
+  screen, in English and in French, with each row selected in turn. Qt draws such a box at the left of its cell.
 - `LANGUAGE=fr` given to the window, on a system in English, gave it in French with no settings file; and
   `language = "fr"` gave it in French without that. `LANG=fr_FR.UTF-8` alone did not: that system sets `LANGUAGE` to
   English, which Qt reads first. A settings file with a value out of its range left the defaults, and the window said
@@ -203,7 +205,8 @@ Not tried:
 - A model's download shown in the progress bar.
 - A long video, and a video of more than 1080 lines.
 - A screen of high density, and Wayland.
-- The French window on a screen, its tips, and its wording read by someone else than its writer.
+- The French window on a screen, and its tips. The owner read the French wording on 2026-12-24: it is correct for
+  now, and can be better.
 - A computer whose system is in French.
 - The settings file changed in an editor opened by **Settings...**, and a system that has no program for it.
 - A correction on a screen: the tests and the try select the words in the document, not with the mouse. And a
