@@ -8,8 +8,8 @@ patches working when code moves. [PLAN.md](../PLAN.md) section 8 gives the layou
 ## The facade
 
 `local_transcribe.pipeline` defines nothing. It imports the ten names its `__all__` lists from the modules that
-define them, and front ends call them there, as `pipeline.transcribe_video(...)`. Today the command line, cli.py, is
-the only module that imports it; the local API of M3 will be the second.
+define them, and front ends call them there, as `pipeline.transcribe_video(...)`. Two front ends import it: the
+command line, cli.py, and [the window](#the-window), a package of its own.
 
 | Name | Defined in | What it is |
 |---|---|---|
@@ -87,7 +87,7 @@ What the commands share:
 Imports go one way, down this list, and form no cycle:
 
 1. **Front ends** import the facade, `local_transcribe.pipeline`, and nothing else of the package's `pipeline/`.
-   Today that is cli.py alone.
+   They are cli.py and the window's package.
 2. **The facade** imports the commands' modules, and models.py for `whisper_models`.
 3. **The commands** import what they share, below. voices_cmd.py imports name_cmd.py, for `to_add` and `report_added`:
    that is the only import between commands. Nothing below the commands imports them.
@@ -100,6 +100,25 @@ Imports go one way, down this list, and form no cycle:
 
 [test_layers.py](../core/tests/test_layers.py) fails on any import cycle; the list of the cycles it allows is empty
 and may only shrink.
+
+## The window
+
+The window is the package `local_transcribe_gui`, in [gui/](../gui/), with its own tests;
+[gui/README.md](../gui/README.md) maps its modules. It follows the first layer rule: it imports the facade, and the
+flat modules `profiles`, `settings`, `library`, `paths`, `proc` and `startup`.
+
+- **It reads by calling the core:** a project with `pipeline.open_project`, a video's project folder and settings with
+  `pipeline.video_settings`, the profiles with `profiles.listing`, the voice library with `library.read` and
+  `library.summary`.
+- **It writes what is quick by calling the core:** a profile with `profiles.write` and `profiles.remove`, which change
+  a profile's file line by line (`settings.set_in`) and keep its other lines; a person of the voice library with
+  `pipeline.rename_person` and `pipeline.remove_person`.
+- **It runs `transcribe` and `name` as a process of its own,** started with `proc.popen` from a thread that lives as
+  long as the run, and reads the run's events (`--events jsonl`, [cli.md](cli.md#events)). So a run stops as Ctrl+C
+  stops it, and the core's messages need no second form. On Linux, a window killed while a graphics card transcribed
+  left no run and no engine: a process started by `proc.popen` ends with the thread that started it.
+
+test_layers.py reads the core alone: nothing checks the window's imports.
 
 ## The patch-point rule
 

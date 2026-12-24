@@ -1,0 +1,198 @@
+"""The voices of the video shown: a table that gives each colour of the timeline its name, with what naming asks
+about them above it. A name typed, a question answered or a tick to keep a voice is a change the window runs."""
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
+
+from local_transcribe_gui import theme
+from local_transcribe_gui.timescale import clock
+
+NAME, SPEECH, WORDS, KEEP, HEAR = range(5)
+NEEDS_A_NAME = "Give this voice a name first"
+
+
+def chip(colour: QColor, size: int = 12) -> QPixmap:
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(colour)
+    p.drawRoundedRect(0, 0, size, size, 3, 3)
+    p.end()
+    return pixmap
+
+
+def chip_icon(colour: QColor) -> QIcon:
+    """The chip as an item's icon, the same in a selected row: Qt tints an icon that has no picture of its own for
+    one."""
+    icon, pixmap = QIcon(), chip(colour)
+    for mode in (QIcon.Normal, QIcon.Selected, QIcon.Active, QIcon.Disabled):
+        icon.addPixmap(pixmap, mode)
+    return icon
+
+
+def question(ask: dict, letter: str) -> str:
+    """What naming asks about the voice `letter`, in words."""
+    names = [str(n) for n in ask.get("names") or []]
+    if len(names) == 2:
+        return f"Is voice {letter} {names[0]} or {names[1]}?"
+    return f"Is voice {letter} {names[0]}{' too' if ask.get('too') else ''}?" if names else ""
+
+
+class VoicesPanel(QWidget):
+    named = Signal(int, str)  # the voice at this place gets this name; an empty one gives it back to naming by voice
+    refused = Signal(int, str)  # the voice at this place is not this person
+    kept = Signal(int)  # the voice at this place is to be kept in the voice library
+    heard = Signal(int)  # the voice at this place is to be heard
+    chosen = Signal(object)  # the place of the row selected, or None
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.speakers, self.filling = [], False
+        self.title = QLabel("VOICES", self, objectName="title")
+        self.hint = QLabel("", self, objectName="dim")
+        self.hint.setWordWrap(True)
+        self.questions = QVBoxLayout()
+        self.questions.setSpacing(4)
+        self.table = QTableWidget(0, 5, self)
+        self.table.setHorizontalHeaderLabels(["Name", "Speech", "Words", "Keep", ""])
+        self.table.horizontalHeaderItem(KEEP).setToolTip("Keep this voice, so that the next videos name it")
+        self.table.horizontalHeaderItem(NAME).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        for column in (SPEECH, WORDS):
+            self.table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+                                   | QAbstractItemView.SelectedClicked)
+        self.table.setIconSize(QSize(12, 12))
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(NAME, QHeaderView.Stretch)
+        for column in (SPEECH, WORDS, KEEP, HEAR):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        header.setHighlightSections(False)
+        self.table.itemChanged.connect(self._changed)
+        self.table.itemSelectionChanged.connect(self._selected)
+        self.warnings = QLabel("", self, objectName="warning")
+        self.warnings.setWordWrap(True)
+        self.warnings.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 12)
+        layout.setSpacing(8)
+        layout.addWidget(self.title)
+        layout.addWidget(self.hint)
+        layout.addLayout(self.questions)
+        layout.addWidget(self.table, 100)
+        layout.addWidget(self.warnings)
+        layout.addStretch(1)  # takes the room of a table that is not shown
+        self.show_speakers([], "")
+
+    def show_speakers(self, speakers: list, hint: str, warnings: list[str] = (), busy: bool = False) -> None:
+        """The voices of a project (pipeline.open_project()'s speakers), or none, with `hint` saying why; while
+        `busy`, nothing can be changed."""
+        self.speakers, self.filling = list(speakers), True
+        while self.questions.count():
+            self.questions.takeAt(0).widget().deleteLater()
+        self.hint.setText(hint)
+        self.hint.setVisible(bool(hint))
+        self.table.setVisible(bool(speakers))
+        self.table.setRowCount(len(speakers))
+        total = sum(s.seconds for s in speakers) or 1
+        for row, s in enumerate(speakers):
+            name = QTableWidgetItem(chip_icon(theme.voice(row)), s.name)
+            name.setToolTip("Named by its voice" if s.by == "voice" else
+                            "Double click to name this voice" if s.by is None else "Named by you")
+            if s.by is None:
+                name.setForeground(QColor(theme.DIM))
+            speech = QTableWidgetItem(f"{clock(1000 * s.seconds)}  {100 * s.seconds / total:.0f}%")
+            speech.setToolTip("How long this voice speaks alone, and its share of the speech")
+            words = QTableWidgetItem(str(s.words))
+            keep = QTableWidgetItem()
+            if s.sample_of is not None:
+                keep.setCheckState(Qt.Checked)
+                keep.setToolTip(f"Kept as a sample of {s.sample_of}'s voice. Voices... removes a person's voice.")
+                keep.setFlags(Qt.ItemIsSelectable)
+            else:
+                keep.setCheckState(Qt.Unchecked)
+                keep.setToolTip("Keep this voice on this computer, so that the next videos name it"
+                                if s.by is not None else NEEDS_A_NAME)
+                keep.setFlags((Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsUserCheckable) if s.by is not None
+                              and not busy else Qt.ItemIsSelectable)
+            for column, item in ((NAME, name), (SPEECH, speech), (WORDS, words), (KEEP, keep)):
+                if column != KEEP:
+                    editable = Qt.ItemIsEditable if column == NAME and not busy else Qt.NoItemFlags
+                    item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | editable)
+                if column in (SPEECH, WORDS):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    item.setForeground(QColor(theme.DIM))
+                self.table.setItem(row, column, item)
+            hear = QPushButton(self.table)
+            hear.setObjectName("flat")
+            hear.setIcon(theme.play_icon(theme.DIM, 14))
+            hear.setToolTip("Hear this voice: its longest turn")
+            hear.setEnabled(bool(s.turns))
+            hear.clicked.connect(lambda _=False, place=row: self.heard.emit(place))
+            self.table.setCellWidget(row, HEAR, hear)
+            if s.ask is not None and (asked := question(s.ask, s.letter)):
+                self.questions.addWidget(self._question(row, s, asked, busy))
+        self.table.resizeRowsToContents()
+        self.warnings.setText("\n".join(f"Warning: {w}" for w in warnings))
+        self.warnings.setVisible(bool(warnings))
+        self.filling = False
+
+    def _question(self, place: int, speaker, asked: str, busy: bool) -> QWidget:
+        box = QWidget(self)
+        box.setObjectName("panel")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(8, 6, 8, 6)
+        label = QLabel(asked, box)
+        mark = QLabel(box)
+        mark.setPixmap(chip(theme.voice(place)))
+        row.addWidget(mark)
+        row.addWidget(label, 1)
+        names = [str(n) for n in speaker.ask.get("names") or []]
+        for name in (names if len(names) == 2 else []):
+            button = QPushButton(name, box)
+            button.clicked.connect(lambda _=False, n=name: self.named.emit(place, n))
+            row.addWidget(button)
+        if len(names) != 2:
+            yes, no = QPushButton("Yes", box), QPushButton("No", box)
+            yes.clicked.connect(lambda: self.named.emit(place, names[0]))
+            no.clicked.connect(lambda: self.refused.emit(place, names[0]))
+            row.addWidget(yes)
+            row.addWidget(no)
+        for button in box.findChildren(QPushButton):
+            button.setEnabled(not busy)
+        return box
+
+    def _changed(self, item: QTableWidgetItem) -> None:
+        if self.filling:
+            return
+        place = item.row()
+        speaker = self.speakers[place]
+        if item.column() == NAME:
+            text = " ".join(item.text().split())
+            if text != speaker.name:
+                self.named.emit(place, text)
+            else:  # the spaces typed around it, or nothing: as it was
+                self.filling = True
+                item.setText(speaker.name)
+                self.filling = False
+        elif item.column() == KEEP and item.checkState() == Qt.Checked and speaker.sample_of is None:
+            self.kept.emit(place)
+
+    def untick(self, place: int) -> None:
+        """Takes back a tick the user gave up, or that was refused."""
+        self.filling = True
+        self.table.item(place, KEEP).setCheckState(Qt.Unchecked)
+        self.filling = False
+
+    def _selected(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        self.chosen.emit(rows[0].row() if rows else None)
+
+    def select(self, place: int) -> None:
+        self.table.selectRow(place)

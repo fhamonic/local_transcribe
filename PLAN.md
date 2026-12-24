@@ -10,7 +10,7 @@ Status: decisions taken from 2026-12-08 to 2026-12-10 (section 10); Milestone 0 
 - **One GPU backend for all four cells: Vulkan.** A portable whisper.cpp build with Vulkan ran the exact sniff_machine request on this machine's RX 7900 GRE, with its own drivers, at 8.0–8.6× real time with large-v3 and 25–27× with large-v3-turbo (HIP: 13.5× and 39×), with DTW word times on every word (section 3.6). It needs the app to choose the GPU driver and device: with nothing set, AMD's Linux driver crashes it. On Windows the same card ran at 10.0 to 10.5× with large-v3 under AMD's driver as it is. One binary per OS should then cover AMD, NVIDIA and Intel; Intel GPUs and the NVIDIA cells are not tested yet.
 - **Diarization: NeMo's Nemotron, decided by listening (decision 6).** pyannote community-1 through PyTorch is the quality reference but costs 1.6–3 GB of runtime per GPU vendor and on Windows+AMD only supports RX 7000/9000. On CPU it runs at 2.1× real time here. Of the PyTorch-free candidates measured on 30 stored recordings (section 3.6), speakrs (pyannote's pipeline ported to Rust) stays closest to pyannote but runs at 4.9× real time on CPU; NeMo's Nemotron runs at 500× on the GPU and 42× on CPU. Listening showed that pyannote and speakrs split the main speaker in 9 of 16 recordings where NeMo did not, which naming a registered voice undoes. The scores against pyannote also suggested that NeMo puts guests' speech under the main speaker; in all 14 such stretches checked by ear the main speaker was speaking, and in the 9 without overlap pyannote was wrong. The other direction, heard at the start of M2, found the words NeMo gives to the wrong person there only in overlapped speech, and pyannote also giving guests' speech to the main speaker (section 3.6). So NeMo is the default (decision 6, section 10) and speakrs an option. The route without a diarization model (one voice embedding per sentence) scored lowest on other speakers' speech and on the speaker count, and is not kept (section 5.3).
 - **Chapters and cuts are the product.** No existing free app found does them (section 3.3). The LLM never writes a timestamp: it picks numbered paragraphs, and code maps them to word times.
-- **Shape:** a desktop app (Tauri shell, web UI), a Python core without PyTorch that orchestrates, and engines as sidecar processes, one GPU engine at a time (an engine on the CPU can run beside it). Small installer, models downloaded on first run according to the detected GPU.
+- **Shape:** a desktop app, whose window is made with Qt for Python since 2026-12-24 (decision 13; a Tauri shell with a web UI was the first plan), a Python core without PyTorch that orchestrates, and engines as sidecar processes, one GPU engine at a time (an engine on the CPU can run beside it). Small installer, models downloaded on first run according to the detected GPU.
 
 ## 2. Requirements and the constraint that decides
 
@@ -279,9 +279,9 @@ Publishing prebuilt images would remove the local build and the Hugging Face tok
 ```
  Desktop app (one installer)
  ┌─────────────────────────────────────────────────────────────────────────┐
- │ UI: web front-end in a native window (Tauri 2)                          │
+ │ UI: a window in Qt for Python (decision 13; first planned: Tauri 2)     │
  │   import · progress · transcript editor · chapters · cuts · export      │
- │        │ localhost HTTP + server-sent events                            │
+ │        │ calls the core; a job is a core process, its events read       │
  │ Core: Python, no PyTorch                                                │
  │   pipeline steps · project store · voice library · model manager        │
  │   hardware detection · engine supervisor · exports                      │
@@ -295,7 +295,7 @@ Publishing prebuilt images would remove the local build and the Hugging Face tok
 
 ### 5.1 Components
 
-- **Shell (Tauri 2).** Native window, file dialogs, drag and drop with real paths, installer, updater. It bundles the core and the engines as sidecars.
+- **Window (Qt for Python, PySide6; decision 13).** Native window, file dialogs, drag and drop with real paths, and a player that decodes the video itself, with the FFmpeg inside Qt's own package. It imports the core, and runs `transcribe` and `name` as processes of their own, whose events it reads ([docs/architecture.md](docs/architecture.md)). A first version runs from source on Linux (section 9, M3). The Tauri shell first planned here would have brought the installer and the updater: they are to choose again.
 - **Core (Python package).** Embedded with a standalone CPython and pinned wheels: `requests`, `numpy`, `flask`, and for the voiceprints (section 5.2) `onnxruntime` and `kaldi-native-fbank`, the core's `voices` extra with `numpy`. The audio is read with the standard library, so `soundfile` is not needed. About 60–80 MB, plus 54 MB for those two as installed on Linux (onnxruntime 52 MB, kaldi-native-fbank 2 MB; numpy takes 68 MB there with its OpenBLAS). onnxruntime is installed without the packages it declares (sympy alone is 52 MB), which voiceprints do not use; no PyTorch. On Windows both import the VC++ runtime's `msvcp140.dll` (onnxruntime also `msvcp140_1.dll`), which neither wheel nor Python carries: the Windows bundle has them beside `python.exe` (decision 8). It serves the local API the UI calls and runs the pipeline. Python is chosen because the reusable code is Python; the user never sees it.
 - **Engines.** Each is a process with an HTTP contract, a `/health`, and progress lines on stdout. The core starts one, uses it, stops it. Stopping the process is what guarantees the GPU memory is returned. sniff_machine notes that SpeechBrain ran out of memory next to two Whisper servers on 16 GB. One GPU engine runs at a time. An engine that runs on the CPU only can run beside it: speakrs lost about 8% of its speed next to Whisper on the GPU (section 3.6), so diarization overlaps transcription. A command-line engine (speakrs, or Nemotron without `nemo-speech serve`) is wrapped by the core instead, which answers `/diarize` from the turns it writes (section 5.2).
 - **GPU selection.** Measured in section 3.6: with nothing set, AMD's own Vulkan driver crashes the Whisper engine, the device order depends on the Vulkan layers installed, and a wrong choice falls back to the CPU without an error. So the supervisor chooses the driver and the device for every GPU engine: by PCI id where Mesa's device-select layer exists, by index otherwise. A GPU on AMD's driver that reports matrix cores is tried on Windows with ggml's cooperative-matrix shaders on, then with `GGML_VK_DISABLE_COOPMAT=1`, and elsewhere with the latter only: the shaders run on Windows and abort on Linux (section 3.6). The supervisor checks in the engine's log that the model sits on the chosen device, and sends a warm-up request before it trusts the device. If an attempt fails then or during the run, the next one takes over: the same GPU with the shaders off, the other driver, then the CPU. The diagnostics page says what ran where.
@@ -458,6 +458,7 @@ core/                the Python package local_transcribe
                           golden/, a fake run's project frozen whole and the step keys of fixed files; tools/, the
                           pytest plugins that predict the Windows counts and run the tests without the voices extra,
                           and the script that writes the vocabulary
+gui/                 the window, the Python package local_transcribe_gui (Qt for Python), with its tests and its README.md
 packaging/           what builds the command line's bundles, one for Linux and one for Windows, and tries them: its README.md;
                      the inputs with their addresses and sha256, the launcher, ffmpeg's recipe, the texts and the licences
 tests/windows/       WINDOWS_TEST.md, the Windows test sheet, and run_windows_tests.ps1, which runs its core checks
@@ -472,18 +473,20 @@ The refactor of 2026-12-11 to 2026-12-15 moved the core's code without changing 
 
 ```
 core/src/local_transcribe/
-  pipeline/          from pipeline.py: __init__.py is the facade that front ends call, the local API of M3 among them;
+  pipeline/          from pipeline.py: __init__.py is the facade that front ends call, the window of M3 among them;
                      the steps, the commands and their helpers are its modules
   fileio.py          the writes that leave a file whole, of a project's JSON files and exports and of the voice
                      library; the JSON reads
   startup.py         what the command line sets up before a run: signals, its own console, the code page
   device_info.py     what `devices` prints, as data
   cue_units.py       the runs of words that a line or cue break may not split, for the subtitles and the speakers
-  events.py          after the refactor, for the desktop app: what the core reports, as a code, data and today's text
+  events.py          after the refactor, for the desktop app: what the core reports, as a code, data and today's text.
+                     Not written: since 2026-12-24 cli.py sends today's text as events (--events jsonl), which the
+                     window reads
   ...                the other modules, flat as before
 ```
 
-The rest of the layout first planned here waits for M3: `api/` in the core, `ui/` (the web front-end) and `shell/` (the Tauri app), `eval/` for the evaluation sets and scripts still to come, and the core's `engines/`, `domain/`, `exports/` and `store/` sub-packages, if the API needs them.
+Of the rest of the layout first planned here, `api/` in the core, `ui/` (the web front-end) and `shell/` (the Tauri app) are given up with decision 13: the window is `gui/`, and calls the core without an API. Still to come: `eval/` for the evaluation sets and scripts, and the core's `engines/`, `domain/`, `exports/` and `store/` sub-packages, if the window needs them.
 
 The repository was to be published later (section 10), so from the first commit it holds no home paths, no recording ids or titles, no audio, no voice vectors and no evaluation data. Machine paths and the lists of recordings come from the ignored `local/` folder, and recordings are named by neutral keys (R01–R30, T01–T20). The spikes of 2026-12-08 were scanned for private data on that day and cleaned, and were to be scanned again before the code opened, since names spoken in a video, or a topic, can identify a recording without any id. Commits carry the owner's usual git identity (the owner's choice, 2026-12-08). The repository was to stay private on GitHub until the code opened; GitHub's records show it public since its creation on 2026-12-08 (seen on 2026-12-15).
 
@@ -594,7 +597,12 @@ Status on 2026-12-11, on branch `m2` (run on Windows on 2026-12-11, by hand, the
 - **Open, for the owner.** One-word speaker runs at the edge of a turn are left as they are until those places are heard, though they make short cues with a name (section 6.3). For the settings: the narrowest line allowed (33); a speaker's name may end with spaces or hold invisible format characters. For the voice library: a speaker that cannot be registered (too little speech of its own) and that the user leaves undecided has its voiceprint made at each run of a project whose other speakers are all registered, which reads `audio.wav` (without the `voices` extra or the model); `--unnamed` stops that.
 - **Not done.** Nothing within M2's scope: the points above are the owner's to decide.
 
-**M3. Desktop app, first alpha.** Installer, first-run wizard, import with progress, transcript view synchronised with the player, rename speakers, export SRT, VTT and text. The player decision is tested here: a low-resolution preview copy made by ffmpeg so that playback does not depend on the webview's codecs. If Linux playback stays unreliable in Tauri's webview, switch the shell to Electron; the core and UI do not change.
+**M3. Desktop app, first alpha.** Installer, first-run wizard, import with progress, transcript view synchronised with the player, rename speakers, export SRT, VTT and text. It was planned in Tauri, with a low-resolution preview copy made by ffmpeg so that playback would not depend on the webview's codecs. Since decision 13 the window is made with Qt for Python, which decodes the video itself: no preview copy is planned.
+
+- **Status (2026-12-24): a first version of the window, run from source on Linux.** It is in `gui/` ([gui/README.md](gui/README.md)), after the minimal window the owner described: videos opened or dropped; a list with a tick for each; a player over a timeline; the profile of the ticked videos, and a form that adds, changes and removes profiles; the ticked videos run one after the other, with what runs, a progress bar and Stop, and what a run conflicts with blocked; then the voices in colours on the timeline and in a table, with each voice's speaking time, share and words; a name typed in the table; a voice kept after a box that asks for the person's agreement; the voice library; and the text in a second window, with a button that copies it. For it the core got `pipeline.open_project`, `profiles.write` and `profiles.remove`, and `--events jsonl` on `transcribe` and `name` ([docs/cli.md](docs/cli.md)). The messages of the core are as they were, and so are the golden files.
+- **Tried,** on one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, the Radeon RX 7900 GRE. The window started by its command showed a video's first picture; a 37 s H.264 video played, 51 pictures in 2 s. Through the window, with the real engines: three short files transcribed in 20 s; two voices named; one kept after the agreement box; a voice that is not the person's asked about; a file that is no video failed with the core's reason; Stop ended a run 2 s later with no engine left, and the next run worked; the window killed while the card transcribed left no run and no engine. Its tests pass with no screen.
+- **Not done.** Anything on Windows: nothing of the window has run there, and Stop ends the run at once there instead of asking it to stop. A package: PySide6 takes 403 MB as installed, and what its licence, the LGPL 3.0, asks of a package is not written. The installer, the first-run wizard, VTT, the text's edition, a state kept between two sessions. The window's tests run in no workflow. Section 11 lists what was not tried.
+- **Open, for the owner.** The words of the box that asks for the agreement, which name the GDPR. The window's own values (how long Stop waits before it ends a run at once, 10 s; how much of a voice the button that hears it plays, 20 s; the arrows' step, 5 s) are in its code, not in settings.toml. The steps shown in the bottom line are read from the first words of the core's messages, which `events.py` (section 8) would replace. Of the extensions the owner listed, the speakers' figures are in the table of voices and several videos in the list; spelling applied from the text's window is next.
 
 **M4. Chapters.** The LLM sidecar and its model download, chapter proposals, the chapter editor, YouTube export, and the evaluation on the chaptered videos.
 
@@ -602,7 +610,7 @@ Status on 2026-12-11, on branch `m2` (run on Windows on 2026-12-11, by hand, the
 
 **M6. Release.** Signing, updater, diagnostics and self-repair, French and English UI, user guide.
 
-## 10. Decisions (2026-12-08 to 2026-12-15)
+## 10. Decisions (2026-12-08 to 2026-12-24)
 
 | # | Question | Decision | What it changes |
 |---|---|---|---|
@@ -618,6 +626,7 @@ Status on 2026-12-11, on branch `m2` (run on Windows on 2026-12-11, by hand, the
 | 10 | How a voice gets into the voice library (2026-12-10) | Only by an explicit command, `name ... --register` or `voices add`, which prints one line: `a voiceprint is biometric data: register someone's voice only with their agreement`. No prompt, and no run adds a voice by itself | Naming by voice uses only the voices the user added (section 5.5). One line keeps scripts working; the app may show it as a dialog. |
 | 11 | Are a project's voiceprints stored? (2026-12-10) | No: they are made in memory when naming needs them, and only the voices the user registers are kept, in the voice library. There is no registry of projects, and renaming a person writes no project | Biometric data is kept only where the user put it, by an explicit command, and removing a person from the library removes every voiceprint of them. Simpler: no cache, its keys, its entries to clean or the registry that cleaning needed. The cost is a few seconds per run with a library (1 to 4 s up to 46 minutes of audio), none without one, and none for a speaker whose voiceprint is a sample (section 5.5). |
 | 12 | Profiles and the prompt (2026-12-15; the owner asked for both, the rest was chosen while building them and is his to change) | A project keeps a copy of its profile's values. No profile comes with the program. A prompt is off unless it is written | A profile changed later changes no video already made until `--profile` is given again (section 5.5). The one gain measured, spelling, rests on a list that is the user's own, and the other profiles tried are one or two lines each: a new profile opens on a table from what one knows and wants to the setting, and [docs/cli.md](docs/cli.md) gives three to copy. Every prompt tried lost words (section 3.6): the setting and the README say so, and the run warns. |
+| 13 | The app's window: a Tauri shell with a web page, or Qt for Python? (2026-12-24) | Qt for Python (PySide6): the owner's choice, after a comparison and a try of playback on Linux | The window the owner described is a classic desktop one: a list, a player over a timeline, tables, dialogs. Qt plays the video itself, with the FFmpeg inside its own package, so playback depends on no webview's codecs and needs no preview copy; and it imports the Python core, so there is no local HTTP API, no web page and no second language. In the try, PySide6 6.12.1 decoded 4 s clips in H.264, HEVC and VP9 whole, and in a 60 s video of 1080 lines four jumps each gave a picture within 34 ms of the time asked for. What it costs: PySide6 takes 403 MB as installed, before anything is left out; its licence is the LGPL 3.0, whose terms for a package are to be written before one is handed out; and the installer and the updater that Tauri brings are to choose again. Sections 5 and 8 and M3 (section 9) follow; decision 1's note on Vibe's packaging stays for the engines. |
 
 For decision 6, the reason the sentence route was first considered, pyannote's Hugging Face token, is met by both A and B: their weights download without a token and they run offline. Naming per speaker with three outcomes (section 5.3) works the same with either.
 
@@ -642,7 +651,7 @@ For decision 6, the reason the sentence route was first considered, pyannote's H
 - Prompts and profiles on Windows beyond W9 and W10, which passed in Windows PowerShell 5.1: what a prompt gains and loses there, a profile's name outside code page 1252, cmd.exe, PowerShell 7, and a profile on a shortcut.
 - Integrated GPUs larger than this 2-unit Radeon.
 - That a mirror of community-1 (only for the optional pack C) is acceptable to its authors: the licence text allows it, nobody confirmed it.
-- Video playback in Tauri's Linux webview.
+- The window (decision 13) anywhere but on one Linux computer with X11: on Windows, where nothing of it has run; on Wayland; on a screen of high density. And on that computer: its sound, muted in the try on the screen; a drag from a file manager, which the tests stand in for; a model's download in its progress bar; a long video, and one of more than 1080 lines. Video playback in Tauri's Linux webview was never tried, and is no longer needed.
 - Whether auto-editor can serve as the exporter.
 - Which formats Premiere and Resolve import today: Adobe's pages could not be read, and Resolve's list comes from a copy of the version 18 manual. Test each export in the real editor in M5.
 - `chat_json()` against `llama-server` (the `chat_template_kwargs` field).

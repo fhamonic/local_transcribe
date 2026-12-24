@@ -9,9 +9,9 @@ repository is public: whatever is committed and pushed is published.
 - [docs/development.md](docs/development.md): installing it from source, the engines, the tests.
 - [docs/architecture.md](docs/architecture.md): the core's modules, the rules of their imports and of the tests'
   patches.
-- For the packages, [packaging/README.md](packaging/README.md); for Windows,
-  [tests/windows/WINDOWS_TEST.md](tests/windows/WINDOWS_TEST.md); for why things are as they are, and their status,
-  [PLAN.md](PLAN.md).
+- For the window, [gui/README.md](gui/README.md); for the packages, [packaging/README.md](packaging/README.md); for
+  Windows, [tests/windows/WINDOWS_TEST.md](tests/windows/WINDOWS_TEST.md); for why things are as they are, and their
+  status, [PLAN.md](PLAN.md).
 
 ## Ask the maintainer first
 
@@ -36,6 +36,8 @@ Commit messages are published too. Private material belongs in the ignored `loca
 - Run the unit tests from `core/` before calling a change done: `../.venv/bin/python -m pytest -m "not engine"`. The
   engine tests need the engines and the models (docs/development.md).
 - Follow the layer rules and the patch-point rule of docs/architecture.md; `core/tests/test_layers.py` checks them.
+- After a change to the window, run its tests too, from `gui/`: `../.venv/bin/python -m pytest`. A change to an event
+  or to `pipeline.open_project` changes the window with it (docs/maintenance.md).
 - Change `core/tests/golden/` only on purpose, with `LT_WRITE_GOLDEN=1` and an ffmpeg that decodes as core.yml's
   does (docs/maintenance.md), and say why.
 - A test added, removed, or skipping on Windows changes the predicted Windows counts. Run the count of

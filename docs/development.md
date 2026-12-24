@@ -6,8 +6,8 @@ choices and each milestone's status.
 
 The command-line core runs on Linux and Windows (milestones M1 and M2, [PLAN.md](../PLAN.md) section 9): transcription
 with Whisper through `whisper-server` on a Vulkan GPU or the CPU, the speakers with NeMo's Nemotron through
-`nemo-speech`, and a voice library that names them in the next video. There is no desktop app yet. Chapters and cuts
-come later.
+`nemo-speech`, and a voice library that names them in the next video. A window, in [gui/](../gui/README.md), is at a
+first version: it has run on one Linux computer, from source, and is in no package yet. Chapters and cuts come later.
 
 ## Installing from source
 
@@ -49,6 +49,18 @@ A package holds its engines. The core installed from source does not install the
 [cli.md](cli.md#the-data-folder) says where the data folder is, and lists [the variables](cli.md#variables). The models
 are downloaded at first use.
 
+### The window
+
+The window is a package of its own, `local_transcribe_gui`, made with Qt for Python. Into the same environment:
+
+```sh
+.venv/bin/python -m pip install -e "gui[test]"
+.venv/bin/local-transcribe-gui
+```
+
+It installs PySide6 6.12, about 400 MB. [gui/README.md](../gui/README.md) says what the window does, how it is made and
+what was tried: one Linux computer, and nothing on Windows.
+
 ## Tests
 
 From `core/`, the unit tests use stand-ins for the engines:
@@ -62,6 +74,12 @@ The tests marked `engine` run the real engines: `whisper-server` with `LT_WHISPE
 Without them they skip, unless `LT_REQUIRE_ENGINE` asks for them. The checks on Windows are in
 [tests/windows/WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), and
 [run_windows_tests.ps1](../tests/windows/run_windows_tests.ps1) runs the core's part of them.
+
+The window has its own tests, which need no screen and no engine. From `gui/`:
+
+```sh
+../.venv/bin/python -m pytest
+```
 
 Two variables are for the tests only:
 
@@ -86,6 +104,7 @@ them out, and what their licences ask.
 
 - [core/](../core/): the Python package `local_transcribe` ([src/local_transcribe/](../core/src/local_transcribe/)) and
   its tests ([tests/](../core/tests/)).
+- [gui/](../gui/): the window, the Python package `local_transcribe_gui`, and its tests.
 - [docs/](../docs/): [cli.md](cli.md), the command reference; this page; [architecture.md](architecture.md), the core's
   modules, the rules their imports follow and the rule that keeps the tests' patches working;
   [maintenance.md](maintenance.md), the recurring jobs, and what changes with each.

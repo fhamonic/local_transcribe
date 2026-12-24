@@ -17,6 +17,7 @@ involves, what must change with it, and where its full procedure is. The procedu
 | Part | Where it is pinned | What its change costs |
 |---|---|---|
 | The core, in Python | [core/](../core/) | the tests; on Windows, a session for what runs differently there |
+| The window, in Qt for Python | [gui/](../gui/), PySide6's version in its `pyproject.toml` | its tests, and a try on a screen; it is in no package yet |
 | whisper-server, built from whisper.cpp | `WHISPER_SHA` in [whisper-vulkan.yml](../.github/workflows/whisper-vulkan.yml), the archives in [bundle.lock.toml](../packaging/bundle.lock.toml) | every user's projects are transcribed again |
 | nemo-speech, NVIDIA's release | [bundle.lock.toml](../packaging/bundle.lock.toml) | every user's projects find their speakers again |
 | ffmpeg: built here for Windows, the system's on Linux | [bundle.lock.toml](../packaging/bundle.lock.toml), [packaging/ffmpeg/](../packaging/ffmpeg/) | the audio is extracted again; the rest too where its samples differ |
@@ -95,6 +96,18 @@ Some of what a release needs is not in the repository, and exists only with whoe
 
 The `.ps1` files stay ASCII: Windows PowerShell 5.1 reads a file without a byte order mark in the ANSI code page.
 core.yml checks it.
+
+### A change to the window
+
+1. Its tests, from `gui/`: `../.venv/bin/python -m pytest`. They need no screen and no engine, and no workflow runs
+   them yet. They are not in the Windows counts.
+2. The tests stand in for the core's runs and for the screen. A change to the player, to a drop or to what a run shows
+   is tried on a screen too, with the engines, and [gui/README.md](../gui/README.md) says what was tried.
+3. The window reads the core through the facade, and a run through its events ([cli.md](cli.md#events)): a change
+   to `pipeline.open_project`, to an event, or to the first words of a message that opens a step (`runs.py`) changes
+   the window with it.
+4. Nothing of the window has run on Windows. Before a package holds it, PySide6's licence, the LGPL 3.0, asks for
+   terms that are not written yet: ask the maintainer.
 
 ### A model
 

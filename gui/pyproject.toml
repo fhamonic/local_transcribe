@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-transcribe-gui"
+dynamic = ["version"]
+description = "The window of local-transcribe: videos in, a player with the voices on a timeline, their names, the text"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+# Qt for Python 6.12.1 is the one tried; its Addons wheel holds the player and the FFmpeg it decodes with
+dependencies = ["local-transcribe-core", "PySide6-Essentials>=6.12.1,<6.13", "PySide6-Addons>=6.12.1,<6.13"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.gui-scripts]
+local-transcribe-gui = "local_transcribe_gui.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "local_transcribe_gui.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
