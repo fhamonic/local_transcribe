@@ -277,7 +277,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "download of the checksums failed ($LASTEXITCODE)" }
           $want = (Select-String -Path $sums -Pattern ' ffmpeg-master-latest-win64-lgpl\.zip$').Line.Split(' ')[0]
           $got = (Get-FileHash $zip).Hash
-          if ($got -ne $want) { throw "the ffmpeg zip's sha256 is $got, its release gives $want: a rebuild may have landed between the downloads" }
+          if ($got -ne $want) { throw "the ffmpeg zip's sha256 is $got, its release gives ${want}: a rebuild may have landed between the downloads" }
           $unzipped = Join-Path $env:RUNNER_TEMP 'ffmpeg'
           Expand-Archive $zip -DestinationPath $unzipped
           $bin = (Get-ChildItem $unzipped -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
