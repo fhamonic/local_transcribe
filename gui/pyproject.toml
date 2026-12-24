@@ -23,5 +23,9 @@ version = { attr = "local_transcribe_gui.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The language files, one a language, and the window's settings with what each does
+[tool.setuptools.package-data]
+local_transcribe_gui = ["languages/*.toml", "window.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

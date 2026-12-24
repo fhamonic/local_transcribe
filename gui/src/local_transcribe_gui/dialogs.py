@@ -6,33 +6,28 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from local_transcribe import library, paths, pipeline, profiles, settings
+from local_transcribe_gui import texts
+from local_transcribe_gui.texts import counted, t
 from local_transcribe_gui.timescale import clock
-
-LANGUAGES = {"auto": "Found by listening", "fr": "French", "en": "English"}  # one the core adds shows as its code
 
 
 def keep_voice(parent: QWidget, name: str) -> bool:
     """Asks before the voice of `name` is kept: the button that keeps it works once the box of the person's
     agreement is ticked."""
     box = QDialog(parent)
-    box.setWindowTitle("Keep this voice?")
+    box.setWindowTitle(t("keep_voice.window"))
     box.setModal(True)
     layout = QVBoxLayout(box)
     layout.setContentsMargins(20, 18, 20, 16)
     layout.setSpacing(12)
-    layout.addWidget(QLabel(f"Keep the voice of {name}?", box, objectName="big"))
-    told = QLabel(
-        f"A voiceprint of this voice will be kept on this computer under the name {name}. With it, the next videos "
-        "name this voice by themselves.\n\n"
-        "A voiceprint is biometric data: the law protects it, in the European Union the GDPR. Keep someone's voice "
-        "only with their agreement.\n\n"
-        "It stays on this computer. Voices... removes it at any time.", box)
+    layout.addWidget(QLabel(t("keep_voice.title", name=name), box, objectName="big"))
+    told = QLabel(t("keep_voice.told", name=name), box)
     told.setWordWrap(True)
     told.setMinimumWidth(420)
     layout.addWidget(told)
-    agreed = QCheckBox(f"{name} agrees, or this is my own voice", box)
+    agreed = QCheckBox(t("keep_voice.agreed", name=name), box)
     layout.addWidget(agreed)
-    keep, cancel = QPushButton("Keep this voice", box, objectName="main"), QPushButton("Cancel", box)
+    keep, cancel = QPushButton(t("keep_voice.keep"), box, objectName="main"), QPushButton(t("keep_voice.cancel"), box)
     keep.setEnabled(False)
     agreed.toggled.connect(keep.setEnabled)
     keep.clicked.connect(box.accept)
@@ -51,11 +46,12 @@ class Voices(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Voices")
+        self.setWindowTitle(t("library.window"))
         self.resize(560, 420)
         self.changed = False  # a person was renamed or removed: the projects shown are to be read again
         self.table = QTableWidget(0, 4, self)
-        self.table.setHorizontalHeaderLabels(["Name", "Samples", "Recordings", "Speech"])
+        self.table.setHorizontalHeaderLabels([t("library.name"), t("library.samples"), t("library.recordings"),
+                                              t("library.speech")])
         self.table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         for column in (1, 2, 3):
             self.table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -65,14 +61,16 @@ class Voices(QDialog):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for column in (1, 2, 3):  # as wide as its header, whose word is longer in one language than in another
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._selected)
         self.about = QLabel("", self, objectName="dim")
         self.about.setWordWrap(True)
         self.error = QLabel("", self, objectName="error")
         self.error.setWordWrap(True)
-        self.rename = QPushButton("Rename...", self)
-        self.remove = QPushButton("Remove...", self)
-        close = QPushButton("Close", self)
+        self.rename = QPushButton(t("library.rename"), self)
+        self.remove = QPushButton(t("library.remove"), self)
+        close = QPushButton(t("library.close"), self)
         self.rename.clicked.connect(self._rename)
         self.remove.clicked.connect(self._remove)
         close.clicked.connect(self.accept)
@@ -84,7 +82,7 @@ class Voices(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("VOICES KEPT ON THIS COMPUTER", self, objectName="title"))
+        layout.addWidget(QLabel(t("library.title"), self, objectName="title"))
         layout.addWidget(self.about)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.error)
@@ -101,11 +99,8 @@ class Voices(QDialog):
             people, found = [], None
             self.error.setText(str(e))
         left_out = len(found.unreadable) if found is not None else 0
-        self.about.setText(
-            ("The next videos name these voices by themselves. Only numbers that describe each voice are kept: no "
-             "sound." if people else "No voice is kept yet. In a video's table of voices, name a voice, then tick "
-             "Keep.") + (f" {left_out} file{'s' if left_out > 1 else ''} of the library cannot be read."
-                         if left_out else ""))
+        self.about.setText((t("library.about") if people else t("library.empty"))
+                           + (" " + counted("library.left_out", left_out) if left_out else ""))
         self.table.setRowCount(len(people))
         for row, person in enumerate(people):
             for column, text in enumerate((person.name, str(person.samples), str(person.recordings),
@@ -138,24 +133,19 @@ class Voices(QDialog):
 
     def _rename(self) -> None:
         old = self._name()
-        new, ok = QInputDialog.getText(self, "Rename a voice", f"The new name of {old}:", text=old)
+        new, ok = QInputDialog.getText(self, t("library.rename_title"), t("library.rename_ask", name=old), text=old)
         if ok and new.strip() and new.strip() != old:
             self._run(pipeline.rename_person, old, new.strip())
 
     def _remove(self) -> None:
         name = self._name()
-        asked = QMessageBox(QMessageBox.Warning, "Remove a voice", f"Remove {name} and every sample of their voice?",
+        asked = QMessageBox(QMessageBox.Warning, t("library.remove_title"), t("library.remove_ask", name=name),
                             QMessageBox.Cancel, self)
-        asked.setInformativeText("There is no undoing it. The videos that name this voice keep its name in their "
-                                 "files until they are named or transcribed again.")
-        gone = asked.addButton("Remove", QMessageBox.DestructiveRole)
+        asked.setInformativeText(t("library.remove_info"))
+        gone = asked.addButton(t("library.remove_yes"), QMessageBox.DestructiveRole)
         asked.exec()
         if asked.clickedButton() is gone:
             self._run(pipeline.remove_person, name)
-
-
-PROMPT_NOTE = ("Names and terms of these videos, spelt right, with commas between them. Whisper copies them. A "
-               "prompt can also make Whisper skip speech: a run warns when it sees that it did.")
 
 
 class Profiles(QDialog):
@@ -164,17 +154,17 @@ class Profiles(QDialog):
 
     def __init__(self, parent=None, select: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Profiles")
+        self.setWindowTitle(t("profiles.window"))
         self.resize(760, 520)
         self.shown = None  # the profile in the form
         self.names = QListWidget(self)
         self.names.setFixedWidth(200)
         self.names.currentTextChanged.connect(self._show)
-        add, self.delete = QPushButton("New...", self), QPushButton("Remove...", self)
+        add, self.delete = QPushButton(t("profiles.new"), self), QPushButton(t("profiles.remove"), self)
         add.clicked.connect(self._add)
         self.delete.clicked.connect(self._delete)
         left = QVBoxLayout()
-        left.addWidget(QLabel("PROFILES", self, objectName="title"))
+        left.addWidget(QLabel(t("profiles.title"), self, objectName="title"))
         left.addWidget(self.names, 1)
         side = QHBoxLayout()
         side.addWidget(add)
@@ -184,41 +174,44 @@ class Profiles(QDialog):
         self.form = QWidget(self)
         self.language, self.model = QComboBox(self.form), QComboBox(self.form)
         for value in settings.SECTIONS["transcribe"]["language"].metadata["choices"]:
-            self.language.addItem(LANGUAGES.get(value, value), value)
-        self.model.addItem("Chosen for this computer", "auto")
+            # A language the core takes and the files do not name yet shows as its code
+            named = f"profiles.languages.{value}"
+            self.language.addItem(t(named) if texts.has(named) else value, value)
+        self.model.addItem(t("profiles.model_auto"), "auto")
         for name in pipeline.whisper_models():
             self.model.addItem(name, name)
         self.prompt = QPlainTextEdit(self.form)
-        self.prompt.setPlaceholderText("Zorblat, Quibbix, Trellum")
+        self.prompt.setPlaceholderText(t("profiles.prompt_example"))
         self.prompt.setFixedHeight(90)
-        note = QLabel(PROMPT_NOTE, self.form, objectName="dim")
+        note = QLabel(t("profiles.prompt_note"), self.form, objectName="dim")
         note.setWordWrap(True)
-        self.speakers = QCheckBox("Find who speaks, and put the names in the subtitles and the text", self.form)
+        self.speakers = QCheckBox(t("profiles.speakers_box"), self.form)
         low, high = settings.SECTIONS["subtitles"]["max_line"].metadata["range"]
         self.width = QSpinBox(self.form)
         self.width.setRange(low, high)
-        self.width.setSuffix(" characters")
+        self.width.setSuffix(t("profiles.width_unit"))
         self.others = QLabel("", self.form, objectName="dim")
         self.others.setWordWrap(True)
-        self.file = QPushButton("Open its file", self.form)
-        self.file.setToolTip("Every setting is in the file, with what it does. Save first.")
+        self.file = QPushButton(t("profiles.file"), self.form)
+        self.file.setToolTip(t("profiles.file_tip"))
         self.file.clicked.connect(self._open_file)
         fields = QFormLayout(self.form)
         fields.setContentsMargins(0, 0, 0, 0)
         fields.setVerticalSpacing(10)
-        fields.addRow("Language", self.language)
-        fields.addRow("Model", self.model)
-        fields.addRow("Names and terms", self.prompt)
+        fields.addRow(t("profiles.language"), self.language)
+        fields.addRow(t("profiles.model"), self.model)
+        fields.addRow(t("profiles.prompt"), self.prompt)
         fields.addRow("", note)
-        fields.addRow("Speakers", self.speakers)
-        fields.addRow("A subtitle line", self.width)
-        fields.addRow("Other settings", self.others)
+        fields.addRow(t("profiles.speakers"), self.speakers)
+        fields.addRow(t("profiles.width"), self.width)
+        fields.addRow(t("profiles.others"), self.others)
         fields.addRow("", self.file)
         self.title = QLabel("", self, objectName="big")
         self.error = QLabel("", self, objectName="error")
         self.error.setWordWrap(True)
         self.error.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.save, close = QPushButton("Save", self, objectName="main"), QPushButton("Close", self)
+        self.save, close = QPushButton(t("profiles.save"), self, objectName="main"), QPushButton(t("profiles.close"),
+                                                                                              self)
         self.save.clicked.connect(self._save)
         close.clicked.connect(self.accept)
         buttons = QHBoxLayout()
@@ -258,12 +251,12 @@ class Profiles(QDialog):
         self.save.setEnabled(usable)
         self.delete.setEnabled(self.shown is not None)
         if self.shown is None:
-            self.title.setText("No profile yet")
+            self.title.setText(t("profiles.none_yet"))
             self.error.setText("")
             return
         self.title.setText(self.shown.name)
         if not usable:
-            self.error.setText(f"This profile's file cannot be used: {self.shown.error}")
+            self.error.setText(t("profiles.unusable", error=self.shown.error))
             return
         defaults, values = settings.DEFAULTS, self.shown.values
         asked, subtitles = values.get("transcribe", {}), values.get("subtitles", {})
@@ -274,8 +267,9 @@ class Profiles(QDialog):
         self.width.setValue(subtitles.get("max_line", defaults.subtitles.max_line))
         others = [f"{section}.{key}" for section, table in values.items() for key in table
                   if (section, key) not in self._in_form()]
-        self.others.setText(f"Its file also sets {settings.listed(others)}: they stay as they are." if others else
-                            "None set. The file explains each of them.")
+        self.others.setText(counted("profiles.others_set", len(others),
+                                    settings=settings.listed(others, t("profiles.and"))) if others
+                            else t("profiles.others_none"))
 
     @staticmethod
     def _in_form() -> set[tuple[str, str]]:
@@ -309,12 +303,12 @@ class Profiles(QDialog):
         return True
 
     def _add(self) -> None:
-        name, ok = QInputDialog.getText(self, "New profile", "Its name, in letters, digits, - and _:")
+        name, ok = QInputDialog.getText(self, t("profiles.new_title"), t("profiles.new_ask"))
         if not ok or not name.strip():
             return
         try:
             if any(library.key(p.name) == library.key(name.strip()) for p in profiles.listing()):
-                raise ValueError(f"There is a profile {name.strip()} already.")
+                raise ValueError(t("profiles.exists", name=name.strip()))
             path = profiles.write(name.strip(), {})
         except (OSError, ValueError) as e:
             self.error.setText(str(e))
@@ -323,10 +317,10 @@ class Profiles(QDialog):
 
     def _delete(self) -> None:
         name = self.shown.name
-        asked = QMessageBox(QMessageBox.Warning, "Remove a profile", f"Remove the profile {name}?",
+        asked = QMessageBox(QMessageBox.Warning, t("profiles.remove_title"), t("profiles.remove_ask", name=name),
                             QMessageBox.Cancel, self)
-        asked.setInformativeText("Its file is deleted. The videos made with it keep their copy of its settings.")
-        gone = asked.addButton("Remove", QMessageBox.DestructiveRole)
+        asked.setInformativeText(t("profiles.remove_info"))
+        gone = asked.addButton(t("profiles.remove_yes"), QMessageBox.DestructiveRole)
         asked.exec()
         if asked.clickedButton() is not gone:
             return

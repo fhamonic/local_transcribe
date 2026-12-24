@@ -1,6 +1,7 @@
 """The window, with no screen: the list and its ticks, the runs one after the other and what they block, Stop, naming
 a voice, the agreement asked before a voice is kept, the profile of the ticked videos, the profiles' form and the
 text to read again. The core's readers and its runs are stood in for; test_runs.py starts real processes."""
+import re
 import shutil
 import subprocess
 import time
@@ -8,18 +9,23 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QLocale, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QShortcut, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QPushButton
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QLineEdit, QPushButton, QTableWidget, QWidget,
+)
 
 from local_transcribe import library, pipeline, profiles, settings
-from local_transcribe_gui import dialogs, runs, theme
+from local_transcribe_gui import dialogs, main_window, runs, texts, theme, window_settings
+from local_transcribe_gui.app import speak
 from local_transcribe_gui.main_window import MainWindow
 from local_transcribe_gui.player import Player
 from local_transcribe_gui.review import Review, page, paragraphs
+from local_transcribe_gui.texts import t
 from local_transcribe_gui.timeline import GAP, HEADER, LANE, RULER, Lane, Timeline
 from local_transcribe_gui.voices_panel import KEEP, NAME, VoicesPanel, question
+from local_transcribe_gui.window_settings import WindowSettings
 
 
 @pytest.fixture(scope="session")
@@ -33,8 +39,9 @@ def started(monkeypatch):
     made = []
 
     class Run:
-        def __init__(self, command, on_event, on_end):
+        def __init__(self, command, on_event, on_end, stop_wait_s=None):
             self.command, self.on_event, self.on_end, self.stopped = command, on_event, on_end, False
+            self.stop_wait_s = stop_wait_s
 
         def start(self):
             made.append(self)
@@ -46,13 +53,24 @@ def started(monkeypatch):
 
 
 @pytest.fixture
-def window(app, projects, started):
-    made = MainWindow()
-    made.show()
-    yield made
-    made.queue, made.running, made.run = [], None, None  # closing asks before it stops a run
-    made.close()
-    made.deleteLater()
+def opened(app, projects, started):
+    """Makes a window, with settings of its own when some are given, and closes it when the test ends."""
+    made = []
+
+    def open_one(*settings) -> MainWindow:
+        made.append(MainWindow(*settings))
+        made[-1].show()
+        return made[-1]
+    yield open_one
+    for one in made:
+        one.queue, one.running, one.run = [], None, None  # closing asks before it stops a run
+        one.close()
+        one.deleteLater()
+
+
+@pytest.fixture
+def window(opened):
+    return opened()
 
 
 def touch(folder: Path, *names: str) -> list[Path]:
@@ -119,6 +137,109 @@ def test_the_window_waits_for_videos_then_lists_them_and_shows_the_one_clicked(w
     window.tree.topLevelItem(0).setCheckState(0, Qt.Unchecked)
     window.tree.topLevelItem(2).setCheckState(0, Qt.Unchecked)
     assert (window.start.text(), window.start.isEnabled(), window.profile.isEnabled()) == ("Transcribe", False, False)
+
+
+def shown_words(top) -> list[str]:
+    """What `top` and the widgets in it show in words: their texts, tips, titles, choices and headers."""
+    found = []
+    for widget in (top, *top.findChildren(QWidget)):
+        found += [widget.toolTip(), widget.windowTitle()]
+        for words in ("text", "placeholderText", "title"):
+            if callable(getattr(widget, words, None)):
+                found.append(getattr(widget, words)())
+        if isinstance(widget, QComboBox):
+            found += [widget.itemText(place) for place in range(widget.count())]
+        if isinstance(widget, QTableWidget):
+            found += [widget.horizontalHeaderItem(place).text() for place in range(widget.columnCount())]
+    return [words for words in found if isinstance(words, str) and words]
+
+
+@pytest.mark.parametrize("language", sorted(texts.available()))
+def test_the_window_and_its_dialogs_show_words_in_each_language_and_no_key(opened, projects, tmp_path, language):
+    texts.use(language)
+    window = opened()
+    projects.of["b.mp4"] = project(tmp_path / "b.mp4.transcript", voice("A", "Zorblat", by="you"), voice("B"))
+    projects.refused["c.mp4"] = "the folder holds the project of another file"
+    window.add(touch(tmp_path, "a.mp4", "b.mp4", "c.mp4"))
+    window.tree.setCurrentItem(window.tree.topLevelItem(1))
+    shown = shown_words(window) + [state for _, state, _ in rows(window)]
+    for dialog in (dialogs.Voices(window), dialogs.Profiles(window), Review(window)):
+        shown += shown_words(dialog)
+        dialog.deleteLater()
+    assert len(shown) > 60
+    assert [words for words in shown if re.fullmatch(r"[a-z_]+(\.[a-z_]+)+", words)] == []
+    if language == "fr":
+        assert window.start.text() == "Transcrire 2 vidéos" and window.stop.text() == "Arrêter"
+        assert rows(window) == [("a.mp4", "à transcrire", True), ("b.mp4", "1 voix à nommer", False),
+                                ("c.mp4", "illisible", True)]
+        assert [window.voices.table.item(row, NAME).text() for row in range(2)] == ["Zorblat", "Speaker B"]
+        texts.use("en")
+        english = {words for words in shown_words(opened()) if re.search(r"[a-z]{3} ", words)}
+        assert len(english) > 20 and sorted(english & set(shown)) == []  # no sentence is left in English
+
+
+def test_the_language_asked_for_is_taken_with_qt_s_own_words_and_numbers_and_english_comes_back(app):
+    before = QLocale()
+    try:
+        assert speak(app, "fr") == "fr" and t("run.stop") == "Arrêter"
+        assert QCoreApplication.translate("QPlatformTheme", "Cancel") == "Annuler"
+        assert QLocale().toString(1.5) == "1,5"
+        assert speak(app, "zz") == speak(app, "auto")  # a language that has no file: the system's, as "auto"
+        assert speak(app, "en") == "en" and t("run.stop") == "Stop"
+        assert QCoreApplication.translate("QPlatformTheme", "Cancel") == "Cancel"
+    finally:
+        speak(app, "en")
+        QLocale.setDefault(before)
+
+
+def test_the_settings_set_the_step_of_the_arrows_the_length_heard_and_the_wait_of_a_stop(app, opened, projects,
+                                                                                       started, tmp_path):
+    window = opened(WindowSettings(language="auto", stop_wait_s=3, hear_s=7, step_s=2.5))
+    projects.of["a.mp4"] = project(tmp_path / "a.mp4.transcript", voice("A"))
+    window.add(touch(tmp_path, "a.mp4"))
+    window.activateWindow()
+    assert spin(app, window.isActiveWindow)
+    asked = []
+    window.player.step = lambda ms: asked.append(("step", ms))
+    window.player.listen = lambda start, end: asked.append(("listen", start, end))
+    window.tree.setFocus()
+    QTest.keyClick(window.tree, Qt.Key_Left)
+    QTest.keyClick(window.tree, Qt.Key_Right)
+    window.voices.heard.emit(0)  # its longest turn lasts 8 s
+    assert asked == [("step", -2500), ("step", 2500), ("listen", 6000, 13000)]
+    window.tree.topLevelItem(0).setCheckState(0, Qt.Checked)
+    window.transcribe()
+    assert started[-1].stop_wait_s == 3
+
+
+def test_a_settings_file_that_is_not_used_is_told_on_both_pages_and_the_button_opens_the_file_to_edit(
+        opened, monkeypatch, tmp_path):
+    window = opened(None, "The window's settings file is not used: step_s = 0: a number from 1 to 120 is wanted")
+    assert window.pages.currentWidget() is window.empty and window.problem.isVisible()
+    assert window.problem.text() == window.status.text() and "step_s = 0" in window.status.text()
+    assert opened().problem.text() == ""
+
+    asked, works = [], [True]
+    monkeypatch.setattr(main_window, "QDesktopServices", SimpleNamespace(
+        openUrl=lambda url: asked.append(Path(url.toLocalFile())) or works[0]))
+    file = window_settings.path()
+    assert not file.exists()
+    for one in window.findChildren(QPushButton):
+        if one.text() == "Settings...":
+            one.click()
+    assert asked == [file, file] and '# language = "auto"' in file.read_text(encoding="utf-8")  # a button a page
+
+    # A system that opens no program for the file: the window tells where it is
+    works[0] = False
+    window.open_settings()
+    assert window.problem.text() == window.status.text() == (
+        f"No program opened the settings file. Open it in a text editor: {file}")
+    # A data folder that cannot be written
+    file.unlink()
+    file.parent.rmdir()
+    file.parent.write_text("a file where the folder would be", encoding="utf-8")
+    window.open_settings()
+    assert window.status.text().startswith("The settings file could not be written: ") and len(asked) == 3
 
 
 def test_videos_and_folders_dropped_on_the_window_are_added_and_what_is_no_file_is_left(app, window, tmp_path):
@@ -364,7 +485,7 @@ def test_the_form_of_a_profile_writes_what_differs_from_the_defaults_and_keeps_t
     profiles.write("podcast", {"transcribe": {"language": "fr"}, "voices": {"name_min_score": 0.65}})
     box = dialogs.Profiles(None, "podcast")
     assert (box.title.text(), box.language.currentData(), box.speakers.isChecked()) == ("podcast", "fr", True)
-    assert "voices.name_min_score" in box.others.text()
+    assert box.others.text() == "Its file also sets voices.name_min_score: it stays as it is."
     box.language.setCurrentIndex(box.language.findData("auto"))
     box.prompt.setPlainText("Zorblat,  Quibbix,\nTrellum")
     box.speakers.setChecked(False)

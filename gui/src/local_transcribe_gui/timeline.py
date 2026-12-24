@@ -5,10 +5,10 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QScrollBar, QToolTip, QVBoxLayout, QWidget
 
 from local_transcribe_gui import theme
+from local_transcribe_gui.texts import t
 from local_transcribe_gui.timescale import Scale, clock, turn_at
 
 HEADER, RULER, LANE, GAP = 148, 26, 24, 5  # the names' column, the ruler's height, a lane's, and between two lanes
-EMPTY = "The voices come here once the video is transcribed"
 
 
 class _Canvas(QWidget):
@@ -117,8 +117,8 @@ class _Canvas(QWidget):
             return
         start, end = self.view.lanes[lane].turns[turn]
         said = self.view.said(lane, ms)
-        QToolTip.showText(event.globalPosition().toPoint(), f"{self.view.lanes[lane].name}  {clock(start)} to "
-                          f"{clock(end)}" + (f"\n{said}" if said else ""), self)
+        told = t("timeline.turn", name=self.view.lanes[lane].name, start=clock(start), end=clock(end))
+        QToolTip.showText(event.globalPosition().toPoint(), told + (f"\n{said}" if said else ""), self)
 
     def mouseReleaseEvent(self, event) -> None:
         self.view.dragging = False
@@ -155,7 +155,7 @@ class Timeline(QWidget):
         super().__init__(parent)
         self.scale = Scale.whole(0, 1)
         self.lanes, self.sentences, self.position, self.selected, self.dragging = [], [], 0, None, False
-        self.hint = EMPTY
+        self.hint = t("timeline.empty")
         self.canvas = _Canvas(self)
         self.bar = QScrollBar(Qt.Horizontal, self)
         self.bar.valueChanged.connect(self._scrolled)
@@ -176,10 +176,11 @@ class Timeline(QWidget):
         self.position = 0
         self.set_scale(Scale.whole(max(int(ms), 0), max(self.canvas.width() - HEADER, 1)))
 
-    def set_lanes(self, lanes: list[Lane], sentences=(), hint: str = EMPTY) -> None:
+    def set_lanes(self, lanes: list[Lane], sentences=(), hint: str | None = None) -> None:
         """The voices, in the order of their letters, and the sentences a turn's tooltip quotes: (start, end, text,
-        the voice's place or None) each."""
-        self.lanes, self.sentences, self.hint = list(lanes), list(sentences), hint
+        the voice's place or None) each. `hint` is said in place of the voices when there are none."""
+        self.lanes, self.sentences = list(lanes), list(sentences)
+        self.hint = t("timeline.empty") if hint is None else hint
         self.selected = None
         self._fit_height()
         self.canvas.update()

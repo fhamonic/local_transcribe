@@ -1,0 +1,279 @@
+# The window's wording in English: every word the window shows, under a key that the code names.
+#
+# A language is one file of this folder, named by its code: fr.toml for French. To add one, copy this file under the
+# new code and translate what stands between the quotes. Keep the keys, and the places in braces such as {name}: the
+# window fills them. A key that a language lacks is shown in English.
+#
+# A wording that counts has two forms, `one` and `other`; [language] says which counts take `one`.
+# What the core says (the lines of Details, the reason of a failure, a warning) is not here: it stays in English.
+
+[language]
+name = "English"
+# The counts that take the form `one`: 1 video, but 0 videos and 2 videos
+singular = [1]
+
+# Nothing opened yet
+[start]
+drop = "Drop videos or a folder here"
+about = "Sound recordings too. Their subtitles and text are made on this computer."
+open_videos = "Open videos..."
+open_folder = "Open a folder..."
+
+# The list of videos, on the left
+[videos]
+title = "VIDEOS"
+all = "All"
+all_tip = "Tick every video"
+none = "None"
+none_tip = "Untick every video"
+add_videos = "Add videos..."
+add_videos_tip = "Add videos or sound recordings to this list"
+add_folder = "Add a folder..."
+add_folder_tip = "Add the videos and the recordings of a folder to this list"
+take_out = "Take out"
+take_out_tip = "Takes the video out of this list. Its files stay where they are."
+choose_videos = "Open videos or recordings"
+choose_folder = "Open a folder of videos"
+nothing_title = "Nothing to open"
+nothing = "No video or recording was found there."
+tip_profile = "Profile: {profile}"
+
+# A video's state, at the right of its name
+[state]
+running = "running"
+waiting = "waiting"
+failed = "failed"
+unreadable = "cannot be read"
+new = "not transcribed"
+done = "done"
+
+[state.to_name]
+one = "{count} voice to name"
+other = "{count} voices to name"
+
+# The video shown: what stands in place of its voices, and the buttons under them
+[shown]
+failed = "Its last run failed: {why}"
+unreadable = "Its project cannot be read: {why}"
+new = "Not transcribed yet. Tick it in the list, then press Transcribe."
+no_speakers = "This video was transcribed without its speakers."
+voices = "Double click a name to change it. Tick Keep to know this voice in the next videos."
+read = "Read the text..."
+read_tip = "The text of this video, to read again and to copy"
+folder = "Open the folder"
+folder_tip = "The folder with this video's subtitles and text files"
+library = "Voices..."
+library_tip = "The voices kept on this computer"
+
+[player]
+play_tip = "Play or pause (Space)"
+volume = "Volume"
+sound_only = "Sound only"
+cannot_play = "This file cannot be played here: {error}\nTranscribing it may still work."
+
+[timeline]
+title = "TIMELINE"
+closer_tip = "Closer (Ctrl + the wheel)"
+further_tip = "Further"
+all = "All"
+all_tip = "The whole video in view"
+empty = "The voices come here once the video is transcribed"
+no_speakers = "No speakers were looked for in this video"
+turn = "{name}  {start} to {end}"
+
+# The profile of the ticked videos, at the top
+[profile]
+label = "Profile"
+none = "No profile"
+several = "Several"
+tip = "The settings the ticked videos are transcribed with"
+kept = "{name} (kept by the video)"
+edit = "Profiles..."
+edit_tip = "Add, change or remove a profile: settings for a kind of video"
+
+[transcribe]
+button = "Transcribe"
+several = "Transcribe {count} videos"
+tip_none = "Tick a video in the list first"
+
+# The bottom line: what runs
+[run]
+starting = "Starting"
+status = "{video}: {step}"
+status_of = "{video} ({done} of {total}): {step}"
+percent = "{step} {percent}%"
+stopping = "{video}: stopping"
+stopped = "Stopped. What was transcribed before stays as it was."
+done = "Done"
+one_failed = "{video} failed"
+done_of = "Done: {done} of {total} transcribed"
+done_of_failed = "Done: {done} of {total} transcribed, {failed} failed: {names}"
+stop = "Stop"
+stop_tip = "Stops the run. What was transcribed before stays as it was."
+details = "Details"
+details_tip = "Every line the runs said"
+log_stopped = "stopped"
+could_not_start = "the run could not start: {error}"
+ended_early = "the run ended early ({reason})"
+
+# The steps of a run, in the bottom line
+[step]
+extract = "Extracting the sound"
+start = "Starting the transcription"
+language = "Listening for the language"
+transcribe = "Transcribing"
+speakers = "Finding who speaks"
+voiceprints = "Comparing the voices"
+waiting = "Waiting for another download"
+download = "Downloading the model {model}"
+
+# The table of voices
+[voices]
+title = "VOICES"
+name = "Name"
+speech = "Speech"
+words = "Words"
+keep = "Keep"
+keep_header_tip = "Keep this voice, so that the next videos name it"
+by_voice = "Named by its voice"
+by_you = "Named by you"
+unnamed_tip = "Double click to name this voice"
+speech_tip = "How long this voice speaks alone, and its share of the speech"
+speech_cell = "{time}  {share}%"
+kept_tip = "Kept as a sample of {name}'s voice. Voices... removes a person's voice."
+keep_tip = "Keep this voice on this computer, so that the next videos name it"
+needs_name = "Give this voice a name first"
+hear_tip = "Hear this voice: its longest turn"
+warning = "Warning: {text}"
+ask_one = "Is voice {letter} {name}?"
+ask_too = "Is voice {letter} {name} too?"
+ask_two = "Is voice {letter} {first} or {second}?"
+yes = "Yes"
+no = "No"
+
+# Naming a voice, and keeping one
+[naming]
+status = "{video}: naming voice {letter}"
+not_changed = "{video}: the voice was not changed"
+not_changed_title = "The voice was not changed"
+another_title = "Another voice?"
+another = "This voice does not sound like the other samples of {name}."
+another_info = "Keep it only if you are sure that it is {name}."
+keep_anyway = "Keep it anyway"
+
+# The box that asks before a voice is kept
+[keep_voice]
+window = "Keep this voice?"
+title = "Keep the voice of {name}?"
+told = """
+A voiceprint of this voice will be kept on this computer under the name {name}. With it, the next videos name this \
+voice by themselves.
+
+A voiceprint is biometric data: the law protects it, in the European Union the GDPR. Keep someone's voice only with \
+their agreement.
+
+It stays on this computer. Voices... removes it at any time."""
+agreed = "{name} agrees, or this is my own voice"
+keep = "Keep this voice"
+cancel = "Cancel"
+
+# The window of the voices kept
+[library]
+window = "Voices"
+title = "VOICES KEPT ON THIS COMPUTER"
+name = "Name"
+samples = "Samples"
+recordings = "Recordings"
+speech = "Speech"
+about = "The next videos name these voices by themselves. Only numbers that describe each voice are kept: no sound."
+empty = "No voice is kept yet. In a video's table of voices, name a voice, then tick Keep."
+rename = "Rename..."
+remove = "Remove..."
+close = "Close"
+rename_title = "Rename a voice"
+rename_ask = "The new name of {name}:"
+remove_title = "Remove a voice"
+remove_ask = "Remove {name} and every sample of their voice?"
+remove_info = """
+There is no undoing it. The videos that name this voice keep its name in their files until they are named or \
+transcribed again."""
+remove_yes = "Remove"
+
+[library.left_out]
+one = "{count} file of the library cannot be read."
+other = "{count} files of the library cannot be read."
+
+# The window of the profiles
+[profiles]
+window = "Profiles"
+title = "PROFILES"
+new = "New..."
+remove = "Remove..."
+language = "Language"
+model = "Model"
+model_auto = "Chosen for this computer"
+prompt = "Names and terms"
+prompt_example = "Zorblat, Quibbix, Trellum"
+prompt_note = """
+Names and terms of these videos, spelt right, with commas between them. Whisper copies them. A prompt can also make \
+Whisper skip speech: a run warns when it sees that it did."""
+speakers = "Speakers"
+speakers_box = "Find who speaks, and put the names in the subtitles and the text"
+width = "A subtitle line"
+width_unit = " characters"
+others = "Other settings"
+and = "and"
+others_none = "None set. The file explains each of them."
+file = "Open its file"
+file_tip = "Every setting is in the file, with what it does. Save first."
+save = "Save"
+close = "Close"
+none_yet = "No profile yet"
+unusable = "This profile's file cannot be used: {error}"
+new_title = "New profile"
+new_ask = "Its name, in letters, digits, - and _:"
+exists = "There is a profile {name} already."
+remove_title = "Remove a profile"
+remove_ask = "Remove the profile {name}?"
+remove_info = "Its file is deleted. The videos made with it keep their copy of its settings."
+remove_yes = "Remove"
+
+# The settings of a profile's file that its form does not show: {settings} names them
+[profiles.others_set]
+one = "Its file also sets {settings}: it stays as it is."
+other = "Its file also sets {settings}: they stay as they are."
+
+# The languages a profile can set, by their code
+[profiles.languages]
+auto = "Found by listening"
+fr = "French"
+en = "English"
+
+# The window that shows the text
+[review]
+window = "{video} - text"
+click = "Click a time to hear the video from there."
+none = "This video has no text file yet."
+unreadable = "The text file cannot be read: {error}"
+copy = "Copy the text"
+copy_tip = "Copies all of it, to paste it elsewhere"
+copied = "Copied."
+folder = "Open the folder"
+folder_tip = "The folder with the subtitles and the text files"
+
+# Closing the window while a video is transcribed
+[close]
+title = "A video is being transcribed"
+ask = "Stop the transcription and close?"
+
+# The window's own settings file
+[settings]
+button = "Settings..."
+tip = "The window's own settings, in a file: its language and a few values. They count from the next start."
+unusable = "The window's settings file is not used: {error}"
+unknown = "{key} is not one of its settings, which are {known}"
+language = "language = \"{value}\": one of {allowed} is wanted"
+number = "{key} = {value}: a number from {low} to {high} is wanted"
+unreadable = "{file} cannot be read: {error}"
+not_created = "The settings file could not be written: {error}"
+not_opened = "No program opened the settings file. Open it in a text editor: {file}"

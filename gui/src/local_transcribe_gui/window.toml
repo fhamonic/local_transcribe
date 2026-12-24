@@ -1,0 +1,20 @@
+# The settings of local-transcribe's window. It reads this file, window.toml, in the app's data folder when it
+# starts: a change counts from the next start. A line that starts with # sets nothing: take the # away to set its
+# value. What sets the transcription itself is not here: it is in settings.toml and in the profiles.
+
+# The language of the window. "auto" takes the system's language when the window has it, and English otherwise.
+# Set "en" for English or "fr" for French to have the window in another language than the system's. What the
+# transcription itself says, as Details shows it, stays in English.
+language = "auto"
+
+# How many seconds Stop waits for a run to end by itself before it ends it at once. A run that is asked to stop ends
+# its engine and leaves the project as it was: on a graphics card it took 2 s. Raise it if a slow computer needs
+# longer. On Windows a run is ended at once, whatever this says. From 1 to 120.
+stop_wait_s = 10
+
+# How many seconds of a voice the button that hears it plays, at most: its longest turn, cut there. Raise it to hear
+# more of a voice before naming it. From 2 to 600.
+hear_s = 20
+
+# How many seconds the left and right arrows move the player by. From 1 to 120.
+step_s = 5

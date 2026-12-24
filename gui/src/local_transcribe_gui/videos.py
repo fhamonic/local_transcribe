@@ -115,11 +115,15 @@ def profile_option(video: Video) -> list[str]:
     return ["--no-profile"] if name == profiles.NONE else ["--profile", name]
 
 
-def status(video: Video) -> str:
-    """A few words on `video` for the list."""
+TO_NAME, UNREADABLE = "to_name", "unreadable"
+
+
+def status(video: Video) -> tuple[str, int]:
+    """What the list says of `video`: a state, which is a key of the language files' [state], and how many of its
+    voices wait for a name."""
     if video.failed is not None:
-        return "failed"
+        return FAILED, 0
     if video.project is None:
-        return "cannot be read" if video.unreadable else "not transcribed"
+        return (UNREADABLE if video.unreadable else NEW), 0
     waiting = video.to_name
-    return "done" if not waiting else f"{waiting} voice{'s' if waiting > 1 else ''} to name"
+    return (TO_NAME, waiting) if waiting else (DONE, 0)

@@ -17,8 +17,42 @@ from source. It is in no package yet, and nothing of it has run on Windows.
   box that asks for the person's agreement. **Voices...** renames and removes the people kept.
 - **Read the text...** opens the text in a second window. A click on a time plays the video from there, and
   **Copy the text** puts all of it in the clipboard.
+- It is in English or in French, as the system is. **Settings...** opens the file that sets its language and a few
+  values.
 
 Space plays and pauses; the left and right arrows move by 5 s.
+
+## Its language
+
+The window has English and French. It takes the system's language when it has it, and English otherwise;
+`language` in its settings asks for one of them whatever the system's.
+
+All that the window shows is in one file a language, in
+[src/local_transcribe_gui/languages/](src/local_transcribe_gui/languages/): `en.toml`, `fr.toml`. Each wording has a
+key, which the code names: `t("run.stop")`. To add a language, copy `en.toml` under the new language's code, and
+translate what stands between the quotes; the top of `en.toml` says what to keep. A key that a language lacks is shown
+in English. Qt's own words, such as **Cancel**, come from Qt's package.
+
+What the core says stays in English: the lines of **Details**, the reason of a failure, a warning, the name
+`Speaker A` of a voice with no name, and the names of the settings. So does the reason that Qt's player gives for a
+file it cannot play.
+
+## Its settings
+
+The window's own settings are in `window.toml`, in the [data folder](../docs/cli.md#the-data-folder). **Settings...**
+writes the file when there is none, with each setting behind a `#`, and opens it in the system's program for it. The
+window reads it when it starts: a change counts from the next start.
+
+| Setting | Default | What it sets |
+|---|---|---|
+| `language` | `"auto"` | the window's language: `"auto"` for the system's, else `"en"` or `"fr"` |
+| `stop_wait_s` | 10 | how many seconds **Stop** waits for a run to end by itself before it ends it at once; 1 to 120 |
+| `hear_s` | 20 | how many seconds of a voice the button that hears it plays, at most; 2 to 600 |
+| `step_s` | 5 | how many seconds the left and right arrows move the player by; 1 to 120 |
+
+A file that cannot be used, by a value out of its range or a name that is no setting, sets nothing: the window starts
+with the defaults and says why at its bottom. These settings change no transcription: the core's are in
+`settings.toml` and in the profiles, and neither a profile nor a project folder sets the window's.
 
 ## Starting it from source
 
@@ -54,7 +88,7 @@ once.
 
 | Module | What it holds |
 |---|---|
-| `app.py` | `local-transcribe-gui`: starts Qt and the window |
+| `app.py` | `local-transcribe-gui`: reads the settings, sets the language, starts Qt and the window |
 | `main_window.py` | the window: the list, the profile, the queue of runs, naming a voice |
 | `videos.py` | the videos of a session, without Qt: what a drop gives, a video's state, the profile option of its run |
 | `runs.py` | a run of the core, without Qt: its command, its events, the words shown for each step, Stop |
@@ -64,6 +98,8 @@ once.
 | `review.py` | the window that shows the text |
 | `dialogs.py` | the agreement before a voice is kept, the voice library, the profiles |
 | `theme.py` | the colours and the style |
+| `texts.py`, `languages/` | the wording, without Qt: `t(key)` in the language in use, and one file a language |
+| `window_settings.py`, `window.toml` | the window's settings, without Qt, and their defaults with what each does |
 
 Qt decodes a video with the FFmpeg inside its own package (PySide6-Addons). The core still extracts the sound with
 the `ffmpeg` it finds.
@@ -81,7 +117,19 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
   no video failed with the core's reason; **Stop** ended a run 2 s later with no engine left, and the next run worked.
   The window killed while the card transcribed left no run and no engine. **Voices...** renamed, then removed, the
   voice kept.
-- The tests of `gui/tests/` pass, with no screen.
+- In French, on pictures made without a screen, with stand-ins for the runs: the empty page; the window with a video
+  transcribed, with one not transcribed yet, with one whose run failed, during a run and after it, and at 1000 by 640
+  points; the text; the profiles' form, and its boxes to add and to remove one; the voice library, empty and with two
+  voices, and its boxes to rename and to remove one; the agreement box; **Another voice?**; the boxes that say that a
+  voice was not changed and that no video was found; the question asked when the window closes during a run. Qt's own
+  buttons were in French. A column's name was cut in the voice library, and is whole since.
+- `LANG=fr_FR.UTF-8` given to the window, on a system in English, gave it in French with no settings file; and
+  `language = "fr"` gave it in French without that. A settings file with a value out of its range left the defaults,
+  and the window said why.
+- **Settings...** wrote the file, and asked the desktop to open it. The try was ended there, 2 s later: which program
+  opens the file was not seen.
+- The tests of `gui/tests/` pass, with no screen; those that need no Qt pass on Python 3.10 too. A wheel built from
+  `gui/` held the language files and `window.toml`.
 
 Not tried:
 
@@ -91,3 +139,6 @@ Not tried:
 - A model's download shown in the progress bar.
 - A long video, and a video of more than 1080 lines.
 - A screen of high density, and Wayland.
+- The French window on a screen, its tips, and its wording read by someone else than its writer.
+- A computer whose system is in French.
+- The settings file opened to its end by **Settings...**, in an editor, and a system that has no program for it.

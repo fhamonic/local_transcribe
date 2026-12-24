@@ -183,7 +183,8 @@ library.
 
 `~/.local/share/local-transcribe` on Linux (under `XDG_DATA_HOME` when it is set), `%LOCALAPPDATA%\local-transcribe` on
 Windows. It holds `models/`, `voices/` (the voice library), `profiles/`, `settings.toml`, `projects/` (the projects of
-videos in read-only folders) and, for a program installed from source, `engines/`.
+videos in read-only folders) and, for a program installed from source, `engines/`. The window of
+[gui/](../gui/README.md#its-settings) keeps its own settings there too, in `window.toml`: no command reads them.
 
 The models are downloaded at first use. A download that was cut goes on where it stopped, and each file is checked by
 its sha256. [models.json](../core/src/local_transcribe/models.json) lists them with their licences.

@@ -45,7 +45,10 @@ Commit messages are published too. Private material belongs in the ignored `loca
   WINDOWS_TEST.md's section 7, and the last line **Tests** in PLAN.md's section 9. A new way of skipping on Windows
   goes into `core/tests/tools/wincount.py` too.
 - `.ps1` files stay ASCII.
-- A tunable value goes in `core/src/local_transcribe/settings.toml`, with what it does, why, and when to change it.
+- A tunable value goes in `core/src/local_transcribe/settings.toml`, with what it does, why, and when to change it;
+  one of the window in `gui/src/local_transcribe_gui/window.toml`.
+- A wording the window shows goes in every file of `gui/src/local_transcribe_gui/languages/`, under the same key,
+  never in the code.
 - docs/cli.md changes with any command, option, setting, variable, file or exit code.
 - `docs/spikes/` is a record of what ran: leave it as it is.
 

@@ -43,9 +43,9 @@ def test_a_video_added_is_ticked_unless_it_is_transcribed_already_and_is_added_o
     paths = [tmp_path / name for name in ("new.mp4", "done.mp4", "asked.mp4", "alone.mp4", "known.mp4")]
     held = videos.added([], paths)
     assert [(v.name, v.ticked, v.state, videos.status(v)) for v in held] == [
-        ("new.mp4", True, "new", "not transcribed"), ("done.mp4", False, "done", "done"),
-        ("asked.mp4", False, "done", "2 voices to name"), ("alone.mp4", False, "done", "done"),
-        ("known.mp4", False, "done", "1 voice to name")]
+        ("new.mp4", True, "new", ("new", 0)), ("done.mp4", False, "done", ("done", 0)),
+        ("asked.mp4", False, "done", ("to_name", 2)), ("alone.mp4", False, "done", ("done", 0)),
+        ("known.mp4", False, "done", ("to_name", 1))]
     assert videos.added(held, [*paths, tmp_path / "other.mp4"])[0].name == "other.mp4"
 
 
@@ -56,9 +56,9 @@ def test_what_cannot_be_read_is_said_and_a_video_not_transcribed_yet_says_nothin
     (folder / "project.json").write_text("{}", encoding="utf-8")
     projects.of["broken.mp4"] = ValueError("diarization.json is not the diarization project.json names")
     new, taken, broken = videos.added([], [tmp_path / name for name in ("new.mp4", "taken.mp4", "broken.mp4")])
-    assert (new.unreadable, videos.status(new)) == (None, "not transcribed")
+    assert (new.unreadable, videos.status(new)) == (None, ("new", 0))
     assert (taken.unreadable, videos.status(taken)) == ("the folder holds the project of another file",
-                                                        "cannot be read")
+                                                        ("unreadable", 0))
     assert broken.unreadable == "diarization.json is not the diarization project.json names" and broken.ticked
 
 
@@ -66,7 +66,8 @@ def test_a_run_that_ends_reads_the_project_again_and_keeps_why_it_failed(project
     (video,) = videos.added([], [tmp_path / "talk.mp4"])
     video.choice = "podcast"
     videos.finished(video, "no GPU works, and the CPU model is missing")
-    assert (video.state, videos.status(video), video.ticked, video.choice) == ("failed", "failed", True, "podcast")
+    assert (video.state, videos.status(video), video.ticked, video.choice) == ("failed", ("failed", 0), True,
+                                                                              "podcast")
     projects.of["talk.mp4"], projects.kept["talk.mp4"] = SimpleNamespace(speakers=[]), "podcast"
     videos.finished(video, None)
     assert (video.state, video.failed, video.ticked, video.choice, video.kept) == ("done", None, False, None, "podcast")

@@ -6,10 +6,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLab
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from local_transcribe_gui import theme
+from local_transcribe_gui.texts import t
 from local_transcribe_gui.timescale import clock
 
 NAME, SPEECH, WORDS, KEEP, HEAR = range(5)
-NEEDS_A_NAME = "Give this voice a name first"
 
 
 def chip(colour: QColor, size: int = 12) -> QPixmap:
@@ -37,8 +37,8 @@ def question(ask: dict, letter: str) -> str:
     """What naming asks about the voice `letter`, in words."""
     names = [str(n) for n in ask.get("names") or []]
     if len(names) == 2:
-        return f"Is voice {letter} {names[0]} or {names[1]}?"
-    return f"Is voice {letter} {names[0]}{' too' if ask.get('too') else ''}?" if names else ""
+        return t("voices.ask_two", letter=letter, first=names[0], second=names[1])
+    return t("voices.ask_too" if ask.get("too") else "voices.ask_one", letter=letter, name=names[0]) if names else ""
 
 
 class VoicesPanel(QWidget):
@@ -51,14 +51,15 @@ class VoicesPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.speakers, self.filling = [], False
-        self.title = QLabel("VOICES", self, objectName="title")
+        self.title = QLabel(t("voices.title"), self, objectName="title")
         self.hint = QLabel("", self, objectName="dim")
         self.hint.setWordWrap(True)
         self.questions = QVBoxLayout()
         self.questions.setSpacing(4)
         self.table = QTableWidget(0, 5, self)
-        self.table.setHorizontalHeaderLabels(["Name", "Speech", "Words", "Keep", ""])
-        self.table.horizontalHeaderItem(KEEP).setToolTip("Keep this voice, so that the next videos name it")
+        self.table.setHorizontalHeaderLabels([t("voices.name"), t("voices.speech"), t("voices.words"),
+                                              t("voices.keep"), ""])
+        self.table.horizontalHeaderItem(KEEP).setToolTip(t("voices.keep_header_tip"))
         self.table.horizontalHeaderItem(NAME).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         for column in (SPEECH, WORDS):
             self.table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -103,22 +104,22 @@ class VoicesPanel(QWidget):
         total = sum(s.seconds for s in speakers) or 1
         for row, s in enumerate(speakers):
             name = QTableWidgetItem(chip_icon(theme.voice(row)), s.name)
-            name.setToolTip("Named by its voice" if s.by == "voice" else
-                            "Double click to name this voice" if s.by is None else "Named by you")
+            name.setToolTip(t("voices.by_voice") if s.by == "voice" else
+                            t("voices.unnamed_tip") if s.by is None else t("voices.by_you"))
             if s.by is None:
                 name.setForeground(QColor(theme.DIM))
-            speech = QTableWidgetItem(f"{clock(1000 * s.seconds)}  {100 * s.seconds / total:.0f}%")
-            speech.setToolTip("How long this voice speaks alone, and its share of the speech")
+            speech = QTableWidgetItem(t("voices.speech_cell", time=clock(1000 * s.seconds),
+                                        share=f"{100 * s.seconds / total:.0f}"))
+            speech.setToolTip(t("voices.speech_tip"))
             words = QTableWidgetItem(str(s.words))
             keep = QTableWidgetItem()
             if s.sample_of is not None:
                 keep.setCheckState(Qt.Checked)
-                keep.setToolTip(f"Kept as a sample of {s.sample_of}'s voice. Voices... removes a person's voice.")
+                keep.setToolTip(t("voices.kept_tip", name=s.sample_of))
                 keep.setFlags(Qt.ItemIsSelectable)
             else:
                 keep.setCheckState(Qt.Unchecked)
-                keep.setToolTip("Keep this voice on this computer, so that the next videos name it"
-                                if s.by is not None else NEEDS_A_NAME)
+                keep.setToolTip(t("voices.keep_tip") if s.by is not None else t("voices.needs_name"))
                 keep.setFlags((Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsUserCheckable) if s.by is not None
                               and not busy else Qt.ItemIsSelectable)
             for column, item in ((NAME, name), (SPEECH, speech), (WORDS, words), (KEEP, keep)):
@@ -132,14 +133,14 @@ class VoicesPanel(QWidget):
             hear = QPushButton(self.table)
             hear.setObjectName("flat")
             hear.setIcon(theme.play_icon(theme.DIM, 14))
-            hear.setToolTip("Hear this voice: its longest turn")
+            hear.setToolTip(t("voices.hear_tip"))
             hear.setEnabled(bool(s.turns))
             hear.clicked.connect(lambda _=False, place=row: self.heard.emit(place))
             self.table.setCellWidget(row, HEAR, hear)
             if s.ask is not None and (asked := question(s.ask, s.letter)):
                 self.questions.addWidget(self._question(row, s, asked, busy))
         self.table.resizeRowsToContents()
-        self.warnings.setText("\n".join(f"Warning: {w}" for w in warnings))
+        self.warnings.setText("\n".join(t("voices.warning", text=w) for w in warnings))
         self.warnings.setVisible(bool(warnings))
         self.filling = False
 
@@ -159,7 +160,7 @@ class VoicesPanel(QWidget):
             button.clicked.connect(lambda _=False, n=name: self.named.emit(place, n))
             row.addWidget(button)
         if len(names) != 2:
-            yes, no = QPushButton("Yes", box), QPushButton("No", box)
+            yes, no = QPushButton(t("voices.yes"), box), QPushButton(t("voices.no"), box)
             yes.clicked.connect(lambda: self.named.emit(place, names[0]))
             no.clicked.connect(lambda: self.refused.emit(place, names[0]))
             row.addWidget(yes)

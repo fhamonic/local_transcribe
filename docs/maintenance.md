@@ -53,7 +53,8 @@ Some of what a release needs is not in the repository, and exists only with whoe
 - **A text says what was tried, and nothing more.** README.md, the release notes and each package's `README.txt` say on
   which systems and cards a version was tried. What was not run there "should work", or is said not to be tried.
 - **A tunable value goes in [settings.toml](../core/src/local_transcribe/settings.toml)**, with what it does, why it has
-  its value, and when a video may want another; [cli.md](cli.md) shows how a user changes it.
+  its value, and when a video may want another; [cli.md](cli.md) shows how a user changes it. One of the window goes
+  in its own file ("A change to the window").
 - **main moves forward to a branch** once [core.yml](../.github/workflows/core.yml) passes there.
 - **A commit's first line says what changes, as an order:** "Refuse a path too long for Windows first". The lines below
   it say why.
@@ -106,7 +107,16 @@ core.yml checks it.
 3. The window reads the core through the facade, and a run through its events ([cli.md](cli.md#events)): a change
    to `pipeline.open_project`, to an event, or to the first words of a message that opens a step (`runs.py`) changes
    the window with it.
-4. Nothing of the window has run on Windows. Before a package holds it, PySide6's licence, the LGPL 3.0, asks for
+4. What the window shows is in [gui/src/local_transcribe_gui/languages/](../gui/src/local_transcribe_gui/languages/),
+   one file a language, and the code names its key: `t("run.stop")`. A wording added or changed goes into every
+   file, under the same key and with the same places in braces. `test_texts.py` checks the keys, the places, and
+   that the code holds no two words in a row of its own; a single word left in the code escapes it, and so does the
+   translation: someone who reads the language reads the new wording, on a picture of the window, where a word
+   longer than the English one may be cut.
+5. A value of the window to tune goes in its
+   [window.toml](../gui/src/local_transcribe_gui/window.toml), with what it does and when to change it, and its range
+   in `window_settings.py`; [gui/README.md](../gui/README.md#its-settings) lists it.
+6. Nothing of the window has run on Windows. Before a package holds it, PySide6's licence, the LGPL 3.0, asks for
    terms that are not written yet: ask the maintainer.
 
 ### A model

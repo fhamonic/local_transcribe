@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextBrowser, QV
 
 from local_transcribe_gui import theme
 from local_transcribe_gui.runs import clock_ms
+from local_transcribe_gui.texts import t
 
 
 def paragraphs(text: str) -> list[tuple[int | None, str, str]]:
@@ -60,11 +61,11 @@ class Review(QWidget):
         self.view.setUndoRedoEnabled(False)
         self.view.anchorClicked.connect(lambda url: self.seek.emit(int(url.fragment() or 0)))
         self.view.document().setDocumentMargin(14)
-        self.copy = QPushButton("Copy the text", self, objectName="main")
-        self.copy.setToolTip("Copies all of it, to paste it elsewhere")
+        self.copy = QPushButton(t("review.copy"), self, objectName="main")
+        self.copy.setToolTip(t("review.copy_tip"))
         self.copy.clicked.connect(self._copy)
-        self.folder = QPushButton("Open the folder", self)
-        self.folder.setToolTip("The folder with the subtitles and the text files")
+        self.folder = QPushButton(t("review.folder"), self)
+        self.folder.setToolTip(t("review.folder_tip"))
         self.folder.clicked.connect(self._open_folder)
         self.done = QLabel("", self, objectName="dim")
         buttons = QHBoxLayout()
@@ -83,17 +84,16 @@ class Review(QWidget):
         """The text `file` of the video `title`, each name in `colours` shown in its colour; None when the project
         has no text file."""
         self.file, self.current = file, None
-        self.setWindowTitle(f"{title} - text")
+        self.setWindowTitle(t("review.window", video=title))
         self.heading.setText(title)
         self.done.setText("")
         try:
             self.text = file.read_text(encoding="utf-8-sig") if file is not None else ""
         except (OSError, UnicodeDecodeError) as e:
             self.text = ""
-            self.about.setText(f"The text file cannot be read: {e}")
+            self.about.setText(t("review.unreadable", error=e))
         else:
-            self.about.setText("Click a time to hear the video from there." if self.text else
-                               "This video has no text file yet.")
+            self.about.setText(t("review.click") if self.text else t("review.none"))
         found = paragraphs(self.text)
         self.view.setHtml(page(found, colours))
         self.copy.setEnabled(bool(self.text))
@@ -122,7 +122,7 @@ class Review(QWidget):
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText(self.text)
-        self.done.setText("Copied.")
+        self.done.setText(t("review.copied"))
 
     def _open_folder(self) -> None:
         if self.file is not None:

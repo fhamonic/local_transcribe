@@ -10,9 +10,10 @@ import threading
 from pathlib import Path
 
 from local_transcribe import proc
+from local_transcribe_gui import window_settings
+from local_transcribe_gui.texts import t
 
 CORE = [sys.executable, "-m", "local_transcribe"]  # the Python of the window runs the core too
-STOP_WAIT_S = 10  # after a stop is asked for, how long the run may take to end by itself
 
 
 def transcribe(video: Path, profile: list[str]) -> list[str]:
@@ -37,29 +38,32 @@ def parsed(line: str) -> dict:
     return {"event": "output", "text": line.rstrip("\r\n")}
 
 
-_STEPS = (  # what a message of the core starts with, and the words for the step it opens
-    ("extracting the audio", "Extracting the sound"),
-    ("starting whisper-server", "Starting the transcription"),
-    ("whisper-server ready", "Listening for the language"),
-    ("language:", "Transcribing"),
-    ("finding the speakers", "Finding who speaks"),
-    ("diarizing with nemo-speech", "Finding who speaks"),
-    ("voiceprints of", "Comparing the voices"),
-    ("waiting for another copy", "Waiting for another download"),
+_STEPS = (  # what a message of the core starts with, in the core's English, and the step it opens: a key of [step]
+    ("extracting the audio", "extract"),
+    ("starting whisper-server", "start"),
+    ("whisper-server ready", "language"),
+    ("language:", "transcribe"),
+    ("finding the speakers", "speakers"),
+    ("diarizing with nemo-speech", "speakers"),
+    ("voiceprints of", "voiceprints"),
+    ("waiting for another copy", "waiting"),
 )
 
 
 def step(event: dict) -> tuple[str, float | None] | None:
-    """(the words for what runs, its percent or None) when `event` opens a step or tells its progress; else None."""
+    """(the words for what runs, in the window's language, its percent or None) when `event` opens a step or tells
+    its progress; else None."""
     if event.get("event") == "progress":
         what, percent = str(event.get("what", "")), event.get("percent")
         percent = float(percent) if type(percent) in (int, float) else None
         if what.startswith("downloading "):
-            return f"Downloading the model {what[len('downloading '):]}", percent
-        return what[:1].upper() + what[1:], percent
+            return t("step.download", model=what[len("downloading "):]), percent
+        if what == "transcribing":
+            return t("step.transcribe"), percent
+        return what[:1].upper() + what[1:], percent  # a progress the window does not know yet: in the core's word
     if event.get("event") == "message":
         text = str(event.get("text", "")).strip()
-        return next(((words, None) for start, words in _STEPS if text.startswith(start)), None)
+        return next(((t(f"step.{step}"), None) for start, step in _STEPS if text.startswith(start)), None)
     return None
 
 
@@ -71,7 +75,7 @@ def failure(code: int, error: str | None, output: list[str]) -> str | None:
     if error is not None:
         return error
     said = [line for line in output if line.strip()][-3:]
-    return "\n".join(said) if said else f"the run ended early ({proc.exit_reason(code)})"
+    return "\n".join(said) if said else t("run.ended_early", reason=proc.exit_reason(code))
 
 
 class Run:
@@ -79,8 +83,10 @@ class Run:
     Linux an engine's process ends with the thread that started it, and so does this one (proc.popen()). `on_event`
     and `on_end` are called from that thread."""
 
-    def __init__(self, command: list[str], on_event, on_end):
+    def __init__(self, command: list[str], on_event, on_end, stop_wait_s: float | None = None):
         self.command, self.on_event, self.on_end = command, on_event, on_end
+        # After a stop is asked for, how long the run may take to end by itself: window.toml's, unless one is given
+        self.stop_wait_s = window_settings.defaults().stop_wait_s if stop_wait_s is None else stop_wait_s
         self.process, self.stopped = None, False
         self._started = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -98,7 +104,7 @@ class Run:
                                       stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env)
         except OSError as e:
             self._started.set()
-            self.on_end(1, f"the run could not start: {e}")
+            self.on_end(1, t("run.could_not_start", error=e))
             return
         self._started.set()
         try:
@@ -118,7 +124,7 @@ class Run:
     def stop(self) -> None:
         """Asks the run to end as Ctrl+C does, which stops its engine and leaves the project as it was; on Windows,
         where a process without a console gets no Ctrl+C, it is ended at once, and the system ends its engines with
-        it. A run that has not ended STOP_WAIT_S later is ended at once too."""
+        it. A run that has not ended `stop_wait_s` later is ended at once too."""
         process = self.process
         if process is None or process.poll() is not None:
             return
@@ -127,7 +133,7 @@ class Run:
             process.kill()
             return
         process.send_signal(signal.SIGINT)
-        timer = threading.Timer(STOP_WAIT_S, lambda: process.poll() is None and process.kill())
+        timer = threading.Timer(self.stop_wait_s, lambda: process.poll() is None and process.kill())
         timer.daemon = True  # a window that closes does not wait for it
         timer.start()
 

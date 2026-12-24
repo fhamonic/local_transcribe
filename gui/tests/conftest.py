@@ -8,6 +8,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(autouse=True)
+def in_english():
+    """The tests read the window's words in English, whatever the language of the test before."""
+    from local_transcribe_gui import texts
+    texts.use("en")
+    yield
+    texts.use("en")
+
+
+@pytest.fixture(autouse=True)
 def own_data_folder(tmp_path, monkeypatch):
     """No test reads or writes the user's data folder, profiles or voice library."""
     monkeypatch.setenv("LT_DATA_DIR", str(tmp_path / "data"))

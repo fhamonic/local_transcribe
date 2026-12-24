@@ -9,16 +9,16 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QHea
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from local_transcribe import profiles
-from local_transcribe_gui import dialogs, runs, theme, videos
-from local_transcribe_gui.player import STEP_MS, Player
+from local_transcribe_gui import dialogs, runs, theme, videos, window_settings
+from local_transcribe_gui.player import Player
 from local_transcribe_gui.review import Review
-from local_transcribe_gui.timeline import EMPTY, Lane, Timeline
+from local_transcribe_gui.texts import counted, t
+from local_transcribe_gui.timeline import Lane, Timeline
 from local_transcribe_gui.timescale import longest
 from local_transcribe_gui.voices_panel import VoicesPanel
 
-HEAR_MS = 20_000  # the most of a turn that the button to hear a voice plays
-SEVERAL = "Several"
-NO_PROFILE = "No profile"
+APP = "local-transcribe"  # the program's name, the same in every language
+RUNNING, WAITING = "running", "waiting"  # two states of a video that the window adds to those of videos.status()
 
 
 class _Bridge(QObject):
@@ -38,9 +38,12 @@ def panel(*widgets, margins=(0, 0, 0, 0)) -> QFrame:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, settings: window_settings.WindowSettings | None = None, problem: str = ""):
+        """`settings` are window.toml's (the package's by default); `problem` says why the user's file is not used,
+        when it is not."""
         super().__init__()
-        self.setWindowTitle("local-transcribe")
+        self.settings = settings or window_settings.defaults()
+        self.setWindowTitle(APP)
         self.resize(1360, 860)
         self.setAcceptDrops(True)
         self.videos, self.current = [], None
@@ -51,22 +54,33 @@ class MainWindow(QMainWindow):
 
         # Nothing opened yet
         self.empty = QWidget(objectName="ground")
-        hello = QVBoxLayout(self.empty)
-        hello.setAlignment(Qt.AlignCenter)
+        hello = QVBoxLayout()
         hello.setSpacing(14)
-        big = QLabel("Drop videos or a folder here", objectName="big")
-        small = QLabel("Sound recordings too. Their subtitles and text are made on this computer.", objectName="dim")
+        big = QLabel(t("start.drop"), objectName="big")
+        small = QLabel(t("start.about"), objectName="dim")
         for label in (big, small):
             label.setAlignment(Qt.AlignCenter)
             hello.addWidget(label)
         buttons = QHBoxLayout()
         buttons.setAlignment(Qt.AlignCenter)
-        for text, slot, main in (("Open videos...", self.open_files, True), ("Open a folder...", self.open_folder,
-                                                                             False)):
+        for text, slot, main in ((t("start.open_videos"), self.open_files, True),
+                                 (t("start.open_folder"), self.open_folder, False)):
             button = QPushButton(text, objectName="main" if main else "")
             button.clicked.connect(slot)
             buttons.addWidget(button)
         hello.addLayout(buttons)
+        self.problem = QLabel(problem, objectName="error")
+        self.problem.setWordWrap(True)
+        self.problem.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        foot = QHBoxLayout()
+        foot.addWidget(self.problem, 1)
+        foot.addWidget(self._settings_button())
+        first = QVBoxLayout(self.empty)
+        first.setContentsMargins(16, 10, 12, 8)
+        first.addStretch(1)
+        first.addLayout(hello)
+        first.addStretch(1)
+        first.addLayout(foot)
 
         # The videos
         self.tree = QTreeWidget()
@@ -79,22 +93,24 @@ class MainWindow(QMainWindow):
         self.tree.header().setStretchLastSection(False)
         self.tree.currentItemChanged.connect(lambda item, _: self._shown(item))
         self.tree.itemChanged.connect(self._ticked)
-        add_files, add_folder = QPushButton("Add videos..."), QPushButton("Add a folder...")
+        add_files, add_folder = QPushButton(t("videos.add_videos")), QPushButton(t("videos.add_folder"))
+        add_files.setToolTip(t("videos.add_videos_tip"))
+        add_folder.setToolTip(t("videos.add_folder_tip"))
         add_files.clicked.connect(self.open_files)
         add_folder.clicked.connect(self.open_folder)
-        self.take_out = QPushButton("Take out", objectName="flat")
-        self.take_out.setToolTip("Takes the video out of this list. Its files stay where they are.")
+        self.take_out = QPushButton(t("videos.take_out"), objectName="flat")
+        self.take_out.setToolTip(t("videos.take_out_tip"))
         self.take_out.clicked.connect(self._take_out)
-        every, none = QPushButton("All", objectName="flat"), QPushButton("None", objectName="flat")
-        every.setToolTip("Tick every video")
-        none.setToolTip("Untick every video")
+        every, none = QPushButton(t("videos.all"), objectName="flat"), QPushButton(t("videos.none"), objectName="flat")
+        every.setToolTip(t("videos.all_tip"))
+        none.setToolTip(t("videos.none_tip"))
         every.clicked.connect(lambda: self._tick_all(True))
         none.clicked.connect(lambda: self._tick_all(False))
         self.ticks = (every, none)
         head = QHBoxLayout()
         head.setContentsMargins(12, 8, 6, 4)
         head.setSpacing(2)
-        head.addWidget(QLabel("VIDEOS", objectName="title"), 1)
+        head.addWidget(QLabel(t("videos.title"), objectName="title"), 1)
         head.addWidget(every)
         head.addWidget(none)
         below = QHBoxLayout()
@@ -115,14 +131,14 @@ class MainWindow(QMainWindow):
         # The video shown
         self.player = Player()
         self.voices = VoicesPanel()
-        self.read = QPushButton("Read the text...")
-        self.read.setToolTip("The text of this video, to read again and to copy")
+        self.read = QPushButton(t("shown.read"))
+        self.read.setToolTip(t("shown.read_tip"))
         self.read.clicked.connect(self.open_review)
-        self.folder = QPushButton("Open the folder")
-        self.folder.setToolTip("The folder with this video's subtitles and text files")
+        self.folder = QPushButton(t("shown.folder"))
+        self.folder.setToolTip(t("shown.folder_tip"))
         self.folder.clicked.connect(self._open_folder)
-        self.library = QPushButton("Voices...")
-        self.library.setToolTip("The voices kept on this computer")
+        self.library = QPushButton(t("shown.library"))
+        self.library.setToolTip(t("shown.library_tip"))
         self.library.clicked.connect(self.open_voices)
         actions = QHBoxLayout()
         actions.setContentsMargins(12, 0, 12, 12)
@@ -139,17 +155,17 @@ class MainWindow(QMainWindow):
         side.addLayout(actions)
         right.setMinimumWidth(380)
         self.timeline = Timeline()
-        closer, further, whole = (QPushButton(text, objectName="flat") for text in ("+", "-", "All"))
-        closer.setToolTip("Closer (Ctrl + the wheel)")
-        further.setToolTip("Further")
-        whole.setToolTip("The whole video in view")
+        closer, further, whole = (QPushButton(text, objectName="flat") for text in ("+", "-", t("timeline.all")))
+        closer.setToolTip(t("timeline.closer_tip"))
+        further.setToolTip(t("timeline.further_tip"))
+        whole.setToolTip(t("timeline.all_tip"))
         closer.clicked.connect(lambda: self.timeline.zoom(1.6))
         further.clicked.connect(lambda: self.timeline.zoom(1 / 1.6))
         whole.clicked.connect(self.timeline.show_all)
         strip = QHBoxLayout()
         strip.setContentsMargins(12, 6, 6, 2)
         strip.setSpacing(2)
-        strip.addWidget(QLabel("TIMELINE", objectName="title"), 1)
+        strip.addWidget(QLabel(t("timeline.title"), objectName="title"), 1)
         for button in (further, closer, whole):
             strip.addWidget(button)
         lower = QFrame(objectName="panel")
@@ -181,19 +197,19 @@ class MainWindow(QMainWindow):
         # What to run, and with which settings
         self.profile = QComboBox()
         self.profile.setMinimumWidth(190)
-        self.profile.setPlaceholderText(SEVERAL)
-        self.profile.setToolTip("The settings the ticked videos are transcribed with")
+        self.profile.setPlaceholderText(t("profile.several"))
+        self.profile.setToolTip(t("profile.tip"))
         self.profile.activated.connect(self._profile_chosen)
-        self.edit = QPushButton("Profiles...")
-        self.edit.setToolTip("Add, change or remove a profile: settings for a kind of video")
+        self.edit = QPushButton(t("profile.edit"))
+        self.edit.setToolTip(t("profile.edit_tip"))
         self.edit.clicked.connect(self.open_profiles)
-        self.start = QPushButton("Transcribe", objectName="main")
+        self.start = QPushButton(t("transcribe.button"), objectName="main")
         self.start.clicked.connect(self.transcribe)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
-        top.addWidget(QLabel("local-transcribe", objectName="big"))
+        top.addWidget(QLabel(APP, objectName="big"))
         top.addStretch(1)
-        top.addWidget(QLabel("Profile", objectName="dim"))
+        top.addWidget(QLabel(t("profile.label"), objectName="dim"))
         top.addWidget(self.profile)
         top.addWidget(self.edit)
         top.addSpacing(12)
@@ -205,12 +221,12 @@ class MainWindow(QMainWindow):
         self.bar = QProgressBar()
         self.bar.setFixedWidth(260)
         self.bar.setTextVisible(False)
-        self.stop = QPushButton("Stop")
-        self.stop.setToolTip("Stops the run. What was transcribed before stays as it was.")
+        self.stop = QPushButton(t("run.stop"))
+        self.stop.setToolTip(t("run.stop_tip"))
         self.stop.clicked.connect(self.stop_run)
-        self.details = QPushButton("Details", objectName="flat")
+        self.details = QPushButton(t("run.details"), objectName="flat")
         self.details.setCheckable(True)
-        self.details.setToolTip("Every line the runs said")
+        self.details.setToolTip(t("run.details_tip"))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
@@ -222,6 +238,7 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self.status, 1)
         bottom.addWidget(self.bar)
         bottom.addWidget(self.stop)
+        bottom.addWidget(self._settings_button())
         bottom.addWidget(self.details)
 
         self.work = QWidget(objectName="ground")
@@ -247,20 +264,45 @@ class MainWindow(QMainWindow):
         self.voices.named.connect(self._name)
         self.voices.refused.connect(self._refuse)
         self.voices.kept.connect(self._keep)
-        for keys, slot in ((Qt.Key_Space, self.player.toggle), (Qt.Key_Left, lambda: self.player.step(-STEP_MS)),
-                           (Qt.Key_Right, lambda: self.player.step(STEP_MS))):
+        step = round(1000 * self.settings.step_s)
+        for keys, slot in ((Qt.Key_Space, self.player.toggle), (Qt.Key_Left, lambda: self.player.step(-step)),
+                           (Qt.Key_Right, lambda: self.player.step(step))):
             QShortcut(QKeySequence(keys), self.work, slot)
         self._fill_profiles()
         self._refresh()
+        if problem:
+            self._say(problem, True)
+
+    def _complain(self, text: str) -> None:
+        """Says what went wrong where it is read on either page: under the first one, and in the bar of the other."""
+        self.problem.setText(text)
+        self._say(text, True)
+
+    def _settings_button(self) -> QPushButton:
+        button = QPushButton(t("settings.button"), objectName="flat")
+        button.setToolTip(t("settings.tip"))
+        button.clicked.connect(self.open_settings)
+        return button
+
+    def open_settings(self) -> None:
+        """Opens the window's settings file in the program the system has for it, written first when there is none.
+        A system that has no program for it is told where the file is."""
+        try:
+            file = window_settings.create()
+        except OSError as e:
+            self._complain(t("settings.not_created", error=e))
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(file))):
+            self._complain(t("settings.not_opened", file=file))
 
     # Opening videos
 
     def open_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open videos or recordings")
+        paths, _ = QFileDialog.getOpenFileNames(self, t("videos.choose_videos"))
         self.add([Path(p) for p in paths])
 
     def open_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Open a folder of videos")
+        folder = QFileDialog.getExistingDirectory(self, t("videos.choose_folder"))
         if folder:
             self.add([Path(folder)])
 
@@ -279,7 +321,7 @@ class MainWindow(QMainWindow):
         self.videos += new
         if not self.videos:
             if paths:
-                QMessageBox.information(self, "Nothing to open", "No video or recording was found there.")
+                QMessageBox.information(self, t("videos.nothing_title"), t("videos.nothing"))
             return
         self.pages.setCurrentWidget(self.work)
         self._list()
@@ -305,17 +347,18 @@ class MainWindow(QMainWindow):
     # The list
 
     def _row(self, item: QTreeWidgetItem, video: videos.Video) -> None:
-        state = ("running" if video is self.running else "waiting" if video in self.queue else videos.status(video))
-        colour = {"running": theme.ACCENT, "failed": theme.DANGER, "cannot be read": theme.DANGER}.get(
-            state, theme.WARNING if "to name" in state else theme.DIM)
+        state, waiting = ((RUNNING, 0) if video is self.running else (WAITING, 0) if video in self.queue
+                          else videos.status(video))
+        colour = {RUNNING: theme.ACCENT, videos.FAILED: theme.DANGER, videos.UNREADABLE: theme.DANGER,
+                  videos.TO_NAME: theme.WARNING}.get(state, theme.DIM)
         item.setText(0, video.name)
-        item.setText(1, state)
+        item.setText(1, counted("state.to_name", waiting) if state == videos.TO_NAME else t(f"state.{state}"))
         item.setForeground(1, QBrush(QColor(colour)))
         item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         item.setCheckState(0, Qt.Checked if video.ticked else Qt.Unchecked)
         flags = Qt.ItemIsSelectable | Qt.ItemIsEnabled
         item.setFlags(flags if self.busy else flags | Qt.ItemIsUserCheckable)
-        with_profile = f"\nProfile: {video.profile}" if video.profile else ""
+        with_profile = "\n" + t("videos.tip_profile", profile=video.profile) if video.profile else ""
         why = video.failed or video.unreadable
         item.setToolTip(0, f"{video.path}{with_profile}" + (f"\n{why}" if why else ""))
         item.setToolTip(1, item.toolTip(0))
@@ -370,15 +413,15 @@ class MainWindow(QMainWindow):
         if video is None:
             hint = ""
         elif video.failed is not None:
-            hint = f"Its last run failed: {video.failed}"
+            hint = t("shown.failed", why=video.failed)
         elif video.unreadable is not None:
-            hint = f"Its project cannot be read: {video.unreadable}"
+            hint = t("shown.unreadable", why=video.unreadable)
         elif project is None:
-            hint = "Not transcribed yet. Tick it in the list, then press Transcribe."
+            hint = t("shown.new")
         elif not speakers:
-            hint = "This video was transcribed without its speakers."
+            hint = t("shown.no_speakers")
         else:
-            hint = "Double click a name to change it. Tick Keep to know this voice in the next videos."
+            hint = t("shown.voices")
         busy = video is not None and (video is self.running or video in self.queue or self.naming is not None)
         self.voices.show_speakers(speakers, hint, project.warnings if project is not None else [], busy)
         length = self.player.media.duration() or (round(1000 * project.seconds) if project is not None else 0)
@@ -387,7 +430,7 @@ class MainWindow(QMainWindow):
         self.timeline.set_lanes(
             [Lane(s.name, theme.voice(k), s.turns) for k, s in enumerate(speakers)],
             [(s.start_ms, s.end_ms, s.text, s.speaker) for s in project.sentences] if project is not None else [],
-            EMPTY if project is None else "No speakers were looked for in this video")
+            t("timeline.empty") if project is None else t("timeline.no_speakers"))
         self.timeline.set_position(self.player.media.position())
         self.read.setEnabled(project is not None)
         self.folder.setEnabled(project is not None)
@@ -408,7 +451,7 @@ class MainWindow(QMainWindow):
         turn = longest(self.current.project.speakers[place].turns)
         if turn is not None:
             self.voices.select(place)
-            self.player.listen(turn[0], min(turn[1], turn[0] + HEAR_MS))
+            self.player.listen(turn[0], min(turn[1], turn[0] + round(1000 * self.settings.hear_s)))
 
     def _open_folder(self) -> None:
         if self.current is not None and self.current.project is not None:
@@ -445,11 +488,11 @@ class MainWindow(QMainWindow):
         kept = sorted({v.profile for v in ticked if v.profile and v.profile not in names})
         self.profile.blockSignals(True)
         self.profile.clear()
-        self.profile.addItem(NO_PROFILE, profiles.NONE)
+        self.profile.addItem(t("profile.none"), profiles.NONE)
         for name in names:
             self.profile.addItem(name, name)
         for name in kept:
-            self.profile.addItem(f"{name} (kept by the video)", name)
+            self.profile.addItem(t("profile.kept", name=name), name)
         shared = {v.profile for v in ticked}
         self.profile.setCurrentIndex(self.profile.findData(shared.pop()) if len(shared) == 1 else
                                      0 if not ticked else -1)
@@ -489,10 +532,10 @@ class MainWindow(QMainWindow):
 
     def _refresh(self) -> None:
         ticked = sum(v.ticked for v in self.videos)
-        self.start.setText("Transcribe" if ticked < 2 else f"Transcribe {ticked} videos")
+        self.start.setText(t("transcribe.button") if ticked < 2 else t("transcribe.several", count=ticked))
         # Not while a voice is being named: the two runs could write in one project folder
         self.start.setEnabled(ticked > 0 and not self.busy and self.naming is None)
-        self.start.setToolTip("" if ticked else "Tick a video in the list first")
+        self.start.setToolTip("" if ticked else t("transcribe.tip_none"))
         for widget in (self.profile, self.edit, self.library, *self.ticks):
             widget.setEnabled(not self.busy and (widget is not self.profile or ticked > 0))
         self.take_out.setEnabled(self.current is not None and self.current is not self.running
@@ -520,9 +563,14 @@ class MainWindow(QMainWindow):
             self.running = self.run = None
             done, total = self.count
             failed = len(self.failures)
-            self._say(f"Done: {total - failed} of {total} transcribed" + (
-                f", {failed} failed: {', '.join(self.failures)}" if failed else "") if total > 1 else
-                (f"{self.failures[0]} failed" if failed else "Done"), failed > 0)
+            if total == 1:
+                said = t("run.one_failed", video=self.failures[0]) if failed else t("run.done")
+            elif failed:
+                said = t("run.done_of_failed", done=total - failed, total=total, failed=failed,
+                         names=", ".join(self.failures))
+            else:
+                said = t("run.done_of", done=total, total=total)
+            self._say(said, failed > 0)
             self._rows()
             self._project()
             self._refresh()
@@ -531,12 +579,12 @@ class MainWindow(QMainWindow):
         self.running, video.failed = video, None
         self.count = (self.count[0] + 1, self.count[1])
         self.log.appendPlainText(f"--- {video.name}")
-        self._step("Starting", None)
+        self._step(t("run.starting"), None)
         bridge = _Bridge(self)
         bridge.event.connect(self._event)
         bridge.ended.connect(self._ended)
         self.run = runs.Run(runs.transcribe(video.path, videos.profile_option(video)), bridge.event.emit,
-                            bridge.ended.emit)
+                            bridge.ended.emit, self.settings.stop_wait_s)
         self.run.start()
         self._rows()
         self._project()
@@ -544,8 +592,9 @@ class MainWindow(QMainWindow):
 
     def _step(self, words: str, percent: float | None) -> None:
         done, total = self.count
-        which = f" ({done} of {total})" if total > 1 else ""
-        self._say(f"{self.running.name}{which}: {words}" + (f" {percent:.0f}%" if percent is not None else ""))
+        step = words if percent is None else t("run.percent", step=words, percent=f"{percent:.0f}")
+        self._say(t("run.status_of", video=self.running.name, done=done, total=total, step=step) if total > 1 else
+                  t("run.status", video=self.running.name, step=step))
         self.bar.setRange(0, 0 if percent is None else 1000)
         if percent is not None:
             self.bar.setValue(round(10 * percent))
@@ -569,14 +618,14 @@ class MainWindow(QMainWindow):
         if stopped:
             self.queue = []
             videos.read(video)
-            self.log.appendPlainText("stopped")
+            self.log.appendPlainText(t("run.log_stopped"))
         else:
             videos.finished(video, error)
             if error is not None:
                 self.failures.append(video.name)
         if stopped:
             self.running = self.run = None
-            self._say("Stopped. What was transcribed before stays as it was.")
+            self._say(t("run.stopped"))
             self._rows()
             self._project()
             self._refresh()
@@ -585,7 +634,7 @@ class MainWindow(QMainWindow):
 
     def stop_run(self) -> None:
         if self.run is not None:
-            self._say(f"{self.running.name}: stopping")
+            self._say(t("run.stopping", video=self.running.name))
             self.run.stop()
             self._refresh()
 
@@ -602,10 +651,10 @@ class MainWindow(QMainWindow):
         bridge.event.connect(self._name_event)
         bridge.ended.connect(self._named)
         run = runs.Run(runs.name(video.project.folder, speaker.letter, person, *options), bridge.event.emit,
-                       bridge.ended.emit)
+                       bridge.ended.emit, self.settings.stop_wait_s)
         self.naming = (video, run, (place, person, options))
         if not self.busy:
-            self._say(f"{video.name}: naming voice {speaker.letter}")
+            self._say(t("naming.status", video=video.name, letter=speaker.letter))
             self.bar.setRange(0, 0)
         self._project()
         self._refresh()
@@ -621,23 +670,23 @@ class MainWindow(QMainWindow):
         self.naming = None
         videos.read(video)
         if not self.busy:
-            self._say("" if error is None else f"{video.name}: the voice was not changed", error is not None)
+            self._say("" if error is None else t("naming.not_changed", video=video.name), error is not None)
         self._rows()
         self._project()
         self._refresh()
         if error is None:
             return
         if "--register" in options and "--same-person" not in options and "--same-person" in error:
-            asked = QMessageBox(QMessageBox.Question, "Another voice?", f"This voice does not sound like the other "
-                                f"samples of {person}.", QMessageBox.Cancel, self)
-            asked.setInformativeText(f"Keep it only if you are sure that it is {person}.")
+            asked = QMessageBox(QMessageBox.Question, t("naming.another_title"), t("naming.another", name=person),
+                                QMessageBox.Cancel, self)
+            asked.setInformativeText(t("naming.another_info", name=person))
             asked.setDetailedText(error)
-            anyway = asked.addButton("Keep it anyway", QMessageBox.AcceptRole)
+            anyway = asked.addButton(t("naming.keep_anyway"), QMessageBox.AcceptRole)
             asked.exec()
             if asked.clickedButton() is anyway and self.current is video:
                 self._change(place, person, *options, "--same-person")
             return
-        QMessageBox.warning(self, "The voice was not changed", error)
+        QMessageBox.warning(self, t("naming.not_changed_title"), error)
 
     def _name(self, place: int, text: str) -> None:
         """The name typed for a voice; none typed gives the voice back to naming by voice."""
@@ -658,8 +707,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self.busy:
-            asked = QMessageBox.question(self, "A video is being transcribed", "Stop the transcription and close?",
-                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            asked = QMessageBox.question(self, t("close.title"), t("close.ask"), QMessageBox.Yes | QMessageBox.No,
+                                         QMessageBox.No)
             if asked != QMessageBox.Yes:
                 event.ignore()
                 return

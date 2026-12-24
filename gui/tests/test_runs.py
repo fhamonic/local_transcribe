@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from local_transcribe_gui import runs
+from local_transcribe_gui import runs, texts
 
 
 def test_the_commands_ask_the_core_for_events():
@@ -43,6 +43,15 @@ def test_each_step_has_its_words(event, shown):
     assert runs.step(event) == shown
 
 
+def test_the_steps_are_said_in_the_window_s_language_and_one_it_does_not_know_in_the_core_s_word():
+    texts.use("fr")
+    assert runs.step({"event": "message", "text": "finding the speakers"}) == ("Recherche de qui parle", None)
+    assert runs.step({"event": "progress", "what": "downloading large-v3", "percent": 3}) == (
+        "Téléchargement du modèle large-v3", 3.0)
+    assert runs.step({"event": "progress", "what": "zorbling", "percent": 5}) == ("Zorbling", 5.0)
+    assert runs.failure(2, None, []) == "la transcription s'est arrêtée trop tôt (exit code 2)"
+
+
 def test_why_a_run_failed_is_its_error_else_its_last_words_else_its_exit_code():
     assert runs.failure(0, None, ["a warning of Python's"]) is None
     assert runs.failure(1, "talk.mp4 has no audio stream", ["noise"]) == "talk.mp4 has no audio stream"
@@ -52,7 +61,7 @@ def test_why_a_run_failed_is_its_error_else_its_last_words_else_its_exit_code():
     assert runs.failure(2, None, []) == "the run ended early (exit code 2)"
 
 
-def ended(command: list[str], during=None) -> tuple[list[dict], int, str | None, runs.Run]:
+def ended(command: list[str], during=None, stop_wait_s=None) -> tuple[list[dict], int, str | None, runs.Run]:
     """The events of a run of `command`, its exit code and why it failed; `during(run)` is called once it has given
     its first event."""
     events, end, first = [], [], threading.Event()
@@ -60,7 +69,7 @@ def ended(command: list[str], during=None) -> tuple[list[dict], int, str | None,
     def on_event(event):
         events.append(event)
         first.set()
-    run = runs.Run(command, on_event, lambda code, error: end.append((code, error)))
+    run = runs.Run(command, on_event, lambda code, error: end.append((code, error)), stop_wait_s)
     run.start()
     if during is not None:
         assert first.wait(20)
@@ -101,6 +110,16 @@ def test_a_stop_ends_the_run_as_ctrl_c_does_and_is_no_failure():
     assert ([e["event"] for e in events], code, error, run.stopped) == (["message", "cancelled"], 130, None, True)
     assert time.monotonic() - started < 20
     run.stop()  # after its end: nothing to stop
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a stop ends the run at once there")
+def test_a_run_that_does_not_end_when_asked_is_ended_at_once_after_the_wait_of_the_settings():
+    assert runs.Run([], print, print).stop_wait_s == 10 and runs.Run([], print, print, 0.5).stop_wait_s == 0.5
+    started = time.monotonic()
+    events, code, error, run = ended(script(
+        'import json, signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n'
+        'print(json.dumps({"event": "message"}), flush=True)\ntime.sleep(60)'), runs.Run.stop, 0.5)
+    assert (code, error, run.stopped) == (-9, None, True) and 0.4 < time.monotonic() - started < 20
 
 
 def test_a_header_of_the_text_gives_its_time():

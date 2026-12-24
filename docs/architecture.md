@@ -105,7 +105,7 @@ and may only shrink.
 
 The window is the package `local_transcribe_gui`, in [gui/](../gui/), with its own tests;
 [gui/README.md](../gui/README.md) maps its modules. It follows the first layer rule: it imports the facade, and the
-flat modules `profiles`, `settings`, `library`, `paths`, `proc` and `startup`.
+flat modules `profiles`, `settings`, `library`, `paths`, `fileio`, `proc` and `startup`.
 
 - **It reads by calling the core:** a project with `pipeline.open_project`, a video's project folder and settings with
   `pipeline.video_settings`, the profiles with `profiles.listing`, the voice library with `library.read` and
@@ -117,6 +117,10 @@ flat modules `profiles`, `settings`, `library`, `paths`, `proc` and `startup`.
   long as the run, and reads the run's events (`--events jsonl`, [cli.md](cli.md#events)). So a run stops as Ctrl+C
   stops it, and the core's messages need no second form. On Linux, a window killed while a graphics card transcribed
   left no run and no engine: a process started by `proc.popen` ends with the thread that started it.
+
+Its wording and its own settings are the window's alone, in its package: one file a language, and `window.toml`
+([gui/README.md](../gui/README.md#its-language)). The core's messages have one form, in English, which the window
+shows as they are.
 
 test_layers.py reads the core alone: nothing checks the window's imports.
 

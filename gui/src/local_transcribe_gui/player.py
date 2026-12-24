@@ -8,9 +8,8 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget
 
 from local_transcribe_gui import theme
+from local_transcribe_gui.texts import t
 from local_transcribe_gui.timescale import clock
-
-STEP_MS = 5000  # what the arrow keys move by
 
 
 class Player(QWidget):
@@ -37,7 +36,7 @@ class Player(QWidget):
         self.button.setObjectName("flat")
         self.button.setIcon(theme.play_icon())
         self.button.setIconSize(QSize(18, 18))
-        self.button.setToolTip("Play or pause (Space)")
+        self.button.setToolTip(t("player.play_tip"))
         self.button.clicked.connect(self.toggle)
         self.time = QLabel("0:00 / 0:00", self)
         self.time.setObjectName("dim")
@@ -45,7 +44,7 @@ class Player(QWidget):
         self.volume.setRange(0, 100)
         self.volume.setValue(80)
         self.volume.setFixedWidth(96)
-        self.volume.setToolTip("Volume")
+        self.volume.setToolTip(t("player.volume"))
         self.volume.valueChanged.connect(lambda v: self.sound.setVolume(v / 100))
         self.sound.setVolume(0.8)
         controls = QHBoxLayout()
@@ -53,7 +52,7 @@ class Player(QWidget):
         controls.addWidget(self.button)
         controls.addWidget(self.time)
         controls.addStretch(1)
-        controls.addWidget(QLabel("Volume", self, objectName="dim"))
+        controls.addWidget(QLabel(t("player.volume"), self, objectName="dim"))
         controls.addSpacing(6)
         controls.addWidget(self.volume)
         layout = QVBoxLayout(self)
@@ -91,13 +90,13 @@ class Player(QWidget):
         if read and self.problem is None and self.media.hasVideo():
             self.pages.setCurrentWidget(self.picture)
             return
-        self.note.setText(self.problem or ("Sound only" if read else ""))
+        self.note.setText(self.problem or (t("player.sound_only") if read else ""))
         self.pages.setCurrentWidget(self.note)
 
     def _failed(self, error, text: str) -> None:
         if error != QMediaPlayer.NoError:
             # Qt decodes with its own FFmpeg, the core with another: what one cannot read, the other may
-            self.problem = f"This file cannot be played here: {text}\nTranscribing it may still work."
+            self.problem = t("player.cannot_play", error=text)
             self._pictured()
 
     def _length(self, ms: int) -> None:

@@ -1,0 +1,283 @@
+# Les textes de la fenêtre en français : tout ce que la fenêtre affiche, sous une clé que le code nomme.
+#
+# Ce fichier suit en.toml, clé pour clé : en.toml dit comment ajouter une langue. Gardez les clés, et les emplacements
+# entre accolades comme {name} : la fenêtre les remplit. Une clé absente d'ici s'affiche en anglais.
+#
+# Ce que dit le moteur (les lignes de Détails, la raison d'un échec, un avertissement) n'est pas ici : cela reste en
+# anglais.
+
+[language]
+name = "Français"
+# Les nombres qui prennent la forme `one` : 0 vidéo, 1 vidéo, mais 2 vidéos
+singular = [0, 1]
+# Les signes que le français détache par une espace : la fenêtre en fait une espace insécable
+no_break_before = "?!:;%"
+
+# Rien d'ouvert pour l'instant
+[start]
+drop = "Déposez ici des vidéos ou un dossier"
+about = "Les enregistrements sonores aussi. Leurs sous-titres et leur texte sont faits sur cet ordinateur."
+open_videos = "Ouvrir des vidéos..."
+open_folder = "Ouvrir un dossier..."
+
+# La liste des vidéos, à gauche
+[videos]
+title = "VIDÉOS"
+all = "Toutes"
+all_tip = "Cocher toutes les vidéos"
+none = "Aucune"
+none_tip = "Décocher toutes les vidéos"
+add_videos = "Vidéos..."
+add_videos_tip = "Ajouter des vidéos ou des enregistrements sonores à cette liste"
+add_folder = "Dossier..."
+add_folder_tip = "Ajouter à cette liste les vidéos et les enregistrements d'un dossier"
+take_out = "Retirer"
+take_out_tip = "Retire la vidéo de cette liste. Ses fichiers restent où ils sont."
+choose_videos = "Ouvrir des vidéos ou des enregistrements"
+choose_folder = "Ouvrir un dossier de vidéos"
+nothing_title = "Rien à ouvrir"
+nothing = "Aucune vidéo ni aucun enregistrement n'a été trouvé à cet endroit."
+tip_profile = "Profil : {profile}"
+
+# L'état d'une vidéo, à droite de son nom
+[state]
+running = "en cours"
+waiting = "en attente"
+failed = "échec"
+unreadable = "illisible"
+new = "à transcrire"
+done = "terminé"
+
+[state.to_name]
+one = "{count} voix à nommer"
+other = "{count} voix à nommer"
+
+# La vidéo affichée : ce qui tient lieu de ses voix, et les boutons en dessous
+[shown]
+failed = "Sa dernière transcription a échoué : {why}"
+unreadable = "Son projet est illisible : {why}"
+new = "Pas encore de transcription. Cochez ce fichier dans la liste, puis cliquez sur Transcrire."
+no_speakers = "Ce fichier a été transcrit sans chercher qui parle."
+voices = """
+Double-cliquez sur un nom pour le changer. Cochez Garder pour reconnaître cette voix dans les prochaines vidéos."""
+read = "Lire le texte..."
+read_tip = "Le texte de cette vidéo, à relire et à copier"
+folder = "Ouvrir le dossier"
+folder_tip = "Le dossier des sous-titres et des textes de cette vidéo"
+library = "Voix..."
+library_tip = "Les voix gardées sur cet ordinateur"
+
+[player]
+play_tip = "Lire ou mettre en pause (Espace)"
+volume = "Volume"
+sound_only = "Son seul"
+cannot_play = "Ce fichier ne peut pas être lu ici : {error}\nSa transcription peut quand même réussir."
+
+[timeline]
+title = "LIGNE DE TEMPS"
+closer_tip = "Plus près (Ctrl + molette)"
+further_tip = "Plus loin"
+all = "Tout"
+all_tip = "Toute la vidéo en vue"
+empty = "Les voix s'affichent ici une fois la vidéo transcrite"
+no_speakers = "Les voix n'ont pas été cherchées dans cette vidéo"
+turn = "{name}  {start} à {end}"
+
+# Le profil des vidéos cochées, en haut
+[profile]
+label = "Profil"
+none = "Aucun profil"
+several = "Plusieurs"
+tip = "Les réglages avec lesquels les vidéos cochées sont transcrites"
+kept = "{name} (gardé par la vidéo)"
+edit = "Profils..."
+edit_tip = "Ajouter, modifier ou supprimer un profil : des réglages pour un type de vidéo"
+
+[transcribe]
+button = "Transcrire"
+several = "Transcrire {count} vidéos"
+tip_none = "Cochez d'abord une vidéo dans la liste"
+
+# La ligne du bas : ce qui tourne
+[run]
+starting = "Démarrage"
+status = "{video} : {step}"
+status_of = "{video} ({done} sur {total}) : {step}"
+percent = "{step} {percent} %"
+stopping = "{video} : arrêt en cours"
+stopped = "Arrêté. Ce qui était transcrit avant reste tel quel."
+done = "Terminé"
+one_failed = "Échec : {video}"
+done_of = "Terminé : {done} sur {total} transcrits"
+done_of_failed = "Terminé : {done} sur {total} transcrits, {failed} en échec : {names}"
+stop = "Arrêter"
+stop_tip = "Arrête la transcription. Ce qui était transcrit avant reste tel quel."
+details = "Détails"
+details_tip = "Toutes les lignes écrites par les transcriptions"
+log_stopped = "arrêté"
+could_not_start = "la transcription n'a pas pu démarrer : {error}"
+ended_early = "la transcription s'est arrêtée trop tôt ({reason})"
+
+# Les étapes d'une transcription, dans la ligne du bas
+[step]
+extract = "Extraction du son"
+start = "Démarrage de la transcription"
+language = "Écoute de la langue"
+transcribe = "Transcription"
+speakers = "Recherche de qui parle"
+voiceprints = "Comparaison des voix"
+waiting = "Attente d'un autre téléchargement"
+download = "Téléchargement du modèle {model}"
+
+# Le tableau des voix
+[voices]
+title = "VOIX"
+name = "Nom"
+speech = "Parole"
+words = "Mots"
+keep = "Garder"
+keep_header_tip = "Garder cette voix, pour que les prochaines vidéos la nomment"
+by_voice = "Nommée d'après sa voix"
+by_you = "Nommée par vous"
+unnamed_tip = "Double-cliquez pour nommer cette voix"
+speech_tip = "Le temps où cette voix parle seule, et sa part de la parole"
+speech_cell = "{time}  {share} %"
+kept_tip = "Gardée comme échantillon de la voix de {name}. Voix... supprime la voix d'une personne."
+keep_tip = "Garder cette voix sur cet ordinateur, pour que les prochaines vidéos la nomment"
+needs_name = "Donnez d'abord un nom à cette voix"
+hear_tip = "Écouter cette voix : son plus long passage"
+warning = "Attention : {text}"
+ask_one = "La voix {letter} est-elle celle de {name} ?"
+ask_too = "La voix {letter} est-elle aussi celle de {name} ?"
+ask_two = "La voix {letter} est-elle celle de {first} ou de {second} ?"
+yes = "Oui"
+no = "Non"
+
+# Nommer une voix, et en garder une
+[naming]
+status = "{video} : la voix {letter} reçoit son nom"
+not_changed = "{video} : la voix n'a pas été modifiée"
+not_changed_title = "La voix n'a pas été modifiée"
+another_title = "Une autre voix ?"
+another = "Cette voix ne ressemble pas aux autres échantillons de {name}."
+another_info = "Ne la gardez que si vous êtes sûr qu'il s'agit bien de {name}."
+keep_anyway = "La garder quand même"
+
+# La boîte qui demande avant de garder une voix
+[keep_voice]
+window = "Garder cette voix ?"
+title = "Garder la voix de {name} ?"
+told = """
+Une empreinte de cette voix sera gardée sur cet ordinateur sous le nom {name}. Grâce à elle, les prochaines vidéos \
+nommeront cette voix toutes seules.
+
+Une empreinte vocale est une donnée biométrique : la loi la protège, dans l'Union européenne le RGPD. Ne gardez la \
+voix de quelqu'un qu'avec son accord.
+
+Elle reste sur cet ordinateur. Voix... la supprime à tout moment."""
+agreed = "{name} est d'accord, ou c'est ma propre voix"
+keep = "Garder cette voix"
+cancel = "Annuler"
+
+# La fenêtre des voix gardées
+[library]
+window = "Voix"
+title = "VOIX GARDÉES SUR CET ORDINATEUR"
+name = "Nom"
+samples = "Échantillons"
+recordings = "Enregistrements"
+speech = "Parole"
+about = """
+Les prochaines vidéos nomment ces voix toutes seules. Seuls des nombres qui décrivent chaque voix sont gardés : \
+aucun son."""
+empty = "Aucune voix n'est encore gardée. Dans le tableau des voix d'une vidéo, nommez une voix, puis cochez Garder."
+rename = "Renommer..."
+remove = "Supprimer..."
+close = "Fermer"
+rename_title = "Renommer une voix"
+rename_ask = "Le nouveau nom de {name} :"
+remove_title = "Supprimer une voix"
+remove_ask = "Supprimer {name} et tous les échantillons de sa voix ?"
+remove_info = """
+C'est définitif. Les vidéos qui nomment cette voix gardent son nom dans leurs fichiers jusqu'à ce qu'elles soient \
+nommées ou transcrites à nouveau."""
+remove_yes = "Supprimer"
+
+[library.left_out]
+one = "{count} fichier de la bibliothèque est illisible."
+other = "{count} fichiers de la bibliothèque sont illisibles."
+
+# La fenêtre des profils
+[profiles]
+window = "Profils"
+title = "PROFILS"
+new = "Nouveau..."
+remove = "Supprimer..."
+language = "Langue"
+model = "Modèle"
+model_auto = "Choisi pour cet ordinateur"
+prompt = "Noms et termes"
+prompt_example = "Zorblat, Quibbix, Trellum"
+prompt_note = """
+Les noms et les termes de ces vidéos, bien orthographiés, séparés par des virgules. Whisper les recopie. Une telle \
+liste peut aussi faire sauter des paroles à Whisper : la transcription avertit quand elle le constate."""
+speakers = "Voix"
+speakers_box = "Chercher qui parle, et mettre les noms dans les sous-titres et le texte"
+width = "Ligne de sous-titre"
+width_unit = " caractères"
+others = "Autres réglages"
+and = "et"
+others_none = "Aucun. Le fichier explique chacun d'eux."
+file = "Ouvrir son fichier"
+file_tip = "Tous les réglages sont dans le fichier, avec ce que fait chacun. Enregistrez d'abord."
+save = "Enregistrer"
+close = "Fermer"
+none_yet = "Aucun profil pour l'instant"
+unusable = "Le fichier de ce profil est inutilisable : {error}"
+new_title = "Nouveau profil"
+new_ask = "Son nom, en lettres, chiffres, - et _ :"
+exists = "Il y a déjà un profil {name}."
+remove_title = "Supprimer un profil"
+remove_ask = "Supprimer le profil {name} ?"
+remove_info = "Son fichier est supprimé. Les vidéos faites avec lui gardent leur copie de ses réglages."
+remove_yes = "Supprimer"
+
+# Les réglages du fichier d'un profil que son formulaire n'affiche pas : {settings} les nomme
+[profiles.others_set]
+one = "Son fichier règle aussi {settings} : il reste tel quel."
+other = "Son fichier règle aussi {settings} : ils restent tels quels."
+
+# Les langues qu'un profil peut régler, par leur code
+[profiles.languages]
+auto = "Trouvée à l'écoute"
+fr = "Français"
+en = "Anglais"
+
+# La fenêtre qui affiche le texte
+[review]
+window = "{video} - texte"
+click = "Cliquez sur un temps pour écouter la vidéo à partir de là."
+none = "Cette vidéo n'a pas encore de fichier texte."
+unreadable = "Le fichier texte est illisible : {error}"
+copy = "Copier le texte"
+copy_tip = "Copie tout le texte, pour le coller ailleurs"
+copied = "Copié."
+folder = "Ouvrir le dossier"
+folder_tip = "Le dossier des sous-titres et des fichiers texte"
+
+# Fermer la fenêtre pendant une transcription
+[close]
+title = "Une vidéo est en cours de transcription"
+ask = "Arrêter la transcription et fermer ?"
+
+# Le fichier de réglages de la fenêtre
+[settings]
+button = "Réglages..."
+tip = "Les réglages de la fenêtre, dans un fichier : sa langue et quelques valeurs. Ils comptent au prochain démarrage."
+unusable = "Le fichier de réglages de la fenêtre n'est pas utilisé : {error}"
+unknown = "{key} n'est pas l'un de ses réglages, qui sont {known}"
+language = "language = \"{value}\" : il faut l'une de ces valeurs : {allowed}"
+number = "{key} = {value} : il faut un nombre de {low} à {high}"
+unreadable = "{file} est illisible : {error}"
+not_created = "Le fichier de réglages n'a pas pu être écrit : {error}"
+not_opened = "Aucun programme n'a ouvert le fichier de réglages. Ouvrez-le dans un éditeur de texte : {file}"
