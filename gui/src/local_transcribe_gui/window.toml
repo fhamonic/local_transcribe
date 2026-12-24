@@ -3,8 +3,8 @@
 # value. What sets the transcription itself is not here: it is in settings.toml and in the profiles.
 
 # The language of the window. "auto" takes the system's language when the window has it, and English otherwise.
-# Set "en" for English or "fr" for French to have the window in another language than the system's. What the
-# transcription itself says, as Details shows it, stays in English.
+# Set "en" for English or "fr" for French, between the quotes, to have the window in another language than the
+# system's. What the transcription itself says, as Details shows it, stays in English.
 language = "auto"
 
 # How many seconds Stop waits for a run to end by itself before it ends it at once. A run that is asked to stop ends

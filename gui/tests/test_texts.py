@@ -68,10 +68,11 @@ def test_the_code_names_only_keys_of_the_files_and_the_files_only_keys_of_the_co
 
 def test_the_code_holds_no_wording_of_its_own():
     """Two words with a space between them, outside the notes of the code: the window would show them in one language
-    only. What the core says, which the code compares with, is apart, and so is what is no wording: a style, a page's
-    marks."""
-    from local_transcribe_gui import runs
-    of_the_core = {start for start, _ in runs._STEPS} | {"does not describe a finished transcription"}
+    only. What the core says, which the code compares with, is apart, with where TOML's reader says it stopped, and
+    so is what is no wording: a style, a page's marks."""
+    from local_transcribe_gui import runs, window_settings
+    of_the_core = {start for start, _ in runs._STEPS} | {"does not describe a finished transcription",
+                                                         window_settings._STOPPED.pattern}
     found = []
     for file in SOURCE.glob("*.py"):
         tree = ast.parse(file.read_text(encoding="utf-8"))

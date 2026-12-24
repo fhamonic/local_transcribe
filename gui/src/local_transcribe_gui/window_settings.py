@@ -13,6 +13,8 @@ FILE = "window.toml"
 AUTO = "auto"  # the system's language
 RANGES = {"stop_wait_s": (1, 120), "hear_s": (2, 600), "step_s": (1, 120)}
 _SETTING = re.compile(r"^([a-z_]+) = ")
+_STOPPED = re.compile(r"\(at line (\d+), column \d+\)")  # where TOML says it stopped reading
+_SETS = re.compile(r"^\s*([a-z_]+)\s*=\s*(.*?)\s*$")
 
 
 @dataclass(frozen=True)
@@ -73,10 +75,27 @@ def read(file: Path | None = None) -> tuple[WindowSettings, Unusable | None]:
     try:
         set_here = _checked(tomllib.loads(text))
     except tomllib.TOMLDecodeError as e:
-        return defaults(), Unusable("settings.unreadable", file=file, error=e)
+        return defaults(), _unread(text, file, e)
     except Unusable as e:
         return defaults(), e
     return WindowSettings(**{**tomllib.loads(shipped()), **set_here}), None
+
+
+def _unread(text: str, file: Path, error: Exception) -> Unusable:
+    """Why TOML does not read `text`, the content of `file`. A word without its quotes and a number with a comma are
+    what a hand writes first, and TOML answers both with "Invalid value" and a place: when the line it stopped at
+    gives a setting such a value, what that line should say; TOML's own reason otherwise."""
+    at = _STOPPED.search(str(error))
+    lines = text.splitlines()
+    found = _SETS.match(lines[int(at[1]) - 1]) if at is not None and 0 < int(at[1]) <= len(lines) else None
+    if found is not None and found[1] == "language":
+        word = found[2].split("#")[0].strip(" \t\u00a0\"'\u201c\u201d\u00ab\u00bb")
+        if word:
+            return Unusable("settings.quotes", line=int(at[1]), value=found[2], word=word)
+    if found is not None and found[1] in RANGES:
+        low, high = RANGES[found[1]]
+        return Unusable("settings.not_number", line=int(at[1]), key=found[1], value=found[2], low=low, high=high)
+    return Unusable("settings.unreadable", file=file, error=error)
 
 
 def create(file: Path | None = None) -> Path:

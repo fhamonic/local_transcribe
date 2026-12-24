@@ -48,15 +48,37 @@ def test_a_file_that_asks_for_what_the_window_cannot_take_sets_nothing_and_says_
     assert settings == DEFAULTS and t(why.key, **why.values) == said
 
 
+@pytest.mark.parametrize("line, said", [
+    ("language = fr", 'line 3, language = fr: the value goes between double quotes, as language = "fr"'),
+    ("language=fr  # French", 'line 3, language = fr  # French: the value goes between double quotes, as language = '
+                              '"fr"'),
+    ('language = "fr', 'line 3, language = "fr: the value goes between double quotes, as language = "fr"'),
+    ("language = \u00ab\u00a0fr\u00a0\u00bb", "line 3, language = \u00ab\u00a0fr\u00a0\u00bb: the value goes between "
+                                             'double quotes, as language = "fr"'),
+    ("hear_s = 2,5", "line 3, hear_s = 2,5: a number from 2 to 600 is wanted, written as 5 or 2.5"),
+    ("step_s = 5 s", "line 3, step_s = 5 s: a number from 1 to 120 is wanted, written as 5 or 2.5"),
+])
+def test_a_word_without_its_quotes_or_a_number_written_another_way_is_told_with_its_line(line, said):
+    # What a hand writes first: TOML only answers "Invalid value", or that it expected the end of the line
+    window_settings.path().parent.mkdir(parents=True)
+    window_settings.path().write_text(f"# The window's settings\n\n{line}\nstep_s = 30\n", encoding="utf-8")
+    settings, why = window_settings.read()
+    assert settings == DEFAULTS and t(why.key, **why.values) == said
+    texts.use("fr")
+    assert t(why.key, **why.values).startswith("ligne 3, ")
+
+
 def test_a_file_that_is_no_toml_or_no_text_says_so_with_its_path_in_the_window_s_language():
     file = window_settings.path()
     file.parent.mkdir(parents=True)
-    file.write_text("language = fr\n", encoding="utf-8")
+    file.write_text("the language is French\n", encoding="utf-8")
     settings, why = window_settings.read()
     assert settings == DEFAULTS and t(why.key, **why.values).startswith(f"{file} cannot be read: ")
     texts.use("fr")
     assert t(why.key, **why.values).startswith(f"{file} est illisible\u00a0: ")
     file.write_bytes(b"\xff\xfe\x00")
+    assert window_settings.read()[1].key == "settings.unreadable"
+    file.write_text("language =\n", encoding="utf-8")  # no word to put between quotes
     assert window_settings.read()[1].key == "settings.unreadable"
     # Notepad's mark at the start of a file is no error
     file.write_bytes(b"\xef\xbb\xbfstep_s = 2\n")

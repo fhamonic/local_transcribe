@@ -95,9 +95,11 @@ change counts from the next start.
 | `hear_s` | 20 | how many seconds of a voice the button that hears it plays, at most; 2 to 600 |
 | `step_s` | 5 | how many seconds the left and right arrows move the player by; 1 to 120 |
 
-A file that cannot be used, by a value out of its range or a name that is no setting, sets nothing: the window starts
-with the defaults and says why at its bottom. These settings change no transcription: the core's are in
-`settings.toml` and in the profiles, and neither a profile nor a project folder sets the window's.
+A word goes between double quotes, as in `language = "fr"`, and a number without them, with a point: `2.5`. A file
+that cannot be used, by a value out of its range or a name that is no setting, sets nothing: the window starts with
+the defaults and says why at its bottom. For a word without its quotes, or a number written another way, it names
+the line and says what to write. These settings change no transcription: the core's are in `settings.toml` and in
+the profiles, and neither a profile nor a project folder sets the window's.
 
 ## How it is made
 
@@ -170,7 +172,10 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
 - `LANGUAGE=fr` given to the window, on a system in English, gave it in French with no settings file; and
   `language = "fr"` gave it in French without that. `LANG=fr_FR.UTF-8` alone did not: that system sets `LANGUAGE` to
   English, which Qt reads first. A settings file with a value out of its range left the defaults, and the window said
-  why.
+  why. The owner's file, with `language = fr` without its quotes, left them too, and the window then gave only the
+  file reader's words, "Invalid value", and a place. It now says `line 8, language = fr: the value goes between
+  double quotes, as language = "fr"`: read on a picture of the window started with a copy of that file, with no
+  screen, and in French for a number written `2,5`.
 - **Settings...** wrote the file in the data folder, and the desktop then asked which program to open it with.
 - A correction, without a screen, with the real core, on a 37 s file that the real engines had transcribed. A word
   selected in the text was corrected in its 2 places, in the text and in the subtitles, by a run of `name` that took
