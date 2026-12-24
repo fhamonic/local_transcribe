@@ -106,7 +106,7 @@ core.yml checks it.
    is tried on a screen too, with the engines, and [gui/README.md](../gui/README.md) says what was tried.
 3. The window reads the core through the facade, and a run through its events ([cli.md](cli.md#events)): a change
    to `pipeline.open_project`, to an event, or to the first words of a message that opens a step (`runs.py`) changes
-   the window with it.
+   the window with it. So does a change to what it writes with: `profiles.write`, `profiles.set_spelling`.
 4. What the window shows is in [gui/src/local_transcribe_gui/languages/](../gui/src/local_transcribe_gui/languages/),
    one file a language, and the code names its key: `t("run.stop")`. A wording added or changed goes into every
    file, under the same key and with the same places in braces. `test_texts.py` checks the keys, the places, and

@@ -461,6 +461,8 @@ class MainWindow(QMainWindow):
         if self.review is None:
             self.review = Review(self)
             self.review.seek.connect(self._from_review)
+            self.review.correct.connect(self._respell)
+            self.review.take_back.connect(lambda heard, every: self._respell(heard, None, every))
         self._fill_review()
         self.review.show()
         self.review.raise_()
@@ -470,9 +472,14 @@ class MainWindow(QMainWindow):
         video = self.current
         if video is None or video.project is None:
             self.review.show_text("" if video is None else video.name, None, {})
+            self.review.show_corrections([], {}, False)
             return
         colours = {s.name: theme.VOICES[k % len(theme.VOICES)] for k, s in enumerate(video.project.speakers)}
         self.review.show_text(video.name, video.project.text, colours)
+        # Not while a run writes this project: the two could write its files at once
+        free = self.naming is None and video is not self.running and video not in self.queue
+        self.review.show_corrections(video.corrections, video.project.spellings,
+                                     free and video.project.text is not None)
         self.review.set_position(self.player.media.position())
 
     def _from_review(self, ms: int) -> None:
@@ -687,6 +694,73 @@ class MainWindow(QMainWindow):
                 self._change(place, person, *options, "--same-person")
             return
         QMessageBox.warning(self, t("naming.not_changed_title"), error)
+
+    # Correcting a form in the text
+
+    def _respell(self, shown: str, written: str | None, every: bool) -> None:
+        """Makes the spelling list write the form `shown` of the text as `written` (None: as it was heard) in the
+        video shown, or with `every` in every video, then runs `name` on its project, which writes its text and its
+        subtitles again without transcribing anything."""
+        video = self.current
+        if (video is None or video.project is None or self.naming is not None or video is self.running
+                or video in self.queue):
+            return
+        try:
+            if written is None:
+                heard = videos.take_back(video, shown, every)
+            else:
+                heard = videos.correct(video, shown, written, every)
+        except (OSError, ValueError) as e:  # a form the list cannot hold, a settings file that cannot be used
+            self.review.say(t("spelling.refused", error=e), failed=True)
+            return
+        bridge, warned = _Bridge(self), []
+        bridge.event.connect(self._respell_event)
+        bridge.ended.connect(self._respelt)
+        run = runs.Run(runs.name(video.project.folder), bridge.event.emit, bridge.ended.emit,
+                       self.settings.stop_wait_s)
+        self.naming = (video, run, (shown, heard, written, warned, every))
+        if not self.busy:
+            self._say(t("spelling.status", video=video.name))
+            self.bar.setRange(0, 0)
+        self._project()
+        self._refresh()
+        self.review.say(t("spelling.writing"))
+        run.start()
+
+    def _respell_event(self, event: dict) -> None:
+        self._name_event(event)
+        if event.get("event") == "warning" and self.naming is not None:
+            self.naming[2][3].append(str(event.get("text", "")))
+
+    def _respelt(self, code: int, error: str | None) -> None:
+        video, _, (shown, heard, written, warned, every) = self.naming
+        self.naming = None
+        # What is written for every video is in the list of each from now on, though its text waits for its next run
+        for held in self.videos if every else [video]:
+            if held is video or (held is not self.running and held not in self.queue):
+                videos.read(held)
+        if not self.busy:
+            self._say("" if error is None else t("spelling.not_written", video=video.name), error is not None)
+        self._rows()
+        self._project()
+        self._refresh()
+        if self.review is None or self.current is not video:
+            return
+        if error is not None:
+            self.review.say(error, failed=True)
+            return
+        found = sum(videos.times(video, form) for form in heard)
+        if written is None:
+            said = t("spelling.taken_back", heard=shown)
+        elif found:
+            said = counted("spelling.done", found, heard=shown, written=written)
+        else:
+            said = t("spelling.nowhere", heard=shown)
+        if heard != [shown]:
+            # Corrections that wrote the form were changed with it: the fields would name one entry of several
+            self.review.forget()
+        # What the run warned of: a text edited by hand is kept as it is, and shows no correction
+        self.review.say(" ".join([said, *(t("spelling.warning", text=text) for text in warned[:1])]))
 
     def _name(self, place: int, text: str) -> None:
         """The name typed for a voice; none typed gives the voice back to naming by voice."""

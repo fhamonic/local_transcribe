@@ -247,6 +247,11 @@ remove_yes = "Supprimer"
 one = "Son fichier règle aussi {settings} : il reste tel quel."
 other = "Son fichier règle aussi {settings} : ils restent tels quels."
 
+# Parmi eux, les corrections de la liste d'orthographes du profil
+[profiles.spellings]
+one = "{count} correction d'un mot ou d'un nom"
+other = "{count} corrections de mots ou de noms"
+
 # Les langues qu'un profil peut régler, par leur code
 [profiles.languages]
 auto = "Trouvée à l'écoute"
@@ -264,6 +269,43 @@ copy_tip = "Copie tout le texte, pour le coller ailleurs"
 copied = "Copié."
 folder = "Ouvrir le dossier"
 folder_tip = "Le dossier des sous-titres et des fichiers texte"
+
+# Sous le texte : un mot ou un nom corrigé partout dans le texte
+[spelling]
+label = "Corriger un mot ou un nom :"
+heard = "tel que le texte l'écrit"
+heard_tip = "Sélectionnez des mots dans le texte pour les mettre ici. Les majuscules et les accents comptent."
+written = "tel qu'il doit s'écrire"
+every = "Dans toutes les vidéos"
+every_tip = """
+Coché : la correction vaut pour toutes les vidéos. Une autre vidéo la prend à sa prochaine transcription, ou quand \
+une de ses voix reçoit un nom. Décoché : elle vaut pour cette vidéo seulement."""
+apply = "Corriger"
+apply_tip = "L'écrit ainsi partout dans le texte et les sous-titres de cette vidéo. Rien n'est transcrit à nouveau."
+back = "Annuler la correction"
+back_tip = "Écrit à nouveau cette forme telle qu'elle a été entendue"
+listed = "Corrections ({count})"
+listed_tip = "Les corrections de cette vidéo. Choisissez-en une pour la changer, ou pour l'annuler."
+status = "{video} : le texte est réécrit"
+writing = "Le texte est réécrit..."
+not_written = "{video} : le texte n'a pas été réécrit"
+refused = "Cette correction ne peut pas être gardée : {error}"
+taken_back = "«\u00a0{heard}\u00a0» est de nouveau écrit tel qu'il a été entendu."
+nowhere = """
+Aucun «\u00a0{heard}\u00a0» n'a été entendu dans cette vidéo, écrit exactement ainsi : son texte ne change pas. Les \
+majuscules et les accents comptent ; une partie de mot, ou le nom d'une voix, ne se corrige pas ici. La correction \
+est gardée : annulez-la si c'est une erreur."""
+warning = "Attention : {text}"
+
+# Ce qu'une correction a fait : {count} dit combien de fois la forme était dans le texte
+[spelling.done]
+one = "«\u00a0{heard}\u00a0» s'écrit maintenant «\u00a0{written}\u00a0», à {count} endroit."
+other = "«\u00a0{heard}\u00a0» s'écrit maintenant «\u00a0{written}\u00a0», à {count} endroits."
+
+# Une ligne de la liste des corrections
+[spelling.entry]
+one = "{heard}  \u2192  {written}   ({count} fois)"
+other = "{heard}  \u2192  {written}   ({count} fois)"
 
 # Fermer la fenêtre pendant une transcription
 [close]

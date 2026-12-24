@@ -87,3 +87,127 @@ def test_a_run_names_a_profile_only_when_the_choice_or_its_file_changed(kept, ch
     video = Video(Path("talk.mp4"), kept=kept, changed=changed, choice=choice)
     assert videos.profile_option(video) == option
     assert video.profile == (choice if choice is not None else kept or "")
+
+
+def corrected(video: Video) -> list[tuple[str, str, str]]:
+    videos.read(video)
+    return [(c.heard, c.written, c.where) for c in video.corrections]
+
+
+def test_a_correction_goes_to_the_videos_own_file_or_to_every_videos_and_is_taken_back_where_it_counts(projects,
+                                                                                                      tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    projects.of["a.mp4"] = SimpleNamespace(folder=folder, speakers=[], spellings={"Trel lem": 3})
+    (video,) = videos.added([], [tmp_path / "a.mp4"])
+    own, every = folder / "settings.toml", tmp_path / "data/settings.toml"
+    assert video.corrections == [] and videos.times(video, " Trel  lem ") == 3 and videos.times(video, "Quibix") == 0
+
+    videos.correct(video, " Trel  lem ", "Trellum", every=False)
+    assert corrected(video) == [("Trel lem", "Trellum", videos.OWN)] and not every.exists()
+    # For every video: the data folder's file says it, and the video's own entry, which would win, is gone
+    videos.correct(video, "Trel lem", "Trélum", every=True)
+    assert corrected(video) == [("Trel lem", "Trélum", videos.EVERY)]
+    assert '"Trel lem"' not in own.read_text(encoding="utf-8")
+    # Taken back in this video only: the other videos keep it, and this one writes the form as it is heard
+    videos.take_back(video, "Trel lem", every=False)
+    assert corrected(video) == [] and '"Trel lem" = "Trélum"\n' in every.read_text(encoding="utf-8")
+    assert '"Trel lem" = "Trel lem"\n' in own.read_text(encoding="utf-8")
+    videos.correct(video, "Trel lem", "Trellum", every=False)
+    assert corrected(video) == [("Trel lem", "Trellum", videos.OWN)]
+    # Taken back in every video: no file holds it any more
+    videos.take_back(video, "Trel lem", every=True)
+    assert corrected(video) == []
+    assert not [file for file in (own, every) if '"Trel lem"' in file.read_text(encoding="utf-8")]
+
+
+def test_a_correction_of_the_profile_a_project_keeps_gives_way_in_the_videos_own_file(projects, tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    folder.mkdir()
+    kept = '{"profile": {"name": "podcast", "settings": {"spellings": {"Quibix": "Quibbix"}}}}'
+    (folder / "project.json").write_text(kept, encoding="utf-8")
+    projects.of["a.mp4"] = SimpleNamespace(folder=folder, speakers=[], spellings={})
+    (video,) = videos.added([], [tmp_path / "a.mp4"])
+    own, every = folder / "settings.toml", tmp_path / "data/settings.toml"
+    assert (video.kept, corrected(video)) == ("podcast", [("Quibix", "Quibbix", videos.PROFILE)])
+    # The profile's list comes after every video's: for this video, its own file says it too
+    videos.correct(video, "Quibix", "Quibbyx", every=True)
+    assert corrected(video) == [("Quibix", "Quibbyx", videos.OWN)]
+    assert '"Quibix" = "Quibbyx"\n' in every.read_text(encoding="utf-8")
+    videos.take_back(video, "Quibix", every=True)
+    assert corrected(video) == [] and '"Quibix"' not in every.read_text(encoding="utf-8")
+    assert '"Quibix" = "Quibix"\n' in own.read_text(encoding="utf-8")
+    assert (folder / "project.json").read_text(encoding="utf-8") == kept
+
+
+def test_a_form_that_corrections_wrote_is_corrected_and_taken_back_where_each_was_heard(projects, tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    projects.of["a.mp4"] = SimpleNamespace(folder=folder, speakers=[], spellings={"Trellem": 2, "Trelum": 1})
+    (video,) = videos.added([], [tmp_path / "a.mp4"])
+    own, every = folder / "settings.toml", tmp_path / "data/settings.toml"
+    assert videos.correct(video, "Trellem", "Trellum", every=False) == ["Trellem"]
+    assert videos.correct(video, "Trelum", "Trellum", every=True) == ["Trelum"]
+    listed = [videos.Correction(*entry) for entry in corrected(video)]
+    assert sorted(videos.heard_as(listed, " Dr  Trellum ")) == ["Dr Trellem", "Dr Trellum", "Dr Trelum"]
+    assert videos.heard_as(listed, "Trellums") == ["Trellums"] and videos.heard_as([], "Trellum") == ["Trellum"]
+    # The text shows Trellum where the list wrote it: corrected, it is where it was heard so and where each form was
+    heard = videos.correct(video, "Trellum", "Trélum", every=False)
+    assert heard[0] == "Trellum" and sorted(heard) == ["Trellem", "Trellum", "Trelum"]
+    assert sorted(corrected(video)) == [(form, "Trélum", videos.OWN) for form in ("Trellem", "Trellum", "Trelum")]
+    assert sum(videos.times(video, form) for form in heard) == 3
+    assert '"Trelum" = "Trellum"\n' in every.read_text(encoding="utf-8")
+    # Taken back by the form the text shows now: each correction that writes it is, and none other
+    videos.correct(video, "Quibix", "Quibbix", every=False)
+    assert sorted(videos.take_back(video, "Trélum", every=False)) == ["Trellem", "Trellum", "Trelum"]
+    assert corrected(video) == [("Quibix", "Quibbix", videos.OWN)]
+    assert '"Trelum" = "Trelum"\n' in own.read_text(encoding="utf-8")  # every video's entry, taken back here
+    assert videos.take_back(video, "Trellum", every=False) == []
+    # Written again as the form that was heard: the correction that wrote it is taken back
+    videos.correct(video, "Trellem", "Trellum", every=False)
+    assert videos.correct(video, "Trellum", "Trellem", every=False) == ["Trellum", "Trellem"]
+    assert sorted(corrected(video)) == [("Quibix", "Quibbix", videos.OWN), ("Trellum", "Trellem", videos.OWN)]
+    assert '\n"Trellem" =' not in own.read_text(encoding="utf-8")  # no entry that writes it as it is heard
+
+
+def test_a_correction_whose_other_form_cannot_be_kept_writes_nothing(projects, tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    projects.of["a.mp4"] = SimpleNamespace(folder=folder, speakers=[], spellings={})
+    (video,) = videos.added([], [tmp_path / "a.mp4"])
+    long = "Quibbix " * 6 + "Zorblat"
+    videos.correct(video, long, "QZ", every=False)
+    before = (folder / "settings.toml").read_text(encoding="utf-8")
+    # "QZ and QZ" is fine by itself; as it was heard, it is longer than a form heard may be
+    for every in (False, True):
+        with pytest.raises(ValueError, match=f"the form heard has {2 * len(long) + 5} characters"):
+            videos.correct(video, "QZ and QZ", "Trellum", every)
+    assert (folder / "settings.toml").read_text(encoding="utf-8") == before and not (tmp_path / "data").exists()
+    # An entry of every video's file written over two lines, which only an editor changes: the form it writes is not
+    # corrected for every video, not even where it was heard so
+    by_hand = '[spellings]\n"Trellem" = """\nTrellum"""\n'
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/settings.toml").write_text(by_hand, encoding="utf-8")
+    assert (long, "QZ", videos.OWN) in corrected(video) and ("Trellem", "Trellum", videos.EVERY) in corrected(video)
+    with pytest.raises(ValueError, match=r"its \[spellings\] cannot be changed from here: change it in an editor"):
+        videos.correct(video, "Trellum", "Trélum", every=True)
+    assert (tmp_path / "data/settings.toml").read_text(encoding="utf-8") == by_hand
+    assert (folder / "settings.toml").read_text(encoding="utf-8") == before
+
+
+def test_a_correction_that_the_list_cannot_hold_is_refused_and_writes_nothing(projects, tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    projects.of["a.mp4"] = SimpleNamespace(folder=folder, speakers=[], spellings={})
+    (video,) = videos.added([], [tmp_path / "a.mp4"])
+    for heard, written, why in (("Dr", "Dr.", "the form to write may not end with"),
+                                ("...", "Trellum", "the form heard: it holds no letter and no digit"),
+                                ("TZQ", "Trellum-Zorblat-Quibbix", r"may have 21 characters at most \(half a line\)")):
+        for every in (False, True):
+            with pytest.raises(ValueError, match=why):
+                videos.correct(video, heard, written, every)
+    assert not folder.exists() and not (tmp_path / "data").exists()
+    # A video with narrower lines than the others: what it cannot take is not written for every video either
+    folder.mkdir()
+    (folder / "settings.toml").write_text("[subtitles]\nmax_line = 33\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"may have 16 characters at most \(half a line\)"):
+        videos.correct(video, "TZQ", "Trellum-Zorblat-Quibb", every=True)
+    assert not (tmp_path / "data").exists()
+    videos.correct(video, "TZQ", "Trellum-Zorblat", every=True)
+    assert corrected(video) == [("TZQ", "Trellum-Zorblat", videos.EVERY)]

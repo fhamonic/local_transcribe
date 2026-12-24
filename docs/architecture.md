@@ -107,14 +107,16 @@ and may only shrink.
 
 The window is the package `local_transcribe_gui`, in [gui/](../gui/), with its own tests;
 [gui/README.md](../gui/README.md) maps its modules. It follows the first layer rule: it imports the facade, and the
-flat modules `profiles`, `settings`, `library`, `paths`, `fileio`, `proc` and `startup`.
+flat modules `profiles`, `settings`, `spelling`, `library`, `paths`, `fileio`, `proc` and `startup`.
 
 - **It reads by calling the core:** a project with `pipeline.open_project`, a video's project folder and settings with
   `pipeline.video_settings`, the profiles with `profiles.listing`, the voice library with `library.read` and
   `library.summary`.
 - **It writes what is quick by calling the core:** a profile with `profiles.write` and `profiles.remove`, which change
   a profile's file line by line (`settings.set_in`) and keep its other lines; a person of the voice library with
-  `pipeline.rename_person` and `pipeline.remove_person`.
+  `pipeline.rename_person` and `pipeline.remove_person`; an entry of the spelling list with `profiles.set_spelling`,
+  after which a run of `name` writes the text and the subtitles again. It never writes a text or a subtitles file
+  itself: the core would keep such a file as one edited by hand.
 - **It runs `transcribe` and `name` as a process of its own,** started with `proc.popen` from a thread that lives as
   long as the run, and reads the run's events (`--events jsonl`, [cli.md](cli.md#events)). So a run stops as Ctrl+C
   stops it, and the core's messages need no second form. On Linux, a window killed while a graphics card transcribed

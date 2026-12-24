@@ -243,6 +243,11 @@ remove_yes = "Remove"
 one = "Its file also sets {settings}: it stays as it is."
 other = "Its file also sets {settings}: they stay as they are."
 
+# Among them, the corrections of the profile's spelling list
+[profiles.spellings]
+one = "{count} correction of a word or a name"
+other = "{count} corrections of words or names"
+
 # The languages a profile can set, by their code
 [profiles.languages]
 auto = "Found by listening"
@@ -260,6 +265,43 @@ copy_tip = "Copies all of it, to paste it elsewhere"
 copied = "Copied."
 folder = "Open the folder"
 folder_tip = "The folder with the subtitles and the text files"
+
+# Under the text: a word or a name corrected everywhere in it
+[spelling]
+label = "Correct a word or a name:"
+heard = "as the text has it"
+heard_tip = "Select words in the text to put them here. Capitals and accents count."
+written = "as it should be written"
+every = "In every video"
+every_tip = """
+Ticked: the correction is for every video. Another video takes it the next time it is transcribed, or one of its \
+voices named. Not ticked: it is for this video only."""
+apply = "Correct"
+apply_tip = "Writes it so everywhere in the text and the subtitles of this video. Nothing is transcribed again."
+back = "Take it back"
+back_tip = "Writes this form again as it was heard"
+listed = "Corrections ({count})"
+listed_tip = "The corrections of this video. Choose one to change it, or to take it back."
+status = "{video}: writing the text again"
+writing = "Writing the text again..."
+not_written = "{video}: the text was not written again"
+refused = "This correction cannot be kept: {error}"
+taken_back = "\"{heard}\" is written as it was heard again."
+nowhere = """
+No \"{heard}\" was heard in this video, written just so: its text stays as it was. Capitals and accents count; a \
+part of a word, or the name of a voice, is not corrected here. The correction is kept: take it back if it is a \
+mistake."""
+warning = "Warning: {text}"
+
+# What a correction did: {count} is how many times the form was in the text
+[spelling.done]
+one = "\"{heard}\" is now \"{written}\", in {count} place."
+other = "\"{heard}\" is now \"{written}\", in {count} places."
+
+# A line of the list of corrections
+[spelling.entry]
+one = "{heard}  \u2192  {written}   ({count} time)"
+other = "{heard}  \u2192  {written}   ({count} times)"
 
 # Closing the window while a video is transcribed
 [close]

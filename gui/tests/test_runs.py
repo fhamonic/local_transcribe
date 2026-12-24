@@ -18,6 +18,8 @@ def test_the_commands_ask_the_core_for_events():
         *core, "name", "--register", "--events", "jsonl", "--", "/v/talk.mp4.transcript", "B", "-Zorblat"]
     assert runs.name(Path("talk.mp4.transcript"), "A", None, "--not=Quibbix") == [
         *core, "name", "--not=Quibbix", "--events", "jsonl", "--", "talk.mp4.transcript", "A"]
+    # No speaker: the text and the subtitles written again as the settings and the spelling list are now
+    assert runs.name(Path("talk.mp4.transcript")) == [*core, "name", "--events", "jsonl", "--", "talk.mp4.transcript"]
 
 
 def test_a_line_is_an_event_or_output():

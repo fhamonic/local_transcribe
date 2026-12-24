@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QLocale, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QShortcut, QWheelEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QShortcut, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QLineEdit, QPushButton, QTableWidget, QWidget,
@@ -88,7 +88,7 @@ def voice(letter: str, name: str | None = None, by=None, ask=None, sample_of=Non
 def project(folder: Path, *speakers, text: Path | None = None):
     said = [SimpleNamespace(start_ms=0, end_ms=4000, text="Hello there.", speaker=0)] if speakers else []
     return SimpleNamespace(folder=folder, seconds=20.0, speakers=list(speakers), sentences=said, warnings=[],
-                           text=text)
+                           text=text, spellings={})
 
 
 def rows(window: MainWindow) -> list[tuple[str, str, bool]]:
@@ -498,6 +498,24 @@ def test_the_form_of_a_profile_writes_what_differs_from_the_defaults_and_keeps_t
     box.deleteLater()
 
 
+def test_the_form_of_a_profile_counts_the_corrections_of_its_file_and_saving_keeps_them(app):
+    profiles.write("podcast", {"voices": {"name_min_score": 0.65},
+                               "spellings": {"Trellem": "Trellum", "le van": "levain"}})
+    box = dialogs.Profiles(None, "podcast")
+    assert box.others.text() == ("Its file also sets voices.name_min_score and 2 corrections of words or names: they "
+                                 "stay as they are.")
+    box.width.setValue(40)
+    assert box._save() and box.error.text() == ""
+    (kept,) = profiles.listing()
+    assert kept.values == {"subtitles": {"max_line": 40}, "voices": {"name_min_score": 0.65},
+                           "spellings": {"Trellem": "Trellum", "le van": "levain"}}
+    box.deleteLater()
+    profiles.write("guest", {"spellings": {"Quibix": "Quibbix"}})
+    box = dialogs.Profiles(None, "guest")
+    assert box.others.text() == "Its file also sets 1 correction of a word or a name: it stays as it is."
+    box.deleteLater()
+
+
 def test_profiles_are_added_and_removed_in_their_window_and_the_list_of_the_main_one_follows(app, window, tmp_path):
     window.add(touch(tmp_path, "a.mp4"))
     seen = {}
@@ -713,6 +731,215 @@ def test_the_text_is_read_as_its_paragraphs_and_copied_as_it_is_written(app, tmp
     review.show_text("new.mp4", None, {})
     assert not review.copy.isEnabled() and review.about.text() == "This video has no text file yet."
     review.deleteLater()
+
+
+def pick(review: Review, first: str, last: str | None = None) -> None:
+    """Selects the text from `first` to the end of `last` in the text's window, as a drag of the mouse does."""
+    document = review.view.document()
+    cursor, end = document.find(first), document.find(last or first)
+    cursor.setPosition(cursor.selectionStart())
+    cursor.setPosition(end.selectionEnd(), QTextCursor.KeepAnchor)
+    review.view.setTextCursor(cursor)
+
+
+def corrections(review: Review) -> list[str]:
+    return [entry.text() for entry in review.listed.menu().actions()]
+
+
+@pytest.fixture
+def reading(window, projects, tmp_path):
+    """The window with the text of a.mp4 open: (the window, its text's window, the project folder, the text file)."""
+    folder = tmp_path / "a.mp4.transcript"
+    folder.mkdir()
+    file = folder / "a.txt"
+    file.write_text(TEXT, encoding="utf-8")
+    projects.of["a.mp4"] = project(folder, voice("A", "Trellum", by="you"), voice("B"), text=file)
+    window.add(touch(tmp_path, "a.mp4"))
+    window.open_review()
+    return window, window.review, folder, file
+
+
+def test_words_picked_in_the_text_are_corrected_by_a_run_of_name_that_writes_it_again(reading, projects, started):
+    window, review, folder, file = reading
+    own = folder / "settings.toml"
+    assert review.listed.text() == "Corrections (0)" and not review.listed.isEnabled()
+    assert review.heard.isEnabled() and not review.apply.isEnabled() and not review.back.isEnabled()
+    # A selection over two paragraphs is a passage to copy, not a form; one over two lines is
+    pick(review, "ask not", "This day")
+    assert review.heard.text() == ""
+    pick(review, "brought", "terrible news")
+    assert review.heard.text() == "brought terrible news"
+    pick(review, "terrible news")
+    assert review.heard.text() == "terrible news" and not review.apply.isEnabled()
+    review.written.setText("  terrible   news ")  # the same form: nothing to correct
+    assert not review.apply.isEnabled()
+    review.written.setText("  good   news ")
+    assert review.apply.isEnabled()
+
+    QTest.keyClick(review.written, Qt.Key_Return)
+    assert started[-1].command == [*runs.CORE, "name", "--events", "jsonl", "--", str(folder)] and len(started) == 1
+    assert '\n"terrible news" = "good news"\n' in own.read_text(encoding="utf-8")
+    assert not (folder.parent / "data/settings.toml").exists()
+    # While the run writes the project, nothing else may: no second correction, no name for a voice
+    assert review.done.text() == "Writing the text again..." and window.status.text() == "a.mp4: writing the text again"
+    assert not [w for w in (review.heard, review.written, review.every, review.apply, review.back) if w.isEnabled()]
+    assert not window.voices.table.item(1, NAME).flags() & Qt.ItemIsEditable and window.bar.isVisible()
+    review.correct.emit("news", "views", False)
+    assert len(started) == 1 and "views" not in own.read_text(encoding="utf-8")
+
+    file.write_text(TEXT.replace("terrible news", "good news"), encoding="utf-8")
+    projects.of["a.mp4"].spellings = {"terrible news": 1}
+    started[-1].on_end(0, None)
+    assert review.done.text() == '"terrible news" is now "good news", in 1 place.' and window.naming is None
+    assert "good news." in review.view.toPlainText() and not window.bar.isVisible() and window.status.text() == ""
+    assert review.listed.text() == "Corrections (1)" and corrections(review) == [
+        "terrible news  \u2192  good news   (1 time)"]
+    # The fields keep the correction: it can be taken back at once
+    assert (review.heard.text(), review.written.text()) == ("terrible news", "good news")
+    assert review.back.isEnabled() and review.apply.isEnabled()
+
+    review.back.click()
+    assert len(started) == 2 and "terrible news" not in own.read_text(encoding="utf-8")
+    file.write_text(TEXT, encoding="utf-8")
+    projects.of["a.mp4"].spellings = {}
+    started[-1].on_end(0, None)
+    assert review.done.text() == '"terrible news" is written as it was heard again.'
+    assert "terrible news." in review.view.toPlainText() and corrections(review) == []
+    assert review.listed.text() == "Corrections (0)" and not review.back.isEnabled()
+
+
+def test_a_correction_for_every_video_goes_to_the_data_folders_file_and_one_of_the_list_comes_back_to_the_fields(
+        reading, projects, started, tmp_path):
+    window, review, folder, file = reading
+    every = tmp_path / "data/settings.toml"
+    review.heard.setText("Trelum")
+    review.written.setText("Trellum")
+    review.every.setChecked(True)
+    review.apply.click()
+    assert '\n"Trelum" = "Trellum"\n' in every.read_text(encoding="utf-8") and not (folder / "settings.toml").exists()
+    started[-1].on_event({"event": "warning", "text": "a.txt was edited by hand: it is kept as it is"})
+    started[-1].on_end(0, None)
+    # Nowhere in this text: said, with what the run warned of
+    assert review.done.text() == (
+        'No "Trelum" was heard in this video, written just so: its text stays as it was. Capitals and accents count; '
+        "a part of a word, or the name of a voice, is not corrected here. The correction is kept: take it back if it "
+        "is a mistake. Warning: a.txt was edited by hand: it is kept as it is")
+    assert "warning: a.txt was edited by hand: it is kept as it is" in window.log.toPlainText()
+    review.heard.setText("news")
+    review.written.setText("views")
+    review.every.setChecked(False)
+    review.apply.click()
+    projects.of["a.mp4"].spellings = {"news": 2}
+    started[-1].on_end(0, None)
+    assert review.done.text() == '"news" is now "views", in 2 places.'
+    assert corrections(review) == ["Trelum  \u2192  Trellum   (0 times)", "news  \u2192  views   (2 times)"]
+    # Chosen in the list, a correction is in the fields again, with where it is written
+    review.listed.menu().actions()[0].trigger()
+    assert (review.heard.text(), review.written.text(), review.every.isChecked()) == ("Trelum", "Trellum", True)
+    assert review.back.isEnabled()
+    review.listed.menu().actions()[1].trigger()
+    assert (review.heard.text(), review.written.text(), review.every.isChecked()) == ("news", "views", False)
+    # Taken back with the box ticked, the first is gone for every video
+    review.listed.menu().actions()[0].trigger()
+    review.back.click()
+    assert '"Trelum"' not in every.read_text(encoding="utf-8") and len(started) == 3
+    started[-1].on_end(0, None)
+    assert corrections(review) == ["news  \u2192  views   (2 times)"]
+    # Another video shown: the fields are empty again
+    (other,) = touch(tmp_path, "b.txt")
+    projects.of["b.mp4"] = project(tmp_path / "b.mp4.transcript", voice("A"), text=other)
+    window.add(touch(tmp_path, "b.mp4"))
+    window.tree.setCurrentItem(window.tree.topLevelItem(1))
+    assert (review.heard.text(), review.written.text(), corrections(review)) == ("", "", [])
+    # A correction made for every video is in the list of the others at once: their text takes it at their next run
+    window.tree.setCurrentItem(window.tree.topLevelItem(0))
+    review.heard.setText("Trelum")
+    review.written.setText("Trellum")
+    review.every.setChecked(True)
+    review.apply.click()
+    started[-1].on_end(0, None)
+    window.tree.setCurrentItem(window.tree.topLevelItem(1))
+    assert corrections(review) == ["Trelum  \u2192  Trellum   (0 times)"]
+
+
+def test_a_form_picked_that_a_correction_wrote_is_corrected_where_it_was_heard(reading, projects, started):
+    window, review, folder, file = reading
+    own = folder / "settings.toml"
+    pick(review, "terrible news")
+    review.written.setText("good news")
+    review.apply.click()
+    file.write_text(TEXT.replace("terrible news", "good news"), encoding="utf-8")
+    projects.of["a.mp4"].spellings = {"terrible news": 1}
+    started[-1].on_end(0, None)
+    # The text now shows what the list wrote, and the list holds what was heard: the form picked stands for both
+    pick(review, "good news")
+    assert review.heard.text() == "good news" and review.back.isEnabled()
+    review.written.setText("great news")
+    review.apply.click()
+    assert len(started) == 2
+    assert [line for line in own.read_text(encoding="utf-8").splitlines() if line.endswith('= "great news"')] == [
+        '"terrible news" = "great news"', '"good news" = "great news"']
+    file.write_text(TEXT.replace("terrible news", "great news"), encoding="utf-8")
+    started[-1].on_end(0, None)
+    assert review.done.text() == '"good news" is now "great news", in 1 place.'
+    assert "great news." in review.view.toPlainText()
+    assert corrections(review) == ["terrible news  \u2192  great news   (1 time)",
+                                   "good news  \u2192  great news   (0 times)"]
+    # Two entries were written: the fields, which would name one of them, are empty
+    assert (review.heard.text(), review.written.text()) == ("", "") and not review.back.isEnabled()
+    # Taken back by the form the text shows: both entries go, and the text is as it was heard
+    pick(review, "great news")
+    assert review.back.isEnabled() and not review.apply.isEnabled()
+    review.back.click()
+    assert len(started) == 3 and "news" not in own.read_text(encoding="utf-8")
+    file.write_text(TEXT, encoding="utf-8")
+    projects.of["a.mp4"].spellings = {}
+    started[-1].on_end(0, None)
+    assert review.done.text() == '"great news" is written as it was heard again.'
+    assert corrections(review) == [] and review.heard.text() == ""
+
+
+def test_a_correction_refused_or_a_run_that_fails_is_told_under_the_text(reading, projects, started):
+    window, review, folder, file = reading
+    review.heard.setText("Dr")
+    review.written.setText("Dr.")
+    review.apply.click()
+    assert started == [] and not (folder / "settings.toml").exists()
+    assert review.done.text() == ('This correction cannot be kept: [spellings] "Dr" = "Dr.": the form to write may '
+                                  "not end with . ? ! or \u2026: the mark after the form heard is kept as it is")
+    review.written.setText("Doctor")
+    review.apply.click()
+    started[-1].on_end(1, "the project folder cannot be written")
+    assert review.done.text() == "the project folder cannot be written"
+    assert window.status.text() == "a.mp4: the text was not written again" and window.naming is None
+    assert review.apply.isEnabled()
+
+
+def test_no_correction_is_made_in_a_video_that_runs_or_has_no_text(window, projects, started, tmp_path):
+    folder = tmp_path / "a.mp4.transcript"
+    projects.of["a.mp4"] = project(folder, voice("A"), text=None)
+    window.add(touch(tmp_path, "a.mp4", "b.mp4"))
+    window.open_review()
+    review = window.review
+    assert not review.heard.isEnabled() and review.about.text() == "This video has no text file yet."
+    file = tmp_path / "a.txt"
+    file.write_text(TEXT, encoding="utf-8")
+    projects.of["a.mp4"] = project(folder, voice("A"), text=file)
+    window.tree.topLevelItem(0).setCheckState(0, Qt.Checked)
+    window.transcribe()  # a.mp4 runs, b.mp4 waits
+    window._show(window.videos[0])
+    assert not review.heard.isEnabled()
+    review.correct.emit("news", "views", False)
+    assert len(started) == 1 and not (folder / "settings.toml").exists()
+    # Once its own run has ended, it is corrected while the next video is transcribed: the bottom line stays that run's
+    started[-1].on_end(0, None)
+    assert window.running is window.videos[1] and review.heard.isEnabled() and len(started) == 2
+    review.correct.emit("news", "views", False)
+    assert started[-1].command == [*runs.CORE, "name", "--events", "jsonl", "--", str(folder)]
+    assert window.status.text().startswith("b.mp4") and window.stop.isEnabled()
+    started[-1].on_end(0, None)
+    assert window.naming is None and window.running is window.videos[1] and window.bar.isVisible()
+    assert review.done.text().startswith('No "news" was heard in this video')
 
 
 @pytest.fixture(scope="session")

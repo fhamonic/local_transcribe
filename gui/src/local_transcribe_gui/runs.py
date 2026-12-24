@@ -20,11 +20,12 @@ def transcribe(video: Path, profile: list[str]) -> list[str]:
     return [*CORE, "transcribe", str(video), *profile, "--events", "jsonl"]
 
 
-def name(folder: Path, speaker: str, person: str | None = None, *options: str) -> list[str]:
+def name(folder: Path, speaker: str | None = None, person: str | None = None, *options: str) -> list[str]:
     """`name FOLDER B [NAME]` with `options`: --register, --same-person, --not=NAME, --unnamed or --auto. The folder,
-    the speaker and the name go after "--": a name may start with a dash."""
-    return [*CORE, "name", *options, "--events", "jsonl", "--", str(folder), speaker,
-            *([person] if person is not None else [])]
+    the speaker and the name go after "--": a name may start with a dash. Without a speaker, `name FOLDER`: the
+    text and the subtitles written again with the settings and the spelling list as they are now."""
+    return [*CORE, "name", *options, "--events", "jsonl", "--", str(folder),
+            *(given for given in (speaker, person) if given is not None)]
 
 
 def parsed(line: str) -> dict:

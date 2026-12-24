@@ -54,6 +54,12 @@ transcription fails with a line that says where the engine is looked for. On Lin
   box that asks for the person's agreement. **Voices...** renames and removes the people kept.
 - **Read the text...** opens the text in a second window. A click on a time plays the video from there, and
   **Copy the text** puts all of it in the clipboard.
+- Under the text, a word or a name that is written wrong is corrected everywhere at once: select it in the text, type
+  how it should be written, then **Correct**. The text and the subtitles are written again in a moment, and nothing is
+  transcribed again. **In every video** keeps the correction for the other videos too. **Take it back** writes the
+  form as it was heard again, and **Corrections** lists those of the video. A form that a correction wrote is
+  corrected again, or taken back, the same way: select it as the text shows it now. Capitals count: `columbia` is not
+  `Columbia`.
 - It is in English or in French, as the system is. **Settings...** opens the file that sets its language and a few
   values.
 
@@ -78,8 +84,9 @@ file it cannot play.
 ## Its settings
 
 The window's own settings are in `window.toml`, in the [data folder](../docs/cli.md#the-data-folder). **Settings...**
-writes the file when there is none, with each setting behind a `#`, and opens it in the system's program for it. The
-window reads it when it starts: a change counts from the next start.
+writes the file when there is none, with each setting behind a `#`, and asks the system to open it: the system
+opens it in its program for such a file, or asks which program to open it with. The window reads it when it starts: a
+change counts from the next start.
 
 | Setting | Default | What it sets |
 |---|---|---|
@@ -98,6 +105,18 @@ The window imports the core as the command line does: the facade `local_transcri
 ([docs/architecture.md](../docs/architecture.md)). It reads a project with `pipeline.open_project`, and the profiles
 and the voice library with `profiles` and `library`.
 
+A correction is an entry of the core's [spelling list](../docs/cli.md#a-spelling-list): `profiles.set_spelling`
+writes it in the video's own `settings.toml`, or in the data folder's for every video, and a run of `name FOLDER`
+writes the text and the subtitles with it. The window changes no text or subtitles file itself: the core would take
+such a file for one edited by hand, and keep it.
+
+The text shows what the list wrote, and the list holds what was heard. So for a form selected in the text, the window
+writes an entry for the form itself, and one for each form heard that a correction of the video writes so
+(`videos.heard_as`); taking it back takes those corrections back. Each correction is put back alone: a form selected
+across what two corrections wrote is not found, and the window says that nothing changed. The window makes no list
+where one correction writes a form that another takes as heard. With such a list written by hand, a correction chosen
+in **Corrections**, then changed or taken back, changes the one that writes its form too.
+
 A run is a process of its own: `python -m local_transcribe transcribe VIDEO --events jsonl`, or `name ...`, with the
 window's Python. The window reads the run's [events](../docs/cli.md#events) and shows them. **Stop** sends the run
 what Ctrl+C sends on Linux, so the engine stops and the project stays as it was; on Windows it ends the process at
@@ -106,13 +125,13 @@ once.
 | Module | What it holds |
 |---|---|
 | `app.py` | `local-transcribe-gui`: reads the settings, sets the language, starts Qt and the window |
-| `main_window.py` | the window: the list, the profile, the queue of runs, naming a voice |
-| `videos.py` | the videos of a session, without Qt: what a drop gives, a video's state, the profile option of its run |
+| `main_window.py` | the window: the list, the profile, the queue of runs, naming a voice, correcting a form |
+| `videos.py` | the videos of a session, without Qt: what a drop gives, a video's state, the profile option of its run, its corrections |
 | `runs.py` | a run of the core, without Qt: its command, its events, the words shown for each step, Stop |
 | `player.py` | the player, around Qt's `QMediaPlayer` |
 | `timeline.py`, `timescale.py` | the timeline, and its arithmetic without Qt |
 | `voices_panel.py` | the table of voices, and what naming asks |
-| `review.py` | the window that shows the text |
+| `review.py` | the window that shows the text, and the line under it that corrects a form |
 | `dialogs.py` | the agreement before a voice is kept, the voice library, the profiles |
 | `theme.py` | the colours and the style |
 | `texts.py`, `languages/` | the wording, without Qt: `t(key)` in the language in use, and one file a language |
@@ -152,8 +171,20 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
   `language = "fr"` gave it in French without that. `LANG=fr_FR.UTF-8` alone did not: that system sets `LANGUAGE` to
   English, which Qt reads first. A settings file with a value out of its range left the defaults, and the window said
   why.
-- **Settings...** wrote the file, and asked the desktop to open it. The try was ended there, 2 s later: which program
-  opens the file was not seen.
+- **Settings...** wrote the file in the data folder, and the desktop then asked which program to open it with.
+- A correction, without a screen, with the real core, on a 37 s file that the real engines had transcribed. A word
+  selected in the text was corrected in its 2 places, in the text and in the subtitles, by a run of `name` that took
+  less than a second; with a voice kept in the library, which `name` compares again, the command took 0.35 s. Two
+  words were corrected as one form for every video, in the data folder's file. A form typed
+  with another capital was found nowhere, and the window said so. A form that ends with a full stop, and one longer
+  than half a line of the subtitles, were refused with the core's reason, in English. A form that a correction had
+  written, selected in the text and corrected again, was written in the same 2 places, and was taken back by
+  selecting it as the text then showed it. With each correction taken back, the text, the subtitles and the other
+  files of the project were as before the first one, byte for byte. One file was new: the `settings.toml` that the
+  first correction wrote in the project folder stays there, with its explanations and no entry. In French, on
+  pictures: the text's window before a correction and after one, with a form found nowhere and with one refused, the
+  list of corrections, and the profiles' form with a profile that has corrections. What the window says during the
+  run was read as a text, not on a picture: the run ended too soon for one.
 - The tests of `gui/tests/` pass, with no screen. A wheel built from `gui/` held the language files and
   `window.toml`.
 - With Python 3.10 too, in a new environment made by the three lines of "Starting it": the install, the tests, and
@@ -169,4 +200,7 @@ Not tried:
 - A screen of high density, and Wayland.
 - The French window on a screen, its tips, and its wording read by someone else than its writer.
 - A computer whose system is in French.
-- The settings file opened to its end by **Settings...**, in an editor, and a system that has no program for it.
+- The settings file changed in an editor opened by **Settings...**, and a system that has no program for it.
+- A correction on a screen: the tests and the try select the words in the document, not with the mouse. And a
+  correction in a long text, or made while another video is transcribed by the engines: the tests stand in for that
+  run.

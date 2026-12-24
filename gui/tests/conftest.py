@@ -27,16 +27,17 @@ def own_data_folder(tmp_path, monkeypatch):
 def projects(monkeypatch, tmp_path):
     """The core's readers stood in for: `projects.of[name]` is the project of the video of that name, or the error
     that opening it raises; `projects.kept[name]` the profile its project keeps; `projects.refused[name]` why its
-    settings cannot be read."""
-    from local_transcribe import pipeline, settings
+    settings cannot be read. The settings files of the test's data folder and of the project folders are read as the
+    core reads them, and so is a project.json written in one, for the profile it keeps."""
+    from local_transcribe import fileio, pipeline, profiles
     found = SimpleNamespace(of={}, kept={}, refused={})
 
     def video_settings(source, out_dir=None, report=print, profile=None, options=None):
         if source.name in found.refused:
             raise ValueError(found.refused[source.name])
-        kept = found.kept.get(source.name)
-        chosen = settings.load(None, profile=settings.Profile(kept, {}) if kept else None)
-        return tmp_path / f"{source.name}.transcript", chosen
+        kept, folder = found.kept.get(source.name), tmp_path / f"{source.name}.transcript"
+        project = {"profile": {"name": kept, "settings": {}}} if kept else fileio.read_json(folder / "project.json")
+        return folder, profiles.in_effect(folder, project)
 
     def open_project(folder):
         project = found.of.get(folder.name[:-len(".transcript")])

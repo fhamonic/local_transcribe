@@ -266,7 +266,9 @@ class Profiles(QDialog):
         self.speakers.setChecked(asked.get("speakers", defaults.transcribe.speakers))
         self.width.setValue(subtitles.get("max_line", defaults.subtitles.max_line))
         others = [f"{section}.{key}" for section, table in values.items() for key in table
-                  if (section, key) not in self._in_form()]
+                  if (section, key) not in self._in_form() and section != settings.SPELLINGS]
+        if listed := len(values.get(settings.SPELLINGS, {})):  # the form shows no entry of the list: it counts them
+            others.append(counted("profiles.spellings", listed))
         self.others.setText(counted("profiles.others_set", len(others),
                                     settings=settings.listed(others, t("profiles.and"))) if others
                             else t("profiles.others_none"))
