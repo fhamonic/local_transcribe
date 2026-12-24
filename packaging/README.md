@@ -66,12 +66,12 @@ Studio. So the bundles built on your computer go into a draft release, which onl
 see; GitHub's machines try those very files; and you publish them. For version 0.3.0:
 
 1. Try a Windows bundle on a Windows 11, and on a 10 if you can: GitHub's machines are Windows Server, without a
-   graphics card. [WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), sections 8.11 and 8.12, says how. Try the window
-   too, on Windows and on a Linux desktop: GitHub's machines show it on no real screen. Then write in
+   graphics card. [WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), sections 8.11 to 8.13, says how; the last one is
+   the window's. Try the window on a Linux desktop too: GitHub's machines show it on no real screen. Then write in
    [README-windows-x64.txt](texts/README-windows-x64.txt), [README-linux-x64.txt](texts/README-linux-x64.txt) and
    [RELEASE_NOTES.md](texts/RELEASE_NOTES.md) which version was tried, and on what: now they say it of 0.2.0, and of the
-   window that it was not tried on Windows. The first two are in the bundles, so build again, and compare the two
-   `bundle.json`: where more than the commit and the sha256 of `README.txt` differs, try the new bundle too.
+   window, that it was tried on one Windows 11 computer. The first two are in the bundles, so build again, and compare
+   the two `bundle.json`: where more than the commit and the sha256 of `README.txt` differs, try the new bundle too.
 2. Build both, without `--for-own-tests`, from a commit that is on GitHub. Then, from the repository's folder:
 
    ```sh

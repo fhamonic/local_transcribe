@@ -1,8 +1,9 @@
 # The window of local-transcribe
 
 A window around the core, made with Qt for Python (PySide6). It is a first version: it has run on one Linux computer,
-from source. The packages hold it from version 0.3.0 on, which is not released yet
-([packaging/README.md](../packaging/README.md)). Nothing of it has run on Windows.
+from source, and on one Windows 11 computer, from a package
+([WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), section 8.13). The packages hold it from version 0.3.0 on, which
+is not released yet ([packaging/README.md](../packaging/README.md)).
 
 ## Starting it
 
@@ -205,7 +206,9 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
 
 Not tried:
 
-- Windows, where **Stop** ends the run at once instead of asking it to stop.
+- On Windows, more than one session with a package, on one computer, whose thirteen checks by hand were as expected
+  ([WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), section 8.13): not from source, not on Windows 10, and at no
+  screen scale but 100%. **Stop** ends the run at once there instead of asking it to stop.
 - The sound, which was muted in the try on the screen.
 - A drag from a file manager: the tests send the window the drop itself.
 - A model's download shown in the progress bar.

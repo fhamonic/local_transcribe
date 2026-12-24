@@ -15,7 +15,8 @@ The Windows zip of version 0.2.0 was tried on one computer, with Windows 11 (25H
 GRE, on sound files and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics
 card, with Microsoft's Visual C++ runtime and without it (the zip holds its own copy). The download of the models was
 tried for the 1 GB that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes,
-Windows 10, and an NVIDIA or Intel card. The window was not tried on Windows yet.
+Windows 10, and an NVIDIA or Intel card. The window was tried on the first of these computers, with Windows 11 26H2 and
+a screen at 100%; not on a Windows without the media features, nor at another scale of the screen.
 
 To check the zip before step 2, download `SHA256SUMS` into the same folder. There, hold Shift, right-click an empty
 place, choose **Open PowerShell window here** or **Open in Terminal**, and paste this line. It shows the zip's name when

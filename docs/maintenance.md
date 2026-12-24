@@ -116,11 +116,12 @@ core.yml checks it.
 5. A value of the window to tune goes in its
    [window.toml](../gui/src/local_transcribe_gui/window.toml), with what it does and when to change it, and its range
    in `window_settings.py`; [gui/README.md](../gui/README.md#its-settings) lists it.
-6. Nothing of the window has run on Windows. The packages hold it with the part of Qt that it loads, and no more. A
-   module of Qt that the window newly imports, or a plugin that it newly needs, joins the lists of the lock file, with
-   its licence read first; a new language needs Qt's own words for it there
-   ([packaging/README.md](../packaging/README.md#qt)). Its version is the core's: the build of the packages stops
-   when they differ.
+6. On Windows the window has run from a package alone, on one computer (WINDOWS_TEST.md, section 8.13): a change that
+   Windows may take another way needs those checks again. The packages hold it with the part of Qt that it loads, and no
+   more. A module of Qt that the window newly imports, or a plugin that it newly needs, joins the lists of the lock
+   file, with its licence read first; a new language needs Qt's own words for it there
+   ([packaging/README.md](../packaging/README.md#qt)). Its version is the core's: the build of the packages stops when
+   they differ.
 
 ### A model
 
@@ -198,8 +199,9 @@ the last one tried by more than its `README.txt` and its commit.
    made with `git archive --format=zip <commit> core`, with its line in `SHA256SUMS.txt`, and run_windows_tests.ps1 and
    WINDOWS_TEST.md of the same commit (sections 0 and 1). For a change of the core, that is all: the script runs as
    section 0 says. For a package, add its zip with its line in `SHA256SUMS.txt`: the script runs with `-Bundle`
-   (section 8.11), and section 8.12's checks are done by hand, their notes written in `results\byhand.txt`. Write for
-   whoever runs it which command to run, and which checks to do by hand.
+   (section 8.11), and section 8.12's checks are done by hand, their notes written in `results\byhand.txt`. The
+   window's checks, of section 8.13, need `gui.zip` and a short video there too, and are written in
+   `results\window_byhand.txt`. Write for whoever runs it which command to run, and which checks to do by hand.
 2. On Windows, the script runs about 10 minutes; the checks by hand take more than an hour. The script writes
    `results\run-<date>-<time>\` in the shared folder; its `out\summary.txt` says `OK`, `CHECK` or `FAILED` for each
    step, with why.

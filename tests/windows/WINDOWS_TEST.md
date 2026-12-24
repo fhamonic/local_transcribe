@@ -505,7 +505,7 @@ Expected: `results\out` holds the outputs of sections 4, 6 and 7.
 
 ## 8. The core's speakers, and the Windows bundle
 
-8.1 to 8.10 come after section 7, with a core that finds speakers; 8.11 and 8.12 try the Windows bundle, and need no section before them. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8); a profile named with accents (W9); and a prompt given on PowerShell's command line: the longest one, and none (W10). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. W9 and W10 need the core of the same commit as this sheet: `core-m2.zip`'s has no profiles and no prompt. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
+8.1 to 8.10 come after section 7, with a core that finds speakers; 8.11 to 8.13 try the Windows bundle, and need no section before them. The run starts nemo-speech once per attempt, with the project folder as its working folder (PLAN.md section 5.2). These checks cover what only Windows can show: the paths nemo-speech.exe is given, since it reads them in the ANSI code page (W1); no `nemo-speech.exe` left behind (W2); a missing DLL (W3); its device lines and the cooperative-matrix shaders (W4); the subtitles and text with the speakers' names, the text's bytes, and a copy of the subtitles held open by another program (W5); the settings files, saved as Windows editors save them, refused when wrong, and listed through a redirected output (W6); a voice registered on Windows, against the voiceprint Linux makes of the same audio and turns: the numbers onnxruntime gives on Windows (W7); the voice library in a data folder named outside the ANSI code page: registering a voice, naming it by voice in another project, registering every named speaker at once, the list, and a rename that writes no project (W8); a profile named with accents (W9); and a prompt given on PowerShell's command line: the longest one, and none (W10). Step 5's NeMo engine tests, and step 7's speakers, already cover part of W1 and W4. W9 and W10 need the core of the same commit as this sheet: `core-m2.zip`'s has no profiles and no prompt. Use a window with step 3's variables: they set `LT_NEMO_SPEECH`. Each check writes to its own folder or file under `C:\m0\out`.
 
 **8.1. Devices (W4).** nemo-speech's own device lines, then the core's listing for both engines.
 
@@ -914,6 +914,13 @@ To run some steps alone, add `-Only` and their names, as in section 0. The bundl
 - W17 was `NOT RUN`: no earlier results made with another ffmpeg were in `C:\m0`.
 - `close`, `kill`, `ctrlc` and W14: nothing left running, this time with whisper-server transcribing. `sample`: 77 s, and the first run's subtitles, text and `transcript.json`, byte for byte.
 
+**On 2026-12-24** the bundle of version 0.3.0, made for its author's own tests from commit `d3bf3e1`, the first that holds the window, ran on the same computer: Windows 11 Home 26H2 (build 26300.10251), AMD's driver 32.0.32029.2010, Smart App Control off, Microsoft's DLLs of version 14.51.36247 in `System32`. Every step was `OK` but two, in about 10 minutes.
+- W6 was `NOT OK`, by a fault of the core's that Linux shows as well. Since the spelling list, the template's last section is `[spellings]`: the line added at the end was refused there with `[spellings] "max_line" = 40: text in double quotes is wanted, the form to write`, which does not say where the setting goes. The exit code was 1, and the subtitles were untouched. The core now says `max_line is a setting, and goes under [subtitles]`, which 8.6 expects; that has not run on Windows.
+- W17 was `NOT RUN`: no earlier results made with another ffmpeg were in `C:\m0`.
+- W11: no difference with `bundle.json`, and the 13 copies of Microsoft's DLLs of 2026-12-16, each from its own folder. No step starts the window: which copies it loads, `msvcp140_2.dll` among them, was not seen.
+- `unit` and `engine`: `1006 passed, 298 skipped, 15 deselected`, the counts of section 7 at that commit, and `15 passed`. `sample`: 75 s in all.
+- `close`, `kill`, `ctrlc` and W14: nothing left running.
+
 **8.12. The Windows bundle, by hand (W12 again, W19 to W22).** After the script, in this order: the first is worth the most. It takes more than an hour: 64 minutes on 2026-12-16, with some checks left out. Write what you see in `byhand.txt`, in the shared folder's `results`. To copy a window's words, select them with the mouse, then right-click; do not press Enter, which may close the window. Look at what you pasted.
 
 Everything is in `C:\m0\byhand`: the zip, marked as a browser marks a download, and three sound files to drop. Start from a fresh folder: if it holds a `.transcript` folder or `checked` already, run the command of section 8.11 with `-Only byhand` at its end, which empties it and makes it again. **Take this zip, not the one in the shared folder.** That disk is exFAT, which keeps no such mark: with its zip, neither Windows' warning nor the box Unblock can be tried. Then put a copy of a short video of yours there too, with its sound in stereo at 48 kHz, as most videos have: a copy, since the script and the cleaning delete this folder. The sound files are at 16 kHz in mono already, so they do not try all of ffmpeg's work.
@@ -1005,7 +1012,77 @@ The last line deletes the program's data folder only if the tests made it. That 
 
 What no check here can tell, since this computer has Microsoft's DLLs and a graphics driver: how the bundle does on a computer without them; on Windows 10; with an NVIDIA or Intel card; where Smart App Control is on; with another antivirus; and with another code page than Western Europe's.
 
-**8.13. What to record.** After the bundle's script (8.11), nothing needs copying: the results are in the shared folder, and 8.12's notes in `results\byhand.txt` beside them. After 8.1 to 8.10 done by hand, `C:\m0\out` also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\`, `w8_library.txt`, `w9_profiles.txt`, `w9\`, `w10_prompt.txt` and `w10\`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
+**8.13. The bundle's window (W23).** After the script of 8.11, which leaves the bundle unpacked in `C:\m0\bundle`, pytest in `C:\m0\pytest` and the marked zip in `C:\m0\byhand`. About 45 minutes by hand. The shared folder holds two more files, each with its line in `SHA256SUMS.txt`: `gui.zip`, the `gui\` folder of the bundle's commit (`git archive --format=zip <commit> gui`), and `video\two_voices.mp4`, a short video with two voices. On 2026-12-24 that was the fixture's sound under moving pictures, H.264 and AAC, 1280 by 720: `ffmpeg -f lavfi -i testsrc2=duration=36.97:size=1280x720:rate=25 -i core/tests/fixtures/two_voices.mp3 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest two_voices.mp4`. Write what you see in `window_byhand.txt`, in the shared folder's `results`: the number of each check, then OK, or what happened. A photo of the screen helps for anything that looks wrong.
+
+**The window's own tests, with the bundle's Python and Qt.** No window shows. In the PowerShell window of the script, one line at a time; `E:` is the shared disk:
+
+```powershell
+$S = 'E:\local_transcribe_windows'
+$B = 'C:\m0\bundle\local-transcribe-0.3.0-windows-x64'
+Remove-Item C:\m0\guitests -Recurse -Force -ErrorAction SilentlyContinue
+Expand-Archive $S\gui.zip -DestinationPath C:\m0\guitests -Force
+Remove-Item C:\m0\guitests\gui\src -Recurse -Force
+cd C:\m0\guitests\gui
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:PYTHONPATH = 'C:\m0\pytest'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:LT_DATA_DIR = 'C:\m0\guitests\data'
+$old = $env:PATH
+$ff = Get-ChildItem C:\m0\ffmpeg -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($ff) { $env:PATH = $ff.DirectoryName + ';' + $env:PATH }
+cmd /c "$B\runtime\python\python.exe -m pytest -q -rs -p no:cacheprovider > C:\m0\out\gui_tests.txt 2>&1"
+Get-Content C:\m0\out\gui_tests.txt -Tail 6
+Copy-Item C:\m0\out\gui_tests.txt $S\results\
+$env:PATH = $old
+Remove-Item Env:QT_QPA_PLATFORM, Env:PYTHONPATH, Env:PYTHONDONTWRITEBYTECODE
+cd C:\m0
+```
+
+Expected: the last line says `102 passed, 2 skipped`, the two being written for a Unix stop (`a stop is Ctrl+C's signal there`, `a stop ends the run at once there`). Where `C:\m0\ffmpeg` holds no `ffmpeg.exe`, which a run of the script without `-Bundle` puts there, it says `101 passed, 3 skipped`: the test that plays clips has no ffmpeg to make them with. The tests come from `gui.zip` and the window from the bundle, since the zip's own `src` is removed. A failure is a result: the file is kept.
+
+**Starting it.** With its files and the models apart from the user's own:
+
+```powershell
+$env:LT_MODELS_DIR = 'C:\m0\models'
+$env:LT_DATA_DIR = 'C:\m0\gui-data'
+Remove-Item C:\m0\gui-data, C:\m0\gui-try -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force C:\m0\gui-try | Out-Null
+$name = "vid$([char]0xE9)o essai.mp4"
+Copy-Item $S\video\two_voices.mp4 (Join-Path C:\m0\gui-try $name)
+Copy-Item $S\video\two_voices.mp4 C:\m0\gui-try\second.mp4
+& $B\local-transcribe-gui.exe
+```
+
+The prompt comes back at once, and the window should appear within a few seconds. The last line starts it again, in this same PowerShell window. If no window appears after 20 seconds, `& $B\runtime\python\python.exe -I -B -m local_transcribe_gui` prints why: copy what it prints.
+
+**The checks.** Names of buttons are in English, then in French in brackets.
+
+| | Do | Expected, and what to write down |
+|---|---|---|
+| G1 | Look at the window. | It shows "Drop videos or a folder here" [Déposez ici des vidéos ou un dossier], in the language of this Windows. No console window opened with it. |
+| G2 | From File Explorer, in `C:\m0\gui-try`, drag the file whose name starts with `vid` onto the window. | It is listed at the left, ticked, with its first picture. Its name is right, with its accent. |
+| G3 | Press the play button, or the space bar. Click in the timeline under the picture. Press the left and right arrows. | The picture moves and the sound is heard; the video jumps where the click is; the arrows move it by 5 seconds. |
+| G4 | Click Transcribe [Transcrire]. | The bottom line names each step, and a bar moves. Write down how long it takes. No console window opens or flashes. At the end the timeline shows two voices in two colours, and the table of voices has two lines. |
+| G5 | Drag `second.mp4` onto the window too, leave only it ticked, click Transcribe and, when the bottom line says that it transcribes, Stop [Arrêter]. Then open the Task Manager, tab Details. | It stops within a few seconds. No `whisper-server.exe` and no `nemo-speech.exe` is left. |
+| G6 | Click Transcribe again on `second.mp4` and, during the run, close the window with its X; say yes. Then start the window again, drag both videos onto it, and let `second.mp4` be transcribed to its end. | It asks whether to stop the transcription and close. A few seconds later the Task Manager shows no `whisper-server.exe`, `nemo-speech.exe`, `python.exe`, `pythonw.exe` or `local-transcribe-gui.exe`. |
+| G7 | Click the first video. In the table of voices, double click a name, type `Zorblat`, press Enter. Tick Keep [Garder] on that line, and agree. Click the small triangle at the end of a line. | The name shows in the table and on the timeline within a few seconds. A box asks for the person's agreement; the tick then stays, greyed, in the middle of its column. The triangle plays that voice. |
+| G8 | Click "Read the text..." [Lire le texte...]. Click a time in the text. Select the word `Columbia` with the mouse, type `Colombia` in the second field, click Correct [Corriger]. Click "Copy the text" [Copier le texte] and paste it in Notepad. | A second window shows the text; the video plays from the time clicked. The selected word goes to the first field. The text says `Colombia` in 2 places within a few seconds, and the line under the fields says so. The pasted text is whole, with its accents. |
+| G9 | In File Explorer, open the first video's `.transcript` folder and its `settings.toml` with Notepad; near its end, in `"Columbia" = "Colombia"`, change `Colombia` to `Colombie`, and save. In the text's window, select `Houston`, type `Huston`, Correct. Then, for each of the two: Corrections, choose the line, "Take it back" [Annuler la correction]. | The text says `Colombie` and `Huston`, then `Columbia` and `Houston` again. |
+| G10 | Click Settings... [Réglages...]. In the file, `C:\m0\gui-data\window.toml`, change the line `# language = "auto"` to `language = "en"`, or `"fr"` on a Windows in English; save, close the window, start it again. Then write `language = fr`, without the quotes; save, start again. Then put the `#` back. | Write down what Windows opens the file with, or whether it asks. The window comes in the other language, Qt's own buttons too. Without the quotes it comes in the language of this Windows, with a red line at its bottom that names line 8 and says to use quotes. |
+| G11 | Look at the main window with a transcribed video. | Write down the screen's scale (Settings, Display, Scale), and any text cut or out of place. |
+| G12 | Click Details [Détails] after a run. | The lines are readable, with their accents. |
+| G13 | Close the window. In `C:\m0\byhand`, right-click the zip, Extract All, Extract. In the new folder, and the one inside it, double click `local-transcribe-gui.exe`. Close the window it shows, without transcribing: started this way it keeps its files with the user's own. | Windows may say "Windows protected your PC": More info, Run anyway. The window appears, with no console window. |
+
+At the end, `Copy-Item C:\m0\gui-data $S\results\window_gui-data -Recurse -Force` and `Copy-Item C:\m0\gui-try\second.mp4.transcript $S\results\window_second_transcript -Recurse -Force` keep the window's own files for the record. `Remove-Item C:\m0\guitests, C:\m0\gui-data, C:\m0\gui-try -Recurse -Force` then cleans up, the kept voice with them; 8.12's lines clean up the rest.
+
+**On 2026-12-24** these checks were done on the RX 7900 GRE machine, right after the script, with the bundle of commit `d3bf3e1`: Windows 11 Home 26H2 (build 26300.10251), in French, a screen of 1080 lines at 100%.
+- The window's own tests: `101 passed, 3 skipped`. The test that plays clips found no ffmpeg to make them with, and did not run; playing was seen by hand, in G3.
+- G1 to G13 were all as expected. The window came in French, and no console window showed, then or during a run. The video played with its sound. It was transcribed on the graphics card in a few seconds, not measured. Stop, tried twice at different steps, and the window closed during a run left no program behind. The voice kept in G7 then named itself in `second.mp4`, which is a copy of the same video: its `project.json`, among the results, says `from the voice library`.
+- G10: Windows opened the file with the editor it has for `.toml` files there. With `language = "en"`, all was in English but the box that opens files, which is Windows' own and follows the system's language.
+- G13: Windows showed its warning; after Run anyway, the window came.
+- Not tried: a scale other than 100%; a Windows without the media features (Media Foundation), and one without Microsoft's DLLs in `System32`; Windows 10; and the window after the core's correction of W6.
+
+**8.14. What to record.** After the bundle's script (8.11), nothing needs copying: the results are in the shared folder, with 8.12's notes in `results\byhand.txt` and 8.13's in `results\window_byhand.txt` beside them. After 8.1 to 8.10 done by hand, `C:\m0\out` also holds `nemo_doctor_verbose.json`, `nemo_doctor_verbose_stderr.txt`, `nemo_doctor_verbose_exit.txt`, `core_devices_speakers.txt`, `w1_8dot3.txt`, `w1_matrix.txt`, `w1_direct.txt`, `w2\`, `w2_close.txt`, `w2_kill.txt`, `w2_ctrlc.txt`, `w2_logs.txt`, `w3_missing_dll.txt`, `w5_names.txt`, `w5_held.txt`, `w6_settings.txt`, `w6_list.txt`, `w7_voiceprints.txt`, `w7\`, `w8_library.txt`, `w9_profiles.txt`, `w9\`, `w10_prompt.txt` and `w10\`, as well as `w3\`. `C:\m0\w1` holds the nine projects and `C:\m0\w8` the voice library's: copy them too. Note in `core_notes.txt` any dialog box, and the console lines of 8.3's last run. Then copy everything to the shared folder as in section 7, step 9, and add:
 
 ```powershell
 Copy-Item "$M0\w1" "$SHARE\results" -Recurse -Force

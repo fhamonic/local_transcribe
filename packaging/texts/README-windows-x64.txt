@@ -26,8 +26,9 @@ Visual C++ runtime and without it (this package holds its own copy). The downloa
 that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes, Windows 10, and an
 NVIDIA or Intel card.
 
-The window is new in this version. It was not tried on Windows yet, and neither was a Windows without the media
-features.
+The window is new in this version. It was tried on the first of these computers, with Windows 11 26H2 and a screen at
+100%: it played a short video, transcribed it and corrected its text, with a voice named and kept. Not tried: a Windows
+without the media features, and another scale of the screen.
 
 
 STARTING IT
