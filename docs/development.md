@@ -58,9 +58,9 @@ The window is a package of its own, `local_transcribe_gui`, made with Qt for Pyt
 .venv/bin/local-transcribe-gui
 ```
 
-It installs PySide6 6.12, about 400 MB. [gui/README.md](../gui/README.md) says what the window does, how it is made,
-where its wording in each language and its own settings are, and what was tried: one Linux computer, and nothing on
-Windows.
+It installs PySide6 6.12, about 400 MB. [gui/README.md](../gui/README.md) says how to start the window, with its
+engines, what it does, how it is made, where its wording in each language and its own settings are, and what was
+tried: one Linux computer, and nothing on Windows.
 
 ## Tests
 

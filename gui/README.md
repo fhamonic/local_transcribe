@@ -3,6 +3,43 @@
 A window around the core, made with Qt for Python (PySide6). It is a first version: it has run on one Linux computer,
 from source. It is in no package yet, and nothing of it has run on Windows.
 
+## Starting it
+
+The window is in no package yet: it starts from this repository's code, on Linux. The first time, install it. From
+the repository's root, with Python 3.10 or newer:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e "core[test]"
+.venv/bin/python -m pip install -e "gui[test]"
+```
+
+This installs Qt for Python (PySide6 6.12), about 400 MB. To have speakers named by their voice, install the voices
+extra too: [docs/development.md](../docs/development.md#installing-from-source) gives its two lines.
+
+Then, each time:
+
+```sh
+.venv/bin/local-transcribe-gui
+```
+
+`.venv/bin/local-transcribe-gui talks/` opens it with the videos of a folder, or with the files named.
+`.venv/bin/python -m local_transcribe_gui` starts it too.
+
+The install brings no engine. The window finds the engines and the models as the command line does:
+
+- in the data folder, where [docs/development.md](../docs/development.md#the-engines) says to put `whisper-server` and
+  `nemo-speech`;
+- or where variables say, given at each start ([docs/cli.md](../docs/cli.md#variables)):
+
+  ```sh
+  LT_WHISPER_SERVER=/path/to/whisper-server LT_NEMO_SPEECH=/path/to/nemo-speech .venv/bin/local-transcribe-gui
+  ```
+
+`ffmpeg` and `ffprobe` are found on the PATH. Without `whisper-server` the window still opens and plays, and a
+transcription fails with a line that says where the engine is looked for. On Linux with X11, Qt needs the system's
+`libxcb-cursor0`.
+
 ## What it does
 
 - It opens empty, and waits for videos, recordings or a folder of them, opened or dropped on it.
@@ -25,7 +62,8 @@ Space plays and pauses; the left and right arrows move by 5 s.
 ## Its language
 
 The window has English and French. It takes the system's language when it has it, and English otherwise;
-`language` in its settings asks for one of them whatever the system's.
+`language` in its settings asks for one of them whatever the system's. On Linux the system's language is the one
+that `LANGUAGE` names, then `LANG`: `LANGUAGE=fr .venv/bin/local-transcribe-gui` shows the French window once.
 
 All that the window shows is in one file a language, in
 [src/local_transcribe_gui/languages/](src/local_transcribe_gui/languages/): `en.toml`, `fr.toml`. Each wording has a
@@ -53,27 +91,6 @@ window reads it when it starts: a change counts from the next start.
 A file that cannot be used, by a value out of its range or a name that is no setting, sets nothing: the window starts
 with the defaults and says why at its bottom. These settings change no transcription: the core's are in
 `settings.toml` and in the profiles, and neither a profile nor a project folder sets the window's.
-
-## Starting it from source
-
-With the core installed as [docs/development.md](../docs/development.md) says, from the repository's root:
-
-```sh
-.venv/bin/python -m pip install -e "gui[test]"
-.venv/bin/local-transcribe-gui                 # or with videos or a folder: local-transcribe-gui talks/
-```
-
-It finds the engines and the models as the command line does: in the data folder, or by `LT_WHISPER_SERVER`,
-`LT_NEMO_SPEECH`, `LT_MODELS_DIR` and `LT_FFMPEG_DIR` ([docs/cli.md](../docs/cli.md#variables)). On Linux with X11,
-Qt needs the system's `libxcb-cursor0`.
-
-The tests need no screen and no engine. From `gui/`:
-
-```sh
-../.venv/bin/python -m pytest
-```
-
-One test makes three short clips with `ffmpeg`, and skips without it.
 
 ## How it is made
 
@@ -104,6 +121,14 @@ once.
 Qt decodes a video with the FFmpeg inside its own package (PySide6-Addons). The core still extracts the sound with
 the `ffmpeg` it finds.
 
+The tests need no screen and no engine. From `gui/`:
+
+```sh
+../.venv/bin/python -m pytest
+```
+
+One test makes three short clips with `ffmpeg`, and skips without it.
+
 ## What was tried
 
 On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD graphics card.
@@ -123,13 +148,16 @@ On one computer: Ubuntu 22.04 with X11, Python 3.12, PySide6 6.12.1, an AMD grap
   voices, and its boxes to rename and to remove one; the agreement box; **Another voice?**; the boxes that say that a
   voice was not changed and that no video was found; the question asked when the window closes during a run. Qt's own
   buttons were in French. A column's name was cut in the voice library, and is whole since.
-- `LANG=fr_FR.UTF-8` given to the window, on a system in English, gave it in French with no settings file; and
-  `language = "fr"` gave it in French without that. A settings file with a value out of its range left the defaults,
-  and the window said why.
+- `LANGUAGE=fr` given to the window, on a system in English, gave it in French with no settings file; and
+  `language = "fr"` gave it in French without that. `LANG=fr_FR.UTF-8` alone did not: that system sets `LANGUAGE` to
+  English, which Qt reads first. A settings file with a value out of its range left the defaults, and the window said
+  why.
 - **Settings...** wrote the file, and asked the desktop to open it. The try was ended there, 2 s later: which program
   opens the file was not seen.
-- The tests of `gui/tests/` pass, with no screen; those that need no Qt pass on Python 3.10 too. A wheel built from
-  `gui/` held the language files and `window.toml`.
+- The tests of `gui/tests/` pass, with no screen. A wheel built from `gui/` held the language files and
+  `window.toml`.
+- With Python 3.10 too, in a new environment made by the three lines of "Starting it": the install, the tests, and
+  the window's start without a screen. The voices extra and a run of the engines were not tried in that one.
 
 Not tried:
 
