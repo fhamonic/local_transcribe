@@ -731,9 +731,9 @@ function Unseen-Programs($Seen) {
 }
 
 function Still-Running {
-    # The bundle's programs that are running, for a message
+    # The bundle's programs that are running, for a message. Each .Path is read once, as in Watch-Runtimes
     $left = @(Get-Process -Name 'local-transcribe', 'python', 'whisper-server', 'nemo-speech', 'ffmpeg' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.Name) $($_.Id)" })
+        ForEach-Object { $program = $_.Path; if ($program -and $program.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { "$($_.Name) $($_.Id)" } })
     if ($left.Count) { $left -join ', ' } else { 'nothing' }
 }
 
@@ -766,9 +766,12 @@ function Watch-Runtimes([string[]]$Arguments, [string]$Log, $Seen) {
     while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
         foreach ($q in @(Get-Process -Name 'python', 'whisper-server', 'nemo-speech' -ErrorAction SilentlyContinue)) {
             try {
-                if (-not $q.Path -or -not $q.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                # Read once: each .Path asks Windows again, and the second answer can be empty, most likely for a
+                # process that has just ended. On 2026-12-25 that made a key with no program, on which w11 stopped
+                $exe = $q.Path
+                if (-not $exe -or -not $exe.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { continue }
                 foreach ($m in $q.Modules) {
-                    if ($m.ModuleName -match '^(msvcp|vcruntime|vcomp|concrt)\d') { $Seen["$($q.Path)|$($m.FileName)"] = $true }
+                    if ($m.FileName -and $m.ModuleName -match '^(msvcp|vcruntime|vcomp|concrt)\d') { $Seen["$exe|$($m.FileName)"] = $true }
                 }
             } catch { }   # it was starting or ending: the next look finds it, or it is gone
         }
