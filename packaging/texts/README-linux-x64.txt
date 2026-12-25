@@ -6,8 +6,9 @@ are not sent anywhere. It has a command for the terminal, local-transcribe, and 
 
 WHAT YOU NEED
 
-- glibc 2.34 and the C++ library of GCC 12, or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later. It was tried on
-  Ubuntu 22.04 and, without a graphics card, on 24.04 and 26.04. RHEL 9 and its relatives are too old.
+- glibc 2.34 and the C++ library of GCC 12, or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later. Version 0.3.0 was
+  tried on Ubuntu 22.04; version 0.2.0 also, without a graphics card, on 24.04 and 26.04. RHEL 9 and its relatives are
+  too old.
 - ffmpeg, the Vulkan loader and a Vulkan driver for your graphics card. On Ubuntu and Debian, for AMD and Intel cards:
 
     sudo apt install ffmpeg libvulkan1 mesa-vulkan-drivers

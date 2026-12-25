@@ -20,11 +20,12 @@ WHAT YOU NEED
 - For the window to play a video, the media features of Windows (Media Foundation). The N editions of Windows lack
   them until Microsoft's Media Feature Pack is installed.
 
-Version 0.2.0 was tried on one computer, with Windows 11 (25H2, then 26H2) and an AMD Radeon RX 7900 GRE, on sound files
-and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics card, with Microsoft's
-Visual C++ runtime and without it (this package holds its own copy). The download of the models was tried for the 1 GB
-that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes, Windows 10, and an
-NVIDIA or Intel card.
+Version 0.3.0 was tried on one computer, with Windows 11 26H2 and an AMD Radeon RX 7900 GRE: the command on sound files,
+and the window on a short video. Version 0.2.0 was tried on that computer too, with Windows 11 25H2 then 26H2, on sound
+files and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics card, with
+Microsoft's Visual C++ runtime and without it (this package holds its own copy). The download of the models was tried
+with version 0.2.0, for the 1 GB that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a
+card takes, Windows 10, and an NVIDIA or Intel card.
 
 The window is new in this version. It was tried on the first of these computers, with Windows 11 26H2 and a screen at
 100%: it played a short video, transcribed it and corrected its text, with a voice named and kept. Not tried: a Windows

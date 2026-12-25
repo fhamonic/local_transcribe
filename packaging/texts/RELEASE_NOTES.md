@@ -11,12 +11,14 @@ terminal. It plays the video, shows who speaks on a timeline, and lets you name 
 The program is not signed. Windows may say "Windows protected your PC": **More info**, then **Run anyway**. Where Smart
 App Control is on, it cannot run.
 
-The Windows zip of version 0.2.0 was tried on one computer, with Windows 11 (25H2, then 26H2) and an AMD Radeon RX 7900
-GRE, on sound files and on a video; and, with a short sound file, on Windows Server 2022 and 2025 without a graphics
-card, with Microsoft's Visual C++ runtime and without it (the zip holds its own copy). The download of the models was
-tried for the 1 GB that a computer without a graphics card takes. Not tried: the 3.2 GB that one with a card takes,
-Windows 10, and an NVIDIA or Intel card. The window was tried on the first of these computers, with Windows 11 26H2 and
-a screen at 100%; not on a Windows without the media features, nor at another scale of the screen.
+The Windows zip of version 0.3.0 was tried on one computer, with Windows 11 26H2 and an AMD Radeon RX 7900 GRE: the
+command on sound files, and the window on a short video. The zip of version 0.2.0 was tried on that computer too, with
+Windows 11 25H2 then 26H2, on sound files and on a video; and, with a short sound file, on Windows Server 2022 and 2025
+without a graphics card, with Microsoft's Visual C++ runtime and without it (the zip holds its own copy). The download
+of the models was tried with version 0.2.0, for the 1 GB that a computer without a graphics card takes. Not tried: the
+3.2 GB that one with a card takes, Windows 10, and an NVIDIA or Intel card. The window was tried on the first of these
+computers, with Windows 11 26H2 and a screen at 100%; not on a Windows without the media features, nor at another scale
+of the screen.
 
 To check the zip before step 2, download `SHA256SUMS` into the same folder. There, hold Shift, right-click an empty
 place, choose **Open PowerShell window here** or **Open in Terminal**, and paste this line. It shows the zip's name when
@@ -37,9 +39,9 @@ tar -xzf local-transcribe-{version}-linux-x64.tar.gz
 ./local-transcribe-{version}-linux-x64/local-transcribe talk.mp4
 ./local-transcribe-{version}-linux-x64/local-transcribe-gui     # the window; README.txt lists the libraries it needs
 ```
-The Linux archive was tried on Ubuntu 22.04 and, without a graphics card, on 24.04 and 26.04. Its window was tried on
-Ubuntu 22.04, on an X11 server and a Wayland compositor that have no screen; on a desktop with a screen, from its source
-only.
+The Linux archive of version 0.3.0 was tried on Ubuntu 22.04; that of version 0.2.0 also, without a graphics card, on
+24.04 and 26.04. The window was tried from the archive on Ubuntu 22.04, on an X11 server and a Wayland compositor that
+have no screen; on a desktop with a screen, from its source only.
 
 The first run downloads the models: about 3.2 GB with a graphics card, 1 GB without. `README.txt`, in each archive, says
 what else is needed, what to send with a report, and how to remove it all.
