@@ -2,13 +2,13 @@
 
 A window around the core, made with Qt for Python (PySide6). It is a first version: it has run on one Linux computer,
 from source, and on one Windows 11 computer, from a package
-([WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), section 8.13). The packages hold it from version 0.3.0 on, which
-is not released yet ([packaging/README.md](../packaging/README.md)).
+([WINDOWS_TEST.md](../tests/windows/WINDOWS_TEST.md), section 8.13). The packages hold it from version 0.3.0 on:
+[the README](../README.md#install-it-on-windows) says how to install one.
 
 ## Starting it
 
-No released package holds the window yet: it starts from this repository's code, on Linux. The first time, install it.
-From the repository's root, with Python 3.10 or newer:
+From a package, open `local-transcribe-gui.exe` on Windows, and run `local-transcribe-gui` on Linux. From this
+repository's code, on Linux, install it the first time. From the repository's root, with Python 3.10 or newer:
 
 ```sh
 python3 -m venv .venv

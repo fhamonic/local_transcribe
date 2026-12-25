@@ -14,13 +14,15 @@ And so, my fellow Americans, ask not.
 My fellow Americans, this day has brought terrible news and great sadness to our country. [...]
 ```
 
-It is an early version, for people who do not mind a terminal: there is no window to click in. It knows French and
-English, and translates nothing. It was tried mostly on French. Nobody has counted the words it gets wrong yet.
+It is an early version. Since version 0.3.0 it has a window, which plays the video, shows who speaks on a timeline, and
+lets you name the voices and correct the text. It also has commands for a terminal, which do the same work. It knows
+French and English, and translates nothing. It was tried mostly on French. Nobody has counted the words it gets wrong
+yet.
 
 - **There is a ready-made package for [Windows](#install-it-on-windows), and one for [Linux](#install-it-on-linux)**, on
-  the page of [version 0.2.0](https://github.com/fhamonic/local_transcribe/releases/tag/v0.2.0). The one for Windows
-  was tried on a Windows 11 PC with the card below, on sound files and a video, and on two Windows servers without a
-  card, on a short sound file.
+  the page of [version 0.3.0](https://github.com/fhamonic/local_transcribe/releases/tag/v0.3.0). The one for Windows
+  was tried on a Windows 11 PC with the card below, on sound files and, in the window, on a short video; and on two
+  Windows servers without a card, on a short sound file.
 - It has run on one graphics card, an AMD Radeon RX 7900 GRE, and on the processor alone. Other cards, NVIDIA's and
   Intel's too, should work, but nobody has tried: [tell us](https://github.com/fhamonic/local_transcribe/issues).
 
@@ -30,7 +32,8 @@ A PC with an Intel or AMD processor, and one of these systems:
 
 - Windows 11. Windows 10 (22H2) should work, but nobody has tried.
 - Linux. The package was tried on Ubuntu 22.04 with the card above and, without a card, on Ubuntu 24.04 and 26.04.
-  Debian 12 and Fedora 36 or later should work.
+  Debian 12 and Fedora 36 or later should work. Its window was tried only on screens that nobody looks at; on a desktop,
+  the window was tried from its source, not from the package.
 
 A card is not needed. These figures were measured on Linux; with the card, Windows was no slower:
 
@@ -49,16 +52,17 @@ a copy of its sound.
 You need only a recent graphics driver, from AMD, NVIDIA or Intel. Without it, even on a PC that has no card, the
 program cannot tell who speaks. The zip holds the rest, except the models, which the first run downloads.
 
-1. Download [local-transcribe-0.2.0-windows-x64.zip](https://github.com/fhamonic/local_transcribe/releases/download/v0.2.0/local-transcribe-0.2.0-windows-x64.zip).
+1. Download [local-transcribe-0.3.0-windows-x64.zip](https://github.com/fhamonic/local_transcribe/releases/download/v0.3.0/local-transcribe-0.3.0-windows-x64.zip).
 2. Right-click the zip, **Properties**, tick **Unblock** at the bottom if it is there, then **OK**. Right-click it
    again, **Extract All**. It does not run from inside the zip.
-3. Open the new folder, then the one inside it. Drop a video on `local-transcribe.exe`, one at a time. A window shows
-   the progress, and waits for Enter at the end.
+3. Open the new folder, then the one inside it. Open `local-transcribe-gui.exe`: it is the window. Drop a video on it,
+   then click **Transcribe**. Or, without the window, drop a video on `local-transcribe.exe`, one at a time: a terminal
+   shows the progress, and waits for Enter at the end.
 
 The program is not signed, so Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
 Where Smart App Control is on, it cannot run.
 
-The other things it does are commands, typed in a terminal. In the folder of `local-transcribe.exe`, hold Shift,
+It also takes commands, typed in a terminal. In the folder of `local-transcribe.exe`, hold Shift,
 right-click an empty place, and choose **Open in Terminal** or **Open PowerShell window here**. For example:
 
 ```powershell
@@ -84,22 +88,33 @@ programs your system's way. An NVIDIA card also needs NVIDIA's own driver.
 sudo apt update && sudo apt install curl ffmpeg libvulkan1 mesa-vulkan-drivers
 ```
 
+The window needs these too; a desktop already has some of them:
+
+```sh
+sudo apt install libegl1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+    libxcb-util1 libxcb-xkb1 libxkbcommon-x11-0
+```
+
 Then the program. `sha256sum` must answer `OK`: if not, paste the lines again.
 
 ```sh
-curl -fLO https://github.com/fhamonic/local_transcribe/releases/download/v0.2.0/local-transcribe-0.2.0-linux-x64.tar.gz
-curl -fLO https://github.com/fhamonic/local_transcribe/releases/download/v0.2.0/SHA256SUMS
+curl -fLO https://github.com/fhamonic/local_transcribe/releases/download/v0.3.0/local-transcribe-0.3.0-linux-x64.tar.gz
+curl -fLO https://github.com/fhamonic/local_transcribe/releases/download/v0.3.0/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf local-transcribe-0.2.0-linux-x64.tar.gz
-sudo ln -sf "$PWD/local-transcribe-0.2.0-linux-x64/local-transcribe" /usr/local/bin/
+tar -xzf local-transcribe-0.3.0-linux-x64.tar.gz
+sudo ln -sf "$PWD/local-transcribe-0.3.0-linux-x64/local-transcribe" /usr/local/bin/
+sudo ln -sf "$PWD/local-transcribe-0.3.0-linux-x64/local-transcribe-gui" /usr/local/bin/
 ```
 
-The program stays in this new folder, `local-transcribe-0.2.0-linux-x64`: do not move it.
+The program stays in this new folder, `local-transcribe-0.3.0-linux-x64`: do not move it. `local-transcribe-gui` opens
+the window, and `local-transcribe` is the command. After an earlier version, these lines put the new one in its place:
+then delete the old folder, such as `local-transcribe-0.2.0-linux-x64`.
 
 ### Or install it from its source, on Linux
 
-This gives you the changes made since version 0.2.0. It was tried on Debian 13 and Fedora 45 too. First paste the `apt`
-line above, then this one:
+This gives you the changes made since version 0.3.0, without the window: [gui/README.md](gui/README.md) says how to
+start that one from the source. It was tried on Debian 13 and Fedora 45 too. First paste the first `apt` line above,
+then this one:
 
 ```sh
 sudo apt install git python3-venv
@@ -130,8 +145,13 @@ about `onnxruntime`: the program works, but cannot recognise people by their voi
 
 ## Your first subtitles
 
-On Windows, drop a video on the program, as said above. The first run downloads the models; if it is cut, drop the video
-again, and it goes on from there.
+In the window, drop a video, then click **Transcribe**. The bar at the bottom says what is being done. Then the voices
+are on the timeline under the video, each in its colour, and **Read the text...** shows what was said. The first run
+downloads the models. Nobody has tried that from the window yet: if it is cut, **Transcribe** again should go on from
+there.
+
+Without the window, on Windows, drop a video on `local-transcribe.exe`, as said above. If the download is cut, drop the
+video again, and it goes on from there.
 
 On Linux, in the same terminal, try it on the test file above, which the second line downloads. In the list that
 `devices` prints, `discrete` marks a graphics card that it will use. The first run downloads the models; if it is cut,
@@ -163,6 +183,9 @@ The subtitles call them Speaker A, Speaker B and so on. To write Quibbix for spe
 ```sh
 local-transcribe name ~/Videos/talk.mp4.transcript B Quibbix
 ```
+
+In the window, double click the name in the table of voices, and type the person's. A tick on **Keep** does what
+`--register` does, after a box that asks whether the person agrees.
 
 With `--register` at the end, it also remembers Quibbix's voice, on your computer: in your next videos where several
 people speak, it writes this name by itself or, when it is not sure, prints a question with the commands that answer it.
@@ -213,6 +236,7 @@ By default, Whisper is `large-v3` on a graphics card, and `large-v3-turbo-q8_0`,
 |---|---|
 | On Linux, `command not found` | The install did not finish. Open a new terminal, and paste its lines again, from the first |
 | On Linux, `whisper-server not found`, or `nemo-speech is not installed` | From its source only. Do the same: `git` may then say that `local_transcribe` already exists, and that is fine |
+| On Linux, the window does not open | Start `local-transcribe-gui` from a terminal: it says there what is missing. The second `apt` line of the install brings the libraries it needs |
 | `is missing: extract the archive` | A file of the package is gone; an antivirus may have taken it. Extract the package again |
 | On Windows, `not found: local-transcribe.exe runs only from its whole folder` | You opened it inside the zip, or moved it out of its folder. Extract the whole zip, and leave the program in its folder |
 | On Windows, `characters, and Windows allows 259` | The video's name or folder is too long. Give the video a shorter name, or move it to a folder nearer the disk's root, such as `C:\Videos` |
@@ -240,14 +264,15 @@ On Linux, these lines remove it all, voices, models and the test file too, if yo
 programs that `apt` installed stay.
 
 ```sh
-sudo rm /usr/local/bin/local-transcribe
+sudo rm -f /usr/local/bin/local-transcribe /usr/local/bin/local-transcribe-gui
 rm -rf ~/.local/share/local-transcribe ~/local_transcribe ~/two_voices.mp3 ~/two_voices.mp3.transcript
-rm -rf ~/local-transcribe-0.2.0-linux-x64 ~/local-transcribe-0.2.0-linux-x64.tar.gz ~/SHA256SUMS
+rm -rf ~/local-transcribe-0.3.0-linux-x64 ~/local-transcribe-0.3.0-linux-x64.tar.gz ~/SHA256SUMS
 ```
 
 ## More
 
 - [Every command, file and setting](docs/cli.md).
+- [The window](gui/README.md): what it does, its language and its settings.
 - [For developers](docs/development.md): the tests, the code, and running it from source on Windows.
 - [For maintainers](docs/maintenance.md): the recurring jobs, a release among them, and working with AI agents.
 - [The plan](PLAN.md): what comes next, and the measurements behind the choices.

@@ -7,8 +7,8 @@ choices and each milestone's status.
 The command-line core runs on Linux and Windows (milestones M1 and M2, [PLAN.md](../PLAN.md) section 9): transcription
 with Whisper through `whisper-server` on a Vulkan GPU or the CPU, the speakers with NeMo's Nemotron through
 `nemo-speech`, and a voice library that names them in the next video. A window, in [gui/](../gui/README.md), is at a
-first version: it has run on one Linux computer, from source; the packages hold it from version 0.3.0 on, which is not
-released yet. Chapters and cuts come later.
+first version: it has run on one Linux computer, from source, and on one Windows 11 computer, from a package; the
+packages hold it from version 0.3.0 on. Chapters and cuts come later.
 
 ## Installing from source
 
